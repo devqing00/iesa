@@ -251,6 +251,13 @@ async def list_events(
         async for txn in txn_cursor:
             txn_paid.add(txn["eventId"])
 
+        bachs_cursor = db.bachsTransactions.find(
+            {"eventId": {"$in": direct_event_ids}, "studentId": user_id, "status": {"$in": ["verified", "success"]}},
+            {"eventId": 1},
+        )
+        async for txn in bachs_cursor:
+            txn_paid.add(txn["eventId"])
+
     # Enrich with user's status (no per-event DB queries)
     result = []
     for event in event_list:
@@ -393,13 +400,20 @@ async def get_batch_payment_status(
 
     user_id = user["_id"]
 
-    # Batch-fetch successful Paystack transactions for this user
+    # Batch-fetch successful Paystack & Bachs transactions for this user
+    txn_map: dict[str, str] = {}
     txn_cursor = db.paystackTransactions.find(
         {"eventId": {"$in": valid_ids}, "studentId": user_id, "status": "success"},
         {"eventId": 1, "reference": 1},
     )
-    txn_map: dict[str, str] = {}
     async for txn in txn_cursor:
+        txn_map[txn["eventId"]] = txn.get("reference", "")
+
+    bachs_cursor = db.bachsTransactions.find(
+        {"eventId": {"$in": valid_ids}, "studentId": user_id, "status": {"$in": ["verified", "success"]}},
+        {"eventId": 1, "reference": 1},
+    )
+    async for txn in bachs_cursor:
         txn_map[txn["eventId"]] = txn.get("reference", "")
 
     # Batch-fetch approved bank transfers
@@ -526,6 +540,10 @@ async def get_event(
                 "eventId": event["_id"],
                 "studentId": user["_id"],
                 "status": "success"
+            }) or await db.bachsTransactions.find_one({
+                "eventId": event["_id"],
+                "studentId": user["_id"],
+                "status": {"$in": ["verified", "success"]}
             })
             if txn:
                 has_paid = True
@@ -602,6 +620,10 @@ async def register_for_event(
                 "eventId": str(event["_id"]),
                 "studentId": user["_id"],
                 "status": "success"
+            }) or await db.bachsTransactions.find_one({
+                "eventId": str(event["_id"]),
+                "studentId": user["_id"],
+                "status": {"$in": ["verified", "success"]}
             })
             if txn:
                 has_paid = True
@@ -720,10 +742,35 @@ async def pay_for_event(
             "eventId": event_id,
             "studentId": user["_id"],
             "status": "success"
+        }) or await db.bachsTransactions.find_one({
+            "eventId": event_id,
+            "studentId": user["_id"],
+            "status": {"$in": ["verified", "success"]}
         })
         if existing_txn:
             raise HTTPException(status_code=400, detail="You have already paid for this event")
     
+    # Check if Bachs gateway should be used
+    settings = await db.platformSettings.find_one({"_id": "global"}) or {}
+    bachs_key = os.getenv("BACHS_API_KEY", "")
+    PAYSTACK_SECRET_KEY = os.getenv("PAYSTACK_SECRET_KEY", "")
+
+    if settings.get("activePaymentGateway") == "bachs" or (not PAYSTACK_SECRET_KEY and bachs_key):
+        from app.routers.bachs import initialize_bachs_event_payment
+        b_res = await initialize_bachs_event_payment(
+            request=request,
+            event_id=event_id,
+            current_user=user
+        )
+        return {
+            "transactionId": b_res.transactionId,
+            "reference": b_res.reference,
+            "authorizationUrl": b_res.authorizationUrl,
+            "accessCode": b_res.sessionId,
+            "amount": b_res.amount,
+            "status": b_res.status
+        }
+
     # Generate reference
     from app.routers.paystack import generate_payment_reference
     reference = generate_payment_reference(user["_id"])
@@ -851,6 +898,10 @@ async def get_event_payment_status(
             "eventId": event_id,
             "studentId": user["_id"],
             "status": "success"
+        }) or await db.bachsTransactions.find_one({
+            "eventId": event_id,
+            "studentId": user["_id"],
+            "status": {"$in": ["verified", "success"]}
         })
         if txn:
             has_paid = True
@@ -921,11 +972,15 @@ async def submit_event_bank_transfer(
     if amount <= 0:
         raise HTTPException(status_code=400, detail="Event payment amount is not configured")
     
-    # Check if already paid (Paystack)
+    # Check if already paid (Paystack or Bachs)
     existing_txn = await db.paystackTransactions.find_one({
         "eventId": event_id,
         "studentId": user_id,
         "status": "success"
+    }) or await db.bachsTransactions.find_one({
+        "eventId": event_id,
+        "studentId": user_id,
+        "status": {"$in": ["verified", "success"]}
     })
     if existing_txn:
         raise HTTPException(status_code=400, detail="You have already paid for this event")
@@ -1462,6 +1517,12 @@ async def download_event_ticket(
         transaction = await db.paystackTransactions.find_one({"reference": reference})
         payment_method = "Paystack"
         
+        # If not found, check bachsTransactions
+        if not transaction:
+            transaction = await db.bachsTransactions.find_one({"reference": reference})
+            if transaction:
+                payment_method = "Bachs"
+
         # If not found, check transactions collection (bank transfers)
         if not transaction:
             transaction = await db.transactions.find_one({"reference": reference})

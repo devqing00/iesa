@@ -717,7 +717,7 @@ function AdminPaymentsPage() {
 
   const handleReverseTransaction = async () => {
     if (!selectedTransaction) return;
-    if (!confirm("Are you sure you want to REVERSE this transaction locally? This does NOT refund the student on Paystack. It only marks it failed on the dashboard.")) return;
+    if (!confirm("Are you sure you want to REVERSE this transaction locally? This does NOT issue an external gateway refund to the student. It only marks it reversed on the dashboard.")) return;
     
     setReversingTransaction(true);
     try {
@@ -742,7 +742,7 @@ function AdminPaymentsPage() {
 
   const handleRefundTransaction = async () => {
     if (!selectedTransaction) return;
-    if (!confirm("Are you sure you want to process a FULL REFUND via Paystack? This action cannot be undone.")) return;
+    if (!confirm("Are you sure you want to process a FULL REFUND via the payment gateway? This action cannot be undone.")) return;
     
     setRefundingTransaction(true);
     try {
@@ -754,7 +754,7 @@ function AdminPaymentsPage() {
       });
       if (!res.ok) await throwApiError(res, "refund transaction");
       
-      toast.success("Transaction refunded via Paystack successfully!");
+      toast.success("Transaction refunded successfully!");
       setSelectedTransaction(null);
       fetchTransactions();
       if (activeTab === "payments") fetchPayments();
@@ -865,7 +865,7 @@ function AdminPaymentsPage() {
               )}
             </div>
             <div>
-              <p className="font-display font-black text-sm text-navy">Online Payments (Paystack)</p>
+              <p className="font-display font-black text-sm text-navy">Online Payments</p>
               <p className="text-xs text-navy/60 mt-0.5">
                 {onlinePaymentEnabled
                   ? "Students can pay online via card, bank transfer, or USSD."
@@ -2591,9 +2591,9 @@ function AdminPaymentsPage() {
                               <td className="p-3 text-xs text-navy">{s.level || "—"}</td>
                               <td className="p-3">
                                 <span className={`inline-block px-2 py-0.5 rounded-lg text-[10px] font-bold ${
-                                  s.method === "paystack" ? "bg-teal-light text-teal" : s.method === "bank_transfer" ? "bg-lavender-light text-lavender" : "bg-cloud text-navy/60"
+                                  s.method === "paystack" || s.method === "bachs" ? "bg-teal-light text-teal" : s.method === "bank_transfer" ? "bg-lavender-light text-lavender" : "bg-cloud text-navy/60"
                                 }`}>
-                                  {s.method === "paystack" ? "Paystack" : s.method === "bank_transfer" ? "Transfer" : s.method || "—"}
+                                  {s.method === "paystack" || s.method === "bachs" ? "Online" : s.method === "bank_transfer" ? "Transfer" : s.method || "—"}
                                 </span>
                               </td>
                               <td className="p-3 text-xs text-navy/60">{s.paidAt ? new Date(s.paidAt).toLocaleDateString() : "—"}</td>
@@ -2703,7 +2703,7 @@ function AdminPaymentsPage() {
                   </div>
                 </div>
                 <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Paystack</p>
+                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Online</p>
                   <p className="font-display font-black text-2xl text-navy">&#8358;{analytics.totalCollectedPaystack.toLocaleString()}</p>
                   <p className="text-xs text-slate mt-1">online payments</p>
                 </div>
@@ -2845,11 +2845,11 @@ function AdminPaymentsPage() {
                     disabled={reversingTransaction || refundingTransaction}
                     className="w-full flex items-center justify-center gap-2 px-4 py-3 bg-coral border-[3px] border-navy rounded-2xl font-bold text-snow hover:opacity-90 transition-all disabled:opacity-50"
                   >
-                    {refundingTransaction ? "Refunding..." : "Process Full Paystack Refund"}
+                    {refundingTransaction ? "Refunding..." : "Process Gateway Refund"}
                   </button>
                   <p className="text-[10px] text-navy/50 text-center px-4 leading-relaxed mt-2">
-                    <strong className="font-bold text-navy">Reverse Locally:</strong> Only marks failed on the platform.<br/>
-                    <strong className="font-bold text-coral">Full Refund:</strong> Attempts Paystack Refund API and then marks failed locally.
+                    <strong className="font-bold text-navy">Reverse Locally:</strong> Only marks reversed on the platform.<br/>
+                    <strong className="font-bold text-coral">Full Refund:</strong> Triggers the payment gateway refund API and marks failed locally.
                   </p>
                 </div>
               </PermissionGate>

@@ -64,7 +64,7 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
     ],
     tips: [
       "Switch between list and calendar views using the toggle",
-      "Some events require payment — you'll be redirected to Paystack",
+      "Some events require payment — you'll be redirected to secure online checkout",
       "Past events are archived but still visible for reference",
     ],
   },
@@ -95,12 +95,12 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
     accentColor: "bg-sunny",
     steps: [
       { icon: "list", title: "View Dues", desc: "See all payment dues for the current session with amounts and deadlines" },
-      { icon: "check", title: "Pay Online", desc: "Click 'Pay' to be redirected to Paystack for secure card payment" },
+      { icon: "check", title: "Pay Online", desc: "Click 'Pay' to be redirected to secure checkout with card, transfer, or mobile money" },
       { icon: "save", title: "Bank Transfer", desc: "Prefer bank transfer? Submit your transfer receipt for admin review" },
       { icon: "target", title: "Payment Status", desc: "Track which dues you've paid and which are still outstanding" },
     ],
     tips: [
-      "You'll be redirected to Paystack — complete payment there and you'll return automatically",
+      "You'll be redirected to complete payment securely and return automatically",
       "Bank transfers need admin approval — allow time for review",
       "Download your receipt after successful payment",
     ],
@@ -576,7 +576,7 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
       { icon: "filter", title: "Filter by Status", desc: "Filter events by upcoming, ongoing, or past" },
     ],
     tips: [
-      "Paid events integrate with Paystack — set the price during event creation",
+      "Paid events integrate with online checkout — set the price during event creation",
       "Cancel or reschedule events by editing their status",
     ],
   },
@@ -627,7 +627,7 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
     accentColor: "bg-sunny",
     steps: [
       { icon: "plus", title: "Create Payment Due", desc: "Set up a new payment due with amount, deadline, and category" },
-      { icon: "list", title: "View Transactions", desc: "See all Paystack transactions with student details and status" },
+      { icon: "list", title: "View Transactions", desc: "See all online transactions with student details and status" },
       { icon: "check", title: "Review Transfers", desc: "Approve or reject bank transfer submissions from students" },
       { icon: "chart", title: "Payment Analytics", desc: "Track collection rates and outstanding dues" },
     ],

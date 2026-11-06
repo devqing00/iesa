@@ -252,6 +252,28 @@ export interface PaystackInitResponse {
   access_code: string;
 }
 
+export interface BachsInitResponse {
+  transactionId: string;
+  sessionId: string;
+  reference: string;
+  authorizationUrl: string;
+  amount: number;
+  currency: string;
+  status: string;
+}
+
+export interface OnlinePaymentInitResponse {
+  transactionId?: string;
+  reference: string;
+  authorizationUrl?: string;
+  authorization_url?: string;
+  accessCode?: string;
+  access_code?: string;
+  amount?: number;
+  currency?: string;
+  status?: string;
+}
+
 // ============================================
 // Timetable Types
 // ============================================

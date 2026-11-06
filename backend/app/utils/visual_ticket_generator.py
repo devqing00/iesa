@@ -1,4 +1,5 @@
 import io
+import time
 import requests
 import qrcode
 from PIL import Image, ImageDraw, ImageFont
@@ -58,12 +59,24 @@ def generate_visual_ticket(
     Downloads a ticket template, overlays QR code and text, and returns a PNG buffer.
     """
     try:
-        # 1. Fetch template image
-        # In a real system you might want to cache this image locally
-        # rather than downloading it per student. For this iteration, we keep it simple.
-        response = requests.get(template_url, timeout=10)
-        response.raise_for_status()
-        base_image = Image.open(io.BytesIO(response.content)).convert("RGBA")
+        # 1. Fetch template image (with local disk cache)
+        cache_path = os.path.join(os.path.dirname(__file__), "cached_template.png")
+        if os.path.exists(cache_path):
+            base_image = Image.open(cache_path).convert("RGBA")
+        else:
+            session = requests.Session()
+            for attempt in range(3):
+                try:
+                    response = session.get(template_url, timeout=35)
+                    response.raise_for_status()
+                    with open(cache_path, "wb") as f:
+                        f.write(response.content)
+                    base_image = Image.open(io.BytesIO(response.content)).convert("RGBA")
+                    break
+                except Exception as ex:
+                    if attempt == 2:
+                        raise ex
+                    time.sleep(1)
         
         # 2. Generate QR Code
         # Use ERROR_CORRECT_M (15% redundancy) - optimal for event tickets, produces 37x37 grid instead of 49x49

@@ -25,7 +25,7 @@ interface Payment {
   transactionId?: string;
 }
 
-interface PaystackTransaction {
+interface OnlineTransaction {
   _id: string;
   reference: string;
   amount: number;
@@ -52,7 +52,7 @@ function PaymentsContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const [payments, setPayments] = useState<Payment[]>([]);
-  const [transactions, setTransactions] = useState<PaystackTransaction[]>([]);
+  const [transactions, setTransactions] = useState<OnlineTransaction[]>([]);
   const [loading, setLoading] = useState(true);
   const [processingId, setProcessingId] = useState<string | null>(null);
   const [downloadingReceipt, setDownloadingReceipt] = useState<string | null>(null);
@@ -270,10 +270,13 @@ function PaymentsContent() {
     setVerifying(true);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/paystack/verify/${reference}`), { headers: { Authorization: `Bearer ${token}` } });
+      const endpoint = reference.includes("-BCH-")
+        ? `/api/v1/bachs/verify/${reference}`
+        : `/api/v1/paystack/verify/${reference}`;
+      const res = await fetch(getApiUrl(endpoint), { headers: { Authorization: `Bearer ${token}` } });
       if (!res.ok) throw new Error("Failed to verify payment");
       const data = await res.json();
-      if (data.status === "success") {
+      if (data.status === "success" || data.status === "verified") {
         toast.success("Payment Verified", { description: "Your payment has been verified successfully!" });
       } else if (data.status === "failed") {
         toast.error("Payment Declined", { description: "Your payment was declined. Please try again or use a different payment method." });
@@ -507,7 +510,7 @@ function PaymentsContent() {
               <div className="absolute -top-6 -right-6 w-24 h-24 rounded-full bg-teal/10 pointer-events-none" />
               <div className="w-12 h-12 border-[4px] border-teal border-t-transparent rounded-full animate-spin mx-auto mb-5" />
               <h3 className="font-display font-black text-xl text-navy mb-2">Verifying Payment</h3>
-              <p className="text-sm text-slate">Checking your transaction with Paystack…</p>
+              <p className="text-sm text-slate">Verifying your transaction with the payment gateway…</p>
             </div>
           </div>
         ) : loading ? (
@@ -795,7 +798,7 @@ function PaymentsContent() {
                   </div>
                 )}
 
-                {/* Paystack Online Transactions */}
+                {/* Online Transactions */}
                 {transactions.length > 0 && (
                   <div className="space-y-3">
                     {myTransfers.length > 0 && (

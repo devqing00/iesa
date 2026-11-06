@@ -450,11 +450,16 @@ async def get_payment_analytics(
         category = p.get("category", "General")
         total_expected += amount * await _estimate_target_count(db, session_id, p)
 
-        # Paystack transactions for this payment
-        tx_count = await db["paystackTransactions"].count_documents({
+        # Online transactions for this payment (Paystack + Bachs)
+        tx_count_paystack = await db["paystackTransactions"].count_documents({
             "paymentId": str(p["_id"]),
             "status": "success",
         })
+        tx_count_bachs = await db["bachsTransactions"].count_documents({
+            "paymentId": str(p["_id"]),
+            "status": {"$in": ["verified", "success"]},
+        })
+        tx_count = tx_count_paystack + tx_count_bachs
         # Bank transfers approved for this payment
         bt_count = await db["bankTransfers"].count_documents({
             "paymentId": str(p["_id"]),
@@ -474,6 +479,14 @@ async def get_payment_analytics(
     paystack_result = await db["paystackTransactions"].aggregate(paystack_pipeline).to_list(length=1)
     total_collected_paystack = paystack_result[0]["total"] if paystack_result else 0
 
+    # Total collected from Bachs
+    bachs_pipeline = [
+        {"$match": {"status": {"$in": ["verified", "success"]}}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+    ]
+    bachs_result = await db["bachsTransactions"].aggregate(bachs_pipeline).to_list(length=1)
+    total_collected_bachs = bachs_result[0]["total"] if bachs_result else 0
+
     # Total collected from approved bank transfers
     bt_pipeline = [
         {"$match": {"status": "approved", "sessionId": session_id}},
@@ -482,24 +495,26 @@ async def get_payment_analytics(
     bt_result = await db["bankTransfers"].aggregate(bt_pipeline).to_list(length=1)
     total_collected_transfer = bt_result[0]["total"] if bt_result else 0
 
-    # Monthly trend (last 6 months)
+    # Monthly trend (last 6 months) across all verified transactions
     six_months_ago = now - timedelta(days=180)
-    monthly_trend = await db["paystackTransactions"].aggregate([
-        {"$match": {"status": "success", "paidAt": {"$gte": six_months_ago}}},
+    monthly_trend = await db["transactions"].aggregate([
+        {"$match": {"status": "verified", "createdAt": {"$gte": six_months_ago}}},
         {"$group": {
-            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$paidAt"}},
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
             "amount": {"$sum": "$amount"},
             "count": {"$sum": 1},
         }},
         {"$sort": {"_id": 1}},
     ]).to_list(length=12)
 
-    total_collected = total_collected_paystack + total_collected_transfer
+    total_collected = total_collected_paystack + total_collected_bachs + total_collected_transfer
 
     return {
         "sessionName": active_session.get("name"),
         "totalCollected": total_collected,
-        "totalCollectedPaystack": total_collected_paystack,
+        "totalCollectedOnline": total_collected_paystack + total_collected_bachs,
+        "totalCollectedPaystack": total_collected_paystack + total_collected_bachs,  # For UI backwards compat
+        "totalCollectedBachs": total_collected_bachs,
         "totalCollectedTransfer": total_collected_transfer,
         "totalExpected": total_expected,
         "collectionRate": round(total_collected / total_expected * 100, 1) if total_expected else 0,

@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/v1/settings", tags=["Settings"])
 
 _DEFAULTS = {
     "onlinePaymentEnabled": True,
+    "activePaymentGateway": "bachs",  # "bachs" or "paystack"
 }
 
 
@@ -83,6 +84,7 @@ async def get_settings(_: dict = Depends(get_current_user)):
 async def update_settings(
     request: Request,
     onlinePaymentEnabled: bool | None = None,
+    activePaymentGateway: str | None = None,
     current_user: dict = Depends(get_current_user),
 ):
     """Update platform settings. Requires admin:manage_settings permission."""
@@ -90,6 +92,10 @@ async def update_settings(
     updates: dict = {"updatedAt": datetime.now(timezone.utc), "updatedBy": current_user.get("_id")}
     if onlinePaymentEnabled is not None:
         updates["onlinePaymentEnabled"] = onlinePaymentEnabled
+    if activePaymentGateway is not None:
+        if activePaymentGateway not in ("bachs", "paystack"):
+            raise HTTPException(status_code=400, detail="Invalid payment gateway. Must be 'bachs' or 'paystack'")
+        updates["activePaymentGateway"] = activePaymentGateway
 
     if len(updates) <= 2:  # only timestamps — nothing to change
         doc = await db.platformSettings.find_one({"_id": "global"})

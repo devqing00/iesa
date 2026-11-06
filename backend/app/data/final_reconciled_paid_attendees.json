@@ -1,5 +1,18 @@
 [
   {
+    "source": "website_registered_ui",
+    "_id": "6aa276714bbcd8a492039c5e",
+    "raw_name": "Mudasiru AbdulRahmon Bolaji",
+    "display_name": "AbdulRahmon Mudasiru",
+    "salutation": "AbdulRahmon",
+    "email": "mudasirabdulrahman9@gmail.com",
+    "matric_display": "258187",
+    "department": "Automotive Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
     "source": "website",
     "_id": "69b972f3e4912623123a1045",
     "raw_name": "Abdulkabir Umoru",
@@ -12,6 +25,33 @@
     "receipt_url": "https://drive.google.com/open?id=1FdB0j4B9hvcyISbHmLXZTvau-pIwy265",
     "in_db": true,
     "form_phone": "09035006266"
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69c67d7a2cc7ca2abdb35866",
+    "raw_name": "Abu Ewhela Abdulraheem",
+    "display_name": "Abdulraheem Abu",
+    "salutation": "Abdulraheem",
+    "email": "gamebosssssss0@gmail.com",
+    "matric_display": "258409",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "6aa27a9971ffd78618450932",
+    "raw_name": "Bello Abdurraheem Olanrewaju",
+    "display_name": "Abdurraheem Bello",
+    "salutation": "Abdurraheem",
+    "email": "abdurraheembello52@gmail.com",
+    "matric_display": "251131",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true,
+    "alternateEmail": "abello251131@stu.ui.edu.ng"
   },
   {
     "source": "form_receipt",
@@ -40,6 +80,19 @@
     "receipt_url": "https://drive.google.com/open?id=1yAKexEiiFp1bo47VKiKxyvzRciMF7CHH",
     "in_db": true,
     "phone": "0811 621 5676"
+  },
+  {
+    "source": "paid_direct_ui",
+    "_id": "6aa270f1dfdc347291c3614d",
+    "raw_name": "Omole Aderinsola",
+    "display_name": "Aderinsola Omole",
+    "salutation": "Aderinsola",
+    "email": "iniderin602@gmail.com",
+    "matric_display": "251219",
+    "department": "Mechanical Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
   },
   {
     "source": "form_receipt",
@@ -84,6 +137,32 @@
     "form_phone": "09155554499"
   },
   {
+    "source": "website_registered_ui",
+    "_id": "69b82766376298834e19f38e",
+    "raw_name": "Abd'lateef, Bashiroh Folashade",
+    "display_name": "Bashiroh Abd'lateef",
+    "salutation": "Bashiroh",
+    "email": "abdlateefbasheeroh6@gmail.com",
+    "matric_display": "244018",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69c26c7fd260b5263121f975",
+    "raw_name": "Oluwatoba Beauty",
+    "display_name": "Beauty Oluwatoba",
+    "salutation": "Beauty",
+    "email": "beautyoluwatoba1@gmail.com",
+    "matric_display": "244072",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
     "source": "form_receipt",
     "_id": "FORM_171",
     "raw_name": "Bolarinwa Ayorinde",
@@ -111,6 +190,19 @@
     "in_db": true
   },
   {
+    "source": "website_registered_ui",
+    "_id": "69d644296fee223cec0d5cd4",
+    "raw_name": "Owoyomi Boluwatife progress",
+    "display_name": "Boluwatife Owoyomi",
+    "salutation": "Boluwatife",
+    "email": "oboluwatifeprogress@gmail.com",
+    "matric_display": "244076",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
     "source": "website",
     "_id": "69b8340c376298834e19f3a2",
     "raw_name": "Charles Adebiyi",
@@ -121,6 +213,19 @@
     "department": "IPE",
     "has_receipt": true,
     "receipt_url": "Website Payment (Verified)",
+    "in_db": true
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69bb8f739de7e09ebd0fd813",
+    "raw_name": "Ejikeme-Alua Chidiebube",
+    "display_name": "Chidiebube Ejikeme-Alua",
+    "salutation": "Chidiebube",
+    "email": "amarachiejikemealua@gmail.com",
+    "matric_display": "258425",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
     "in_db": true
   },
   {
@@ -179,6 +284,19 @@
     "form_phone": "08148284142"
   },
   {
+    "source": "website_registered_ui",
+    "_id": "69bcfcd40dec4dffc57113de",
+    "raw_name": "Olakulehin David Olamide",
+    "display_name": "David Olakulehin",
+    "salutation": "David",
+    "email": "david.olakulehin@gmail.com",
+    "matric_display": "244068",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
     "source": "website",
     "_id": "69c26c2fd260b5263121f96e",
     "raw_name": "DivineFavour Douglas",
@@ -205,6 +323,20 @@
     "receipt_url": "https://drive.google.com/open?id=1GJvgNZmrWeCua-KijrOANQm_sIztlihF",
     "in_db": false,
     "phone": "09134387706"
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69c82e1502d88c505319a700",
+    "raw_name": "OSEAHUMEN EFUA",
+    "display_name": "Efua Oseahumen",
+    "salutation": "Efua",
+    "email": "efuaoseahumen@gmail.com",
+    "alternateEmail": "goseahumen251159@stu.ui.edu.ng",
+    "matric_display": "251159",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
   },
   {
     "source": "paid_direct_db",
@@ -260,6 +392,19 @@
     "in_db": true
   },
   {
+    "source": "website_paid",
+    "_id": "69b92fa0cfd4c3f3a4e205b0",
+    "raw_name": "Ibukunoluwa Ikugbonmire",
+    "display_name": "Ibukunoluwa Ikugbonmire",
+    "salutation": "Ibukunoluwa",
+    "email": "pikugbonmire@gmail.com",
+    "matric_display": "251139",
+    "department": "Industrial Engineering",
+    "has_receipt": true,
+    "receipt_url": "Website Payment Verified",
+    "in_db": true
+  },
+  {
     "source": "form_receipt",
     "_id": "FORM_168",
     "raw_name": "Ihemelandu Kingsley",
@@ -272,6 +417,19 @@
     "receipt_url": "https://drive.google.com/open?id=1oeStIa2_Nc3EBXXK7TY7kI7CCYZtVx0S",
     "in_db": false,
     "phone": "09035810428"
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69f5a4016eecbb3aedba3dac",
+    "raw_name": "ADIDI ISAAC TOBILOBA",
+    "display_name": "Isaac Adidi",
+    "salutation": "Isaac",
+    "email": "adidiisaac08@gmail.com",
+    "matric_display": "251111",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
   },
   {
     "source": "website",
@@ -311,6 +469,20 @@
     "department": "IPE",
     "has_receipt": true,
     "receipt_url": "Website Payment (Verified)",
+    "in_db": true
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "69bd08698d82d8f5fda6f485",
+    "raw_name": "Olasunkanmi Joseph Iyanuoluwa",
+    "display_name": "Joseph Olasunkanmi",
+    "salutation": "Joseph",
+    "email": "joseph.creativedesigns@gmail.com",
+    "alternateEmail": "jolasunkanmi251151@stu.ui.edu.ng",
+    "matric_display": "251151",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
     "in_db": true
   },
   {
@@ -397,6 +569,19 @@
     "phone": "09075703751"
   },
   {
+    "source": "website_registered_ui",
+    "_id": "69ba980478b63bf207e6f951",
+    "raw_name": "Mayowa Moyo-ladipo",
+    "display_name": "Mayowa Moyo-ladipo",
+    "salutation": "Mayowa",
+    "email": "mahkuny01@gmail.com",
+    "matric_display": "251142",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
     "source": "form_receipt",
     "_id": "69b90b2b65c87105f1e2816f",
     "raw_name": "Mubarak Ahmed",
@@ -409,6 +594,32 @@
     "receipt_url": "https://drive.google.com/open?id=1L0uJSQ_n-QbH1S56ybwJMS0xqJXybcxP",
     "in_db": true,
     "phone": "08059438210"
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "6aa2852f087c8c58c15a72bc",
+    "raw_name": "oyedeji Muhammadul'Awwal Olamilekan",
+    "display_name": "Muhammadul'Awwal Oyedeji",
+    "salutation": "Muhammadul'Awwal",
+    "email": "oyedejiawwal57@gmail.com",
+    "matric_display": "251333",
+    "department": "Faculty of Technology",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
+    "source": "website_registered_external",
+    "_id": "6aa24bfa4bbcd8a492039a82",
+    "raw_name": "Muslimah Sulaimon",
+    "display_name": "Muslimah Sulaimon",
+    "salutation": "Muslimah",
+    "email": "sulaimonmuslimah1@gmail.com",
+    "matric_display": "Systems Engineering",
+    "department": "Systems Engineering (UNILAG)",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (External)",
+    "in_db": true
   },
   {
     "source": "form_receipt",
@@ -507,6 +718,32 @@
     "form_phone": "09059980811"
   },
   {
+    "source": "website_registered_ui",
+    "_id": "69d97df83f1f3b7d27bd65cc",
+    "raw_name": "Matiluko Oluwasegun Oluwatobiloba",
+    "display_name": "Oluwasegun Matiluko",
+    "salutation": "Oluwasegun",
+    "email": "omatiluko244056@stu.ui.edu.ng",
+    "matric_display": "244056",
+    "department": "Industrial and Production Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
+    "source": "website_paid",
+    "_id": "69b8860c376298834e19f3f0",
+    "raw_name": "Oluwaseunara Sonubi",
+    "display_name": "Oluwaseunara Sonubi",
+    "salutation": "Oluwaseunara",
+    "email": "osonubi244078@stu.ui.edu.ng",
+    "matric_display": "244078",
+    "department": "Industrial Engineering",
+    "has_receipt": true,
+    "receipt_url": "Website Payment Verified",
+    "in_db": true
+  },
+  {
     "source": "website",
     "_id": "69bef1a78bc03a459d6b7fe4",
     "raw_name": "Oluwateniara Alli",
@@ -547,6 +784,32 @@
     "receipt_url": "https://drive.google.com/open?id=1X4H1buu1WTjeS4bA_XzWqEpg9ORCsHtv",
     "in_db": true,
     "form_phone": "09079716048"
+  },
+  {
+    "source": "website_registered_ui",
+    "_id": "6a5b40c3d2ec42bfe26d35f7",
+    "raw_name": "Adebiyi Philip Abimifoluwa",
+    "display_name": "Philip Adebiyi",
+    "salutation": "Philip",
+    "email": "philipadebiyi22@gmail.com",
+    "matric_display": "250808",
+    "department": "Agricultural and Environmental Engineering",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
+  },
+  {
+    "source": "paid_direct_ui",
+    "_id": "6aa272021d16c300995af212",
+    "raw_name": "Adekunle Samuel Pelumi",
+    "display_name": "Samuel Adekunle",
+    "salutation": "Samuel",
+    "email": "adekunlesamuel468@gmail.com",
+    "matric_display": "257036",
+    "department": "Science and Technology Education",
+    "has_receipt": true,
+    "receipt_url": "Direct Payment Verified (UI Student)",
+    "in_db": true
   },
   {
     "source": "form_receipt",

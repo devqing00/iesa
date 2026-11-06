@@ -113,6 +113,7 @@ async def get_forecast(
         payments,
         enrollment_count,
         paystack_result,
+        bachs_result,
         bt_result,
         expenses_result
     ) = await asyncio.gather(
@@ -120,6 +121,10 @@ async def get_forecast(
         db["enrollments"].count_documents({"sessionId": session_id, "isActive": True}),
         db["paystackTransactions"].aggregate([
             {"$match": {"status": "success", "metadata.sessionId": session_id}},
+            {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+        ]).to_list(length=1),
+        db["bachsTransactions"].aggregate([
+            {"$match": {"status": {"$in": ["verified", "success"]}}},
             {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
         ]).to_list(length=1),
         db["bankTransfers"].aggregate([
@@ -133,9 +138,6 @@ async def get_forecast(
     )
     
     # Calculate Expected
-    # If a payment is targeted at all students, multiply amount by enrollment_count
-    # Actually, the logic in admin_stats.py uses `_estimate_target_count` which just returns enrollment_count.
-    # To be more precise, we could count specific targets, but enrollment_count is fine for the forecast.
     total_expected = 0
     target_count = max(enrollment_count, 1)
     
@@ -143,8 +145,9 @@ async def get_forecast(
         total_expected += p.get("amount", 0) * target_count
         
     total_collected_paystack = paystack_result[0]["total"] if paystack_result else 0
+    total_collected_bachs = bachs_result[0]["total"] if bachs_result else 0
     total_collected_transfer = bt_result[0]["total"] if bt_result else 0
-    total_collected = total_collected_paystack + total_collected_transfer
+    total_collected = total_collected_paystack + total_collected_bachs + total_collected_transfer
     
     total_expenses = expenses_result[0]["total"] if expenses_result else 0
     

@@ -114,6 +114,24 @@ async def initialize_payment(
         if not settings.get("onlinePaymentEnabled", True):
             raise HTTPException(status_code=403, detail="Online payments are currently disabled")
 
+        # Gateway Router: Seamlessly hand off to Bachs if active or if Paystack is unconfigured
+        bachs_key = os.getenv("BACHS_API_KEY", "")
+        if settings.get("activePaymentGateway") == "bachs" or (not PAYSTACK_SECRET_KEY and bachs_key):
+            from app.routers.bachs import initialize_bachs_payment, BachsPaymentInitializeRequest
+            bachs_res = await initialize_bachs_payment(
+                request=request,
+                payment_request=BachsPaymentInitializeRequest(paymentId=payment_request.paymentId),
+                current_user=current_user
+            )
+            return PaymentResponse(
+                transactionId=bachs_res.transactionId,
+                reference=bachs_res.reference,
+                authorizationUrl=bachs_res.authorizationUrl,
+                accessCode=bachs_res.sessionId,
+                amount=bachs_res.amount,
+                status=bachs_res.status
+            )
+
         # External students cannot make payments
         if (
             current_user.get("role") == "student"
@@ -280,6 +298,19 @@ async def verify_payment(
         transaction = await db.paystackTransactions.find_one({"reference": reference})
         
         if not transaction:
+            # Fallback to Bachs transaction for zero-downtime gateway switching
+            bachs_txn = await db.bachsTransactions.find_one({"reference": reference})
+            if bachs_txn:
+                from app.routers.bachs import verify_bachs_payment
+                b_res = await verify_bachs_payment(reference, current_user)
+                return PaymentVerifyResponse(
+                    transactionId=b_res.transactionId,
+                    reference=b_res.reference,
+                    amount=b_res.amount,
+                    status="success" if b_res.status == "verified" else b_res.status,
+                    paidAt=b_res.paidAt,
+                    channel=b_res.channel
+                )
             raise HTTPException(status_code=404, detail="Transaction not found")
         
         # Verify ownership
@@ -620,16 +651,28 @@ async def get_transactions(
         user_permissions = await get_user_permissions(user_id, str(active_session["_id"]))
         is_admin = "payment:create" in user_permissions
         
-        # Fetch transactions based on role
+        # Fetch transactions based on role (combining Paystack and Bachs)
         raw_transactions = []
-        if is_admin:
-            cursor = db.paystackTransactions.find({}).sort("createdAt", -1).limit(limit)
-        else:
-            cursor = db.paystackTransactions.find({"studentId": user_id}).sort("createdAt", -1).limit(limit)
-        
+        query_filter = {} if is_admin else {"studentId": user_id}
+
+        cursor = db.paystackTransactions.find(query_filter).sort("createdAt", -1).limit(limit)
         async for txn in cursor:
             txn["_id"] = str(txn["_id"])
+            txn["gateway"] = "paystack"
             raw_transactions.append(txn)
+
+        bachs_cursor = db.bachsTransactions.find(query_filter).sort("createdAt", -1).limit(limit)
+        async for txn in bachs_cursor:
+            txn["_id"] = str(txn["_id"])
+            txn["gateway"] = "bachs"
+            raw_transactions.append(txn)
+
+        # Sort merged transactions by createdAt descending
+        raw_transactions.sort(
+            key=lambda x: x.get("createdAt") if isinstance(x.get("createdAt"), datetime) else datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True
+        )
+        raw_transactions = raw_transactions[:limit]
         
         if not is_admin:
             return raw_transactions
@@ -857,6 +900,20 @@ async def export_transactions_pdf(
             txn["_id"] = str(txn["_id"])
             raw_transactions.append(txn)
 
+        bachs_query = {}
+        if status and status != "all":
+            bachs_query["status"] = "verified" if status == "success" else status
+        bachs_cursor = db.bachsTransactions.find(bachs_query).sort("createdAt", -1).limit(limit)
+        async for txn in bachs_cursor:
+            txn["_id"] = str(txn["_id"])
+            raw_transactions.append(txn)
+
+        raw_transactions.sort(
+            key=lambda x: x.get("createdAt") if isinstance(x.get("createdAt"), datetime) else datetime.min.replace(tzinfo=timezone.utc),
+            reverse=True
+        )
+        raw_transactions = raw_transactions[:limit]
+
         payment_ids = list({
             txn["paymentId"] for txn in raw_transactions
             if txn.get("paymentId") and ObjectId.is_valid(txn["paymentId"])
@@ -951,6 +1008,12 @@ async def get_receipt_data(
         transaction = await db.paystackTransactions.find_one({"reference": reference})
         receipt_type = "paystack"
         
+        # If not found, try Bachs transactions
+        if not transaction:
+            transaction = await db.bachsTransactions.find_one({"reference": reference})
+            if transaction:
+                receipt_type = "bachs"
+
         # If not found, try bank transfers
         if not transaction:
             transaction = await db.bankTransfers.find_one({"transactionReference": reference})
@@ -1179,6 +1242,12 @@ async def download_receipt(
         transaction = await db.paystackTransactions.find_one({"reference": reference})
         payment_method = "Paystack"
         
+        # If not found, check bachsTransactions
+        if not transaction:
+            transaction = await db.bachsTransactions.find_one({"reference": reference})
+            if transaction:
+                payment_method = "Bachs"
+
         # If not found, check transactions collection (bank transfers)
         if not transaction:
             transaction = await db.transactions.find_one({"reference": reference})

@@ -12,7 +12,7 @@ from app.core.permissions import require_permission as _require_permission
 from app.core.rate_limiting import setup_rate_limiting
 from app.core.error_handling import setup_exception_handlers, setup_logging
 from app.core.scheduler import start_scheduler, stop_scheduler
-from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth
+from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, bachs, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth
 from app.db import connect_to_mongo, close_mongo_connection, get_database
 
 # Setup logging first
@@ -274,6 +274,7 @@ SENSITIVE_NO_STORE_PREFIXES = (
     f"{API_V1_PREFIX}/messages",
     f"{API_V1_PREFIX}/payments",
     f"{API_V1_PREFIX}/paystack",
+    f"{API_V1_PREFIX}/bachs",
     f"{API_V1_PREFIX}/bank-transfers",
     f"{API_V1_PREFIX}/users",
     f"{API_V1_PREFIX}/students",
@@ -376,7 +377,7 @@ async def health_detailed(user: dict = Depends(_require_permission("system:healt
     # Collection stats
     try:
         db = get_database()
-        stats_collections = ["users", "payments", "paystackTransactions", "bankTransfers",
+        stats_collections = ["users", "payments", "bachsTransactions", "paystackTransactions", "bankTransfers",
                              "announcements", "events", "classSessions", "studyGroups",
                              "resources", "enrollments", "notifications", "auditLogs"]
         collection_stats = {}
@@ -432,6 +433,7 @@ app.include_router(iesa_ai.router)  # IESA AI Assistant
 app.include_router(resources.router)  # Resource Library
 app.include_router(timetable.router)  # Timetable System
 app.include_router(paystack.router)  # Paystack Payment Integration
+app.include_router(bachs.router)     # Bachs Payment Integration
 app.include_router(audit_logs.router)  # Audit Logs (Admin Only)
 app.include_router(study_groups.router)  # Study Group Finder
 app.include_router(press.router)  # Association Press / Blog

@@ -119,6 +119,19 @@ async def create_indexes(db):
     await db.paystackTransactions.create_index("status")
     await db.paystackTransactions.create_index("createdAt")
     await db.paystackTransactions.create_index([("studentId", 1), ("createdAt", -1)])  # For student payment history
+
+    # Bachs Transactions collection indexes
+    await db.bachsTransactions.create_index("reference", unique=True)
+    await db.bachsTransactions.create_index("sessionId")
+    await db.bachsTransactions.create_index("studentId")
+    await db.bachsTransactions.create_index("status")
+    await db.bachsTransactions.create_index("createdAt")
+    await db.bachsTransactions.create_index([("studentId", 1), ("createdAt", -1)])  # For student payment history
+    await db.bachsTransactions.create_index([("eventId", 1), ("studentId", 1), ("status", 1)])
+
+    # Webhook Events collection indexes (Idempotency deduplication)
+    await db.webhookEvents.create_index("eventId", unique=True)
+    await db.webhookEvents.create_index("receivedAt", expireAfterSeconds=7776000)  # 90-day TTL index
     
     # Bank Transfers collection indexes
     await db.bankTransfers.create_index("studentId")

@@ -771,12 +771,15 @@ function EventsPage() {
     setVerifying(true);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/paystack/verify/${reference}`), {
+      const endpoint = reference.includes("-BCH-")
+        ? `/api/v1/bachs/verify/${reference}`
+        : `/api/v1/paystack/verify/${reference}`;
+      const res = await fetch(getApiUrl(endpoint), {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (!res.ok) throw new Error("Failed to verify payment");
       const data = await res.json();
-      if (data.status === "success") {
+      if (data.status === "success" || data.status === "verified") {
         toast.success("Payment Verified", { description: "Your event payment was successful! You are now registered." });
       } else if (data.status === "failed") {
         toast.error("Payment Declined", { description: "Your payment was declined. Please try again or use a different payment method." });
@@ -974,7 +977,7 @@ function EventsPage() {
           <div className="text-center space-y-4">
             <div className="w-10 h-10 border-[4px] border-teal border-t-transparent rounded-full animate-spin mx-auto" />
             <p className="font-display font-black text-lg text-navy">Verifying Payment</p>
-            <p className="text-xs font-bold text-slate uppercase tracking-wider">Checking with Paystack…</p>
+            <p className="text-xs font-bold text-slate uppercase tracking-wider">Verifying payment…</p>
           </div>
         </div>
       </div>
@@ -1754,7 +1757,7 @@ function EventsPage() {
                   </div>
                   <div>
                     <p className="font-display font-black text-navy">Pay Online</p>
-                    <p className="text-xs text-navy/60">Card, bank, USSD via Paystack</p>
+                    <p className="text-xs text-navy/60">Card, bank transfer, mobile money</p>
                   </div>
                 </div>
               </button>

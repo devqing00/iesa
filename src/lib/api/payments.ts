@@ -4,7 +4,7 @@
  */
 
 import { api, buildQueryString } from './client';
-import { Payment, PaymentWithStatus, Transaction, PaystackInitResponse } from './types';
+import { Payment, PaymentWithStatus, Transaction, PaystackInitResponse, BachsInitResponse, OnlinePaymentInitResponse } from './types';
 
 // ============================================
 // Payment Dues
@@ -87,11 +87,52 @@ export async function deletePayment(paymentId: string): Promise<void> {
 }
 
 // ============================================
-// Paystack Integration
+// Paystack & Bachs Online Payment Integration
 // ============================================
 
 /**
- * Initialize a Paystack payment
+ * Initialize a Bachs payment checkout session
+ */
+export async function initializeBachsPayment(
+  paymentId: string,
+  currency: string = 'NGN'
+): Promise<BachsInitResponse> {
+  return api.post<BachsInitResponse>('/api/v1/bachs/initialize', {
+    paymentId,
+    currency,
+  });
+}
+
+/**
+ * Verify a Bachs payment
+ */
+export async function verifyBachsPayment(reference: string): Promise<Transaction> {
+  return api.get<Transaction>(`/api/v1/bachs/verify/${reference}`);
+}
+
+/**
+ * Initialize an online payment (automatically routes through Bachs or Paystack)
+ */
+export async function initializeOnlinePayment(
+  paymentId: string,
+  email?: string,
+  amount?: number
+): Promise<OnlinePaymentInitResponse> {
+  // First attempt Bachs checkout session
+  try {
+    const res = await api.post<BachsInitResponse>('/api/v1/bachs/initialize', { paymentId });
+    return res;
+  } catch (err: unknown) {
+    // If Bachs returns 503 (not configured), fallback to legacy Paystack endpoint
+    return api.post<OnlinePaymentInitResponse>('/api/v1/paystack/initialize', {
+      paymentId,
+      amount: amount || 0,
+    });
+  }
+}
+
+/**
+ * Initialize a Paystack payment (legacy)
  */
 export async function initializePaystackPayment(
   paymentId: string,
@@ -103,6 +144,16 @@ export async function initializePaystackPayment(
     email,
     amount: Math.round(amount * 100), // Convert to kobo
   });
+}
+
+/**
+ * Verify an online payment (compatible with Bachs and Paystack references)
+ */
+export async function verifyOnlinePayment(reference: string): Promise<Transaction> {
+  if (reference.includes('-BCH-')) {
+    return api.get<Transaction>(`/api/v1/bachs/verify/${reference}`);
+  }
+  return api.get<Transaction>(`/api/v1/paystack/verify/${reference}`);
 }
 
 /**

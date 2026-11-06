@@ -1034,7 +1034,8 @@ async def send_payment_receipt(
     student_email: str = None,
     student_level: str = "N/A",
     transaction_id: str = None,
-    student_matric: str = None
+    student_matric: str = None,
+    channel: str = "Online Payment"
 ):
     """Send a payment receipt email with PDF attachment"""
     from datetime import datetime
@@ -1055,7 +1056,7 @@ async def send_payment_receipt(
             payment_title=payment_title,
             amount=amount,
             paid_at=datetime.now(),
-            channel="Paystack",
+            channel=channel,
             payment_type=payment_title,
             student_matric=student_matric
         )
