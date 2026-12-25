@@ -16,6 +16,7 @@ import {
 import { auth, googleProvider } from "@/lib/firebase";
 import { getApiUrl, setTokenGetter } from "@/lib/api";
 import { sanitizeReturnToPath } from "@/lib/authRedirect";
+import { isAlumni, resolvePortalReturnTo } from "@/lib/studentAccess";
 
 // ──────────────────────────────────────────────
 // Types
@@ -52,6 +53,41 @@ export interface UserProfile {
   gender?: "male" | "female";
   openToMentorship?: boolean;
   mentorshipBio?: string;
+  graduationYear?: number;
+  currentCompany?: string;
+  currentRole?: string;
+  industry?: string;
+  location?: string;
+  linkedinUrl?: string;
+  portfolioUrl?: string;
+  openToReferrals?: boolean;
+  publicSpotlightOptIn?: boolean;
+  showEmailInDirectory?: boolean;
+  bookingUrl?: string;
+  monthlyMentorshipCap?: number;
+  showOnDonorRoll?: boolean;
+  alumniVerificationStatus?: "verified" | "pending" | "rejected";
+  graduatedFromSessionId?: string;
+  seenGuides?: string[];
+}
+
+export interface RegisterProfileExtra {
+  firstName?: string;
+  lastName?: string;
+  matricNumber?: string;
+  phone?: string;
+  level?: string;
+  admissionYear?: number;
+  graduationYear?: number;
+  currentCompany?: string;
+  currentRole?: string;
+  industry?: string;
+  location?: string;
+  linkedinUrl?: string;
+  role?: string;
+  department?: string;
+  dateOfBirth?: string;
+  gender?: "male" | "female";
 }
 
 interface AuthContextType {
@@ -60,29 +96,19 @@ interface AuthContextType {
   loading: boolean;
   firebaseUser: FirebaseUser | null;
   signInWithEmail: (email: string, password: string, redirectTo?: string) => Promise<void>;
-  signInWithGoogle: (redirectTo?: string) => Promise<boolean>;
+  signInWithGoogle: (redirectTo?: string, extra?: RegisterProfileExtra) => Promise<boolean>;
   signUpWithEmail: (
     email: string,
     password: string,
-    extra?: {
-      firstName?: string;
-      lastName?: string;
-      matricNumber?: string;
-      phone?: string;
-      level?: string;
-      admissionYear?: number;
-      role?: string;
-      department?: string;
-      dateOfBirth?: string;
-      gender?: "male" | "female";
-    },
+    extra?: RegisterProfileExtra,
     redirectTo?: string
   ) => Promise<void>;
   signOut: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   getAccessToken: (forceRefresh?: boolean) => Promise<string | null>;
   sendPasswordReset: (email: string) => Promise<void>;
-  sendVerificationEmail: () => Promise<void>;
+  sendVerificationEmail: () => Promise<{ message: string; cooldownSeconds?: number }>;
+  markGuideSeen: (toolId: string) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType>({
@@ -97,7 +123,8 @@ const AuthContext = createContext<AuthContextType>({
   refreshProfile: async () => {},
   getAccessToken: async (_forceRefresh?: boolean) => null,
   sendPasswordReset: async () => {},
-  sendVerificationEmail: async () => {},
+  sendVerificationEmail: async () => ({ message: "" }),
+  markGuideSeen: async () => {},
 });
 
 export const useAuth = () => useContext(AuthContext);
@@ -180,14 +207,23 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   /**
    * Fetch the current user profile from the backend.
    */
-  const fetchUserProfile = useCallback(async (): Promise<UserProfile | null> => {
-    const token = await getAccessToken();
+  const fetchUserProfile = useCallback(async (forceRefresh = false): Promise<UserProfile | null> => {
+    const token = await getAccessToken(forceRefresh);
     if (!token) return null;
 
     try {
-      const res = await fetch(getApiUrl("/api/v1/users/me"), {
+      let res = await fetch(getApiUrl("/api/v1/users/me"), {
         headers: { Authorization: `Bearer ${token}` },
       });
+
+      if (res.status === 401 && !forceRefresh) {
+        const refreshed = await getAccessToken(true);
+        if (refreshed) {
+          res = await fetch(getApiUrl("/api/v1/users/me"), {
+            headers: { Authorization: `Bearer ${refreshed}` },
+          });
+        }
+      }
 
       if (!res.ok) return null;
 
@@ -198,16 +234,9 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     }
   }, [getAccessToken]);
 
-  const getDefaultPostAuthPath = useCallback((profile: UserProfile | null) => {
-    if (!profile) return "/dashboard";
-    return profile.role === "admin" || profile.role === "exco"
-      ? "/admin/dashboard"
-      : "/dashboard";
-  }, []);
-
   const resolvePostAuthPath = useCallback((profile: UserProfile | null, redirectTo?: string) => {
-    return sanitizeReturnToPath(redirectTo) || getDefaultPostAuthPath(profile);
-  }, [getDefaultPostAuthPath]);
+    return resolvePortalReturnTo(profile, sanitizeReturnToPath(redirectTo));
+  }, []);
 
   const getEmailSignInMethods = useCallback(async (email?: string | null): Promise<string[]> => {
     const normalizedEmail = (email || "").trim().toLowerCase();
@@ -244,40 +273,47 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   const registerProfile = useCallback(
     async (
       fbUser: FirebaseUser,
-      extra?: {
-        firstName?: string;
-        lastName?: string;
-        matricNumber?: string;
-        phone?: string;
-        level?: string;
-        admissionYear?: number;
-        role?: string;
-        department?: string;
-        dateOfBirth?: string;
-        gender?: "male" | "female";
-      }
+      extra?: RegisterProfileExtra
     ) => {
-      const token = await fbUser.getIdToken();
-      const body: Record<string, unknown> = {
-        firebaseIdToken: token,
-        firstName: extra?.firstName || fbUser.displayName?.split(" ")[0] || "New",
-        lastName: extra?.lastName || fbUser.displayName?.split(" ").slice(1).join(" ") || "User",
+      const buildPayload = (idToken: string) => {
+        const body: Record<string, unknown> = {
+          firebaseIdToken: idToken,
+          firstName: extra?.firstName || fbUser.displayName?.split(" ")[0] || "New",
+          lastName: extra?.lastName || fbUser.displayName?.split(" ").slice(1).join(" ") || "User",
+        };
+        if (extra?.matricNumber)   body.matricNumber = extra.matricNumber;
+        if (extra?.phone)          body.phone = extra.phone;
+        if (extra?.level)          body.level = extra.level;
+        if (extra?.admissionYear)  body.admissionYear = extra.admissionYear;
+        if (extra?.graduationYear) body.graduationYear = extra.graduationYear;
+        if (extra?.currentCompany) body.currentCompany = extra.currentCompany;
+        if (extra?.currentRole)    body.currentRole = extra.currentRole;
+        if (extra?.industry)       body.industry = extra.industry;
+        if (extra?.location)       body.location = extra.location;
+        if (extra?.linkedinUrl)    body.linkedinUrl = extra.linkedinUrl;
+        if (extra?.role)           body.role = extra.role;
+        if (extra?.department)     body.department = extra.department;
+        if (extra?.dateOfBirth)    body.dateOfBirth = extra.dateOfBirth;
+        if (extra?.gender)         body.gender = extra.gender;
+        return body;
       };
-      // Only include optional fields when they have actual values
-      if (extra?.matricNumber) body.matricNumber = extra.matricNumber;
-      if (extra?.phone)        body.phone = extra.phone;
-      if (extra?.level)        body.level = extra.level;
-      if (extra?.admissionYear) body.admissionYear = extra.admissionYear;
-      if (extra?.role)         body.role = extra.role;
-      if (extra?.department)   body.department = extra.department;
-      if (extra?.dateOfBirth)  body.dateOfBirth = extra.dateOfBirth;
-      if (extra?.gender)       body.gender = extra.gender;
 
-      const res = await fetch(getApiUrl("/api/v1/auth/register-profile"), {
+      let token = await fbUser.getIdToken();
+      let res = await fetch(getApiUrl("/api/v1/auth/register-profile"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: JSON.stringify(buildPayload(token)),
       });
+
+      if (res.status === 401) {
+        await new Promise((r) => setTimeout(r, 250));
+        token = await fbUser.getIdToken(true);
+        res = await fetch(getApiUrl("/api/v1/auth/register-profile"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildPayload(token)),
+        });
+      }
 
       if (!res.ok) {
         const err = await res.json().catch(() => ({ detail: "Profile creation failed" }));
@@ -370,7 +406,13 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     });
 
     if (!res.ok) {
-      throw new Error("Account not found. Please register first.");
+      const errBody = await res.json().catch(() => null);
+      if (res.status === 404) {
+        throw new Error("Account not found. Please register first.");
+      }
+      throw new Error(
+        errBody?.detail || `Unable to verify session (${res.status}). Please try again.`,
+      );
     }
 
     const profile = await res.json();
@@ -380,7 +422,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     router.push(resolvePostAuthPath(normalized, redirectTo));
   }, [router, resolvePostAuthPath, getEmailSignInMethods, getProviderMismatchMessage]);
 
-  const signInWithGoogle = useCallback(async (redirectTo?: string): Promise<boolean> => {
+  const signInWithGoogle = useCallback(async (redirectTo?: string, extra?: RegisterProfileExtra): Promise<boolean> => {
     let credential;
     try {
       credential = await signInWithPopup(auth, googleProvider);
@@ -408,10 +450,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
     setFirebaseUser(fbUser);
 
     // Try register-profile (idempotent — creates or returns existing)
-    await registerProfile(fbUser);
+    await registerProfile(fbUser, extra);
 
-    // Fetch full profile
-    const profile = await fetchUserProfile();
+    // Fetch full profile (force-refresh token fallback if immediate lookup misses)
+    const profile = (await fetchUserProfile()) || (await fetchUserProfile(true));
     if (profile) {
       setUser(profile);
       router.push(resolvePostAuthPath(profile, redirectTo));
@@ -437,9 +479,16 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
         phone?: string;
         level?: string;
         admissionYear?: number;
+        graduationYear?: number;
+        currentCompany?: string;
+        currentRole?: string;
+        industry?: string;
+        location?: string;
+        linkedinUrl?: string;
         role?: string;
         department?: string;
         dateOfBirth?: string;
+        gender?: "male" | "female";
       },
       redirectTo?: string
     ) => {
@@ -464,8 +513,10 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       setFirebaseUser(fbUser);
 
       // Send Firebase email verification
+      const isAlumniSignup = isAlumni(extra?.level);
+      const verifyDest = isAlumniSignup ? "/alumni/mentorship" : "/dashboard";
       const actionCodeSettings = {
-        url: `${window.location.origin}/dashboard`,
+        url: `${window.location.origin}${verifyDest}`,
         handleCodeInApp: false,
       };
       await sendEmailVerification(fbUser, actionCodeSettings);
@@ -504,7 +555,12 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, [router]);
 
   const refreshProfile = useCallback(async () => {
-    const profile = await fetchUserProfile();
+    try {
+      await fbUserRef.current?.reload();
+    } catch {
+      // non-fatal
+    }
+    const profile = await fetchUserProfile(true);
     if (profile) setUser(profile);
   }, [fetchUserProfile]);
 
@@ -513,15 +569,79 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
   }, []);
 
   const handleSendVerificationEmail = useCallback(async () => {
+    const token = await getAccessToken(true);
+    if (token) {
+      const res = await fetch(getApiUrl("/api/v1/auth/resend-verification"), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ target: "primary" }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) {
+        const cd = Number(data?.cooldownSeconds ?? data?.retryAfterSeconds ?? 60);
+        return {
+          message: String(data?.message || "Verification email sent!"),
+          cooldownSeconds: Number.isFinite(cd) && cd > 0 ? cd : 60,
+        };
+      }
+      // Never bypass backend rate-limit / validation via direct Firebase fallback
+      const retryHeader = Number(res.headers.get("Retry-After"));
+      const msg = String(data?.detail || data?.error?.message || data?.message || "Could not send verification email.");
+      const matchSec = msg.match(/(\d+)s/);
+      const retryAfterSeconds =
+        Number.isFinite(retryHeader) && retryHeader > 0
+          ? retryHeader
+          : matchSec
+            ? Number(matchSec[1])
+            : res.status === 429
+              ? 60
+              : undefined;
+      const err = new Error(msg) as Error & { retryAfterSeconds?: number };
+      err.retryAfterSeconds = retryAfterSeconds;
+      throw err;
+    }
     const currentUser = fbUserRef.current;
     if (currentUser) {
-      const actionCodeSettings = {
-        url: `${window.location.origin}/dashboard`,
+      const dest = isAlumni(user?.currentLevel) ? "/alumni/mentorship" : "/dashboard/profile";
+      await sendEmailVerification(currentUser, {
+        url: `${window.location.origin}${dest}`,
         handleCodeInApp: false,
-      };
-      await sendEmailVerification(currentUser, actionCodeSettings);
+      });
+      return { message: "Verification email dispatched.", cooldownSeconds: 60 };
     }
-  }, []);
+    throw new Error("Please sign in again before requesting verification.");
+  }, [getAccessToken, user?.currentLevel]);
+
+  const markGuideSeen = useCallback(
+    async (toolId: string) => {
+      const normalized = toolId.trim();
+      if (!normalized) return;
+      setUser((prev) => {
+        if (!prev) return prev;
+        const current = prev.seenGuides ?? [];
+        if (current.includes(normalized)) return prev;
+        return { ...prev, seenGuides: [...current, normalized] };
+      });
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        await fetch(getApiUrl("/api/v1/users/me/seen-guides"), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ toolId: normalized }),
+        });
+      } catch {
+        // Non-blocking: localStorage fallback still prevents repeat opens locally
+      }
+    },
+    [getAccessToken]
+  );
 
   const contextValue = useMemo(
     () => ({
@@ -537,6 +657,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
       getAccessToken,
       sendPasswordReset: handleSendPasswordReset,
       sendVerificationEmail: handleSendVerificationEmail,
+      markGuideSeen,
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [user, loading, firebaseUser]

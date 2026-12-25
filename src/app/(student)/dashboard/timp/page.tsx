@@ -1,36 +1,78 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { usePermissions } from "@/context/PermissionsContext";
 import Link from "next/link";
 import Image from "next/image";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import { toast } from "sonner";
 import {
   getMyTimpInfo,
   applyAsMentor,
+  updateMyTimpApplication,
+  withdrawMyTimpApplication,
   submitTimpFeedback,
   getPairFeedback,
-  getPairMessages,
-  sendPairMessage,
-  APPLICATION_STATUS_STYLES,
-  PAIR_STATUS_STYLES,
 } from "@/lib/api";
-import type {
-  MyTimpInfo,
-  MentorshipPair,
-  TimpFeedback,
-  TimpMessage,
-} from "@/lib/api";
-import { buildMessagesHref } from "@/lib/messaging";
+import type { MyTimpInfo, MentorshipPair, TimpFeedback } from "@/lib/api";
 import { resolveProfileImageUrl } from "@/lib/profileImage";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { openChatDock } from "@/components/dashboard/FloatingMessagesWidget";
+import { Modal } from "@/components/ui/Modal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  TACTILE_DARK,
+  TACTILE_LIGHT,
+  TACTILE_LAVENDER,
+  TACTILE_LIME,
+  TACTILE_CRIMSON,
+} from "@/components/student/StudentPrimitives";
 
-/* ─── Helpers ────────────────────────────── */
+/* ─── Signal Palette & Constants ─────────────────────────── */
+
+const SIGNAL = {
+  crimson: "#F02B42",
+  teal: "#3EA898",
+  lavender: "#8E74D1",
+  sunny: "#E0B434",
+  lime: "#84CC3D",
+  obsidian: "#070707",
+} as const;
+
+const INPUT_CLS =
+  "w-full bg-white border-2 border-[#070707] px-3.5 py-2.5 text-sm font-medium text-[#070707] placeholder:text-black/40 focus:outline-none focus:border-[#F02B42] transition-colors";
+
+const BTN_PRIMARY_CLS =
+  `${TACTILE_DARK} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none`;
+
+const BTN_SECONDARY_CLS =
+  `${TACTILE_LIGHT} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed disabled:pointer-events-none`;
+
+const APP_STATUS_BADGE: Record<string, { label: string; bg: string; color: string }> = {
+  pending: { label: "Pending Review", bg: SIGNAL.sunny, color: SIGNAL.obsidian },
+  approved: { label: "Approved", bg: SIGNAL.lime, color: SIGNAL.obsidian },
+  rejected: { label: "Not Selected", bg: SIGNAL.crimson, color: "#FFFFFF" },
+  withdrawn: { label: "Withdrawn", bg: "#E5E5E5", color: SIGNAL.obsidian },
+};
+
+const PAIR_STATUS_BADGE: Record<string, { label: string; bg: string; color: string }> = {
+  active: { label: "Active", bg: SIGNAL.teal, color: SIGNAL.obsidian },
+  completed: { label: "Completed", bg: SIGNAL.lavender, color: "#FFFFFF" },
+  paused: { label: "Paused", bg: SIGNAL.sunny, color: SIGNAL.obsidian },
+  dissolved: { label: "Ended", bg: "#E5E5E5", color: SIGNAL.obsidian },
+};
+
+/* ─── Helpers ────────────────────────────────────────────── */
 
 function formatDate(d: string) {
-  return new Date(d).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
+  const date = new Date(d);
+  if (Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function Stars({ rating }: { rating: number }) {
@@ -40,7 +82,8 @@ function Stars({ rating }: { rating: number }) {
         <svg
           key={s}
           aria-hidden="true"
-          className={`w-4 h-4 ${s <= rating ? "text-sunny" : "text-cloud"}`}
+          className="w-3.5 h-3.5"
+          style={{ color: s <= rating ? SIGNAL.sunny : "#D4D4D4" }}
           viewBox="0 0 24 24"
           fill="currentColor"
         >
@@ -56,103 +99,117 @@ function formatLevel(level?: string | number | null): string | null {
   if (typeof level === "number") return `${level}L`;
   const trimmed = level.trim();
   if (!trimmed) return null;
-  if (/^\d+$/.test(trimmed)) return `${trimmed}L`;
-  return trimmed.toUpperCase();
-}
-
-function normalizeWhatsAppNumber(phone?: string | null): string | null {
-  if (!phone) return null;
-  const digits = String(phone).replace(/\D/g, "");
-  if (!digits) return null;
-  if (digits.startsWith("0") && digits.length === 11) {
-    return `234${digits.slice(1)}`;
-  }
-  return digits;
+  return /^\d+$/.test(trimmed) ? `${trimmed}L` : trimmed.toUpperCase();
 }
 
 function buildWhatsAppHref(phone?: string | null): string | null {
-  const digits = normalizeWhatsAppNumber(phone);
-  return digits ? `https://wa.me/${digits}` : null;
+  if (!phone) return null;
+  const digits = String(phone).replace(/\D/g, "");
+  if (!digits) return null;
+  const normalized =
+    digits.startsWith("0") && digits.length === 11 ? `234${digits.slice(1)}` : digits;
+  return `https://wa.me/${normalized}`;
 }
 
 function getInitials(name: string): string {
   return name
     .split(" ")
-    .map((part) => part.trim())
+    .map((p) => p.trim())
     .filter(Boolean)
-    .map((part) => part[0])
+    .map((p) => p[0])
     .join("")
     .slice(0, 2)
     .toUpperCase();
 }
 
-function truncateText(value: string, maxLength: number): { text: string; truncated: boolean } {
-  const trimmed = value.trim();
-  if (trimmed.length <= maxLength) {
-    return { text: trimmed, truncated: false };
+function parseSkills(skills: unknown): string[] {
+  if (Array.isArray(skills)) {
+    return skills.filter((s): s is string => typeof s === "string" && s.trim().length > 0);
   }
-  const shortened = trimmed.slice(0, Math.max(0, maxLength - 3)).trimEnd();
-  return { text: `${shortened}...`, truncated: true };
+  if (typeof skills === "string" && skills.trim().length > 0) {
+    return skills
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
 }
 
-/* ── Journey Progress helpers ── */
+function getCheckInCadence(pair: MentorshipPair): { label: string; isDue: boolean } | null {
+  if (pair.status !== "active") return null;
+  const now = Date.now();
+  if (pair.lastFeedbackAt) {
+    const then = new Date(pair.lastFeedbackAt).getTime();
+    if (!Number.isNaN(then)) {
+      const days = Math.floor((now - then) / 86_400_000);
+      if (days <= 0) return { label: "Checked in today", isDue: false };
+      if (days >= 10) return { label: `Check-in due (${days}d ago)`, isDue: true };
+      return { label: `Last check-in ${days}d ago`, isDue: false };
+    }
+  }
+  const created = new Date(pair.createdAt).getTime();
+  if (!Number.isNaN(created)) {
+    const days = Math.floor((now - created) / 86_400_000);
+    if (days >= 7) return { label: "First check-in due", isDue: true };
+  }
+  return null;
+}
+
+/* ─── Journey Progress ───────────────────────────────────── */
+
 type JourneyStep = { label: string; desc: string };
 
 const MENTOR_STEPS: JourneyStep[] = [
-  { label: "Applied", desc: "Submitted application" },
-  { label: "Approved", desc: "Ready to mentor" },
-  { label: "Paired", desc: "Matched with mentee" },
-  { label: "Check-in", desc: "First feedback" },
-  { label: "Mentoring", desc: "Actively guiding" },
+  { label: "Applied", desc: "Submitted" },
+  { label: "Approved", desc: "Verified" },
+  { label: "Paired", desc: "Matched" },
+  { label: "Check-in", desc: "First log" },
+  { label: "Mentoring", desc: "Active" },
 ];
 
 const MENTEE_STEPS: JourneyStep[] = [
-  { label: "Enrolled", desc: "Joined TIMP" },
-  { label: "Paired", desc: "Matched with mentor" },
-  { label: "Check-in", desc: "First feedback" },
-  { label: "Growing", desc: "Making progress" },
+  { label: "Enrolled", desc: "Joined" },
+  { label: "Paired", desc: "Matched" },
+  { label: "Check-in", desc: "First log" },
+  { label: "Growing", desc: "In progress" },
 ];
 
 function computeJourneyStep(info: MyTimpInfo): number {
-  const totalFb = info.pairs.reduce((s, p) => s + p.feedbackCount, 0);
+  const totalFb = info.pairs.reduce((s, p) => s + (p.feedbackCount || 0), 0);
   if (info.application) {
-    // Mentor: 0=Applied 1=Approved 2=Paired 3=Check-in 4=Mentoring
     if (totalFb >= 1 && info.pairs.some((p) => p.status === "active")) return 4;
     if (totalFb >= 1) return 3;
     if (info.pairs.length > 0) return 2;
     if (info.application.status === "approved") return 1;
     return 0;
   }
-  // Mentee: 0=Enrolled 1=Paired 2=Check-in 3=Growing
   if (totalFb >= 3) return 3;
   if (totalFb >= 1) return 2;
   if (info.pairs.length > 0) return 1;
   return 0;
 }
 
-function getPairMilestones(pair: MentorshipPair): { label: string; bg: string; text: string }[] {
-  const m: { label: string; bg: string; text: string }[] = [];
-  if (pair.feedbackCount >= 1)
-    m.push({ label: "First Check-in", bg: "bg-teal-light", text: "text-teal" });
-  if (pair.feedbackCount >= 3)
-    m.push({ label: "Consistent", bg: "bg-lime-light", text: "text-navy" });
-  if (pair.feedbackCount >= 5)
-    m.push({ label: "Dedicated", bg: "bg-sunny-light", text: "text-navy" });
+function getPairMilestones(pair: MentorshipPair): { label: string; bg: string; color: string }[] {
+  const m: { label: string; bg: string; color: string }[] = [];
+  const count = pair.feedbackCount || 0;
+  if (count >= 1) m.push({ label: "First Check-in", bg: SIGNAL.teal, color: SIGNAL.obsidian });
+  if (count >= 3) m.push({ label: "Consistent", bg: SIGNAL.lime, color: SIGNAL.obsidian });
+  if (count >= 5) m.push({ label: "Dedicated", bg: SIGNAL.sunny, color: SIGNAL.obsidian });
   if (pair.status === "completed")
-    m.push({ label: "Completed", bg: "bg-lavender-light", text: "text-lavender" });
+    m.push({ label: "Completed", bg: SIGNAL.lavender, color: "#FFFFFF" });
   return m;
 }
 
-/* ─── Component ──────────────────────────── */
+/* ─── Component ──────────────────────────────────────────── */
 
 export default function TimpPage() {
   const { user } = useAuth();
   const { hasPermission, loading: permissionsLoading } = usePermissions();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("timp");
+
   const [info, setInfo] = useState<MyTimpInfo | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // Application form
+  // Mentor application form
   const [showApply, setShowApply] = useState(false);
   const [applyForm, setApplyForm] = useState({
     motivation: "",
@@ -162,7 +219,7 @@ export default function TimpPage() {
   });
   const [submitting, setSubmitting] = useState(false);
 
-  // Feedback
+  // Feedback modal
   const [feedbackPair, setFeedbackPair] = useState<MentorshipPair | null>(null);
   const [feedbackForm, setFeedbackForm] = useState({
     rating: 4,
@@ -172,39 +229,95 @@ export default function TimpPage() {
   });
   const [submittingFeedback, setSubmittingFeedback] = useState(false);
 
-  // Feedback history
+  // Feedback history (scoped by pairId to prevent cross-pair race conditions)
   const [viewFeedback, setViewFeedback] = useState<string | null>(null);
+  const [loadingFeedback, setLoadingFeedback] = useState(false);
   const [feedbackHistory, setFeedbackHistory] = useState<TimpFeedback[]>([]);
+  const activeFeedbackPairRef = useRef<string | null>(null);
 
-  // Messaging
-  const [messagesPairId, setMessagesPairId] = useState<string | null>(null);
-  const [pairMessages, setPairMessages] = useState<TimpMessage[]>([]);
-  const [loadingMessages, setLoadingMessages] = useState(false);
-  const [newMessage, setNewMessage] = useState("");
-  const [sendingMessage, setSendingMessage] = useState(false);
-  const messagesEndRef = useRef<HTMLDivElement>(null);
+  // Pending application edit / withdraw modals
+  const [editingApp, setEditingApp] = useState(false);
+  const [savingAppEdit, setSavingAppEdit] = useState(false);
+  const [confirmWithdraw, setConfirmWithdraw] = useState(false);
+  const [withdrawing, setWithdrawing] = useState(false);
 
+  const mountedRef = useRef(true);
+  const inFlightRef = useRef(false);
   useEffect(() => {
-    if (user) fetchInfo();
-  }, [user]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const fetchInfo = async () => {
+  const fetchInfo = useCallback(async () => {
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     try {
       const data = await getMyTimpInfo();
-      setInfo(data);
+      if (mountedRef.current) setInfo(data);
     } catch {
-      // first load, might 404 — that's fine
-      setInfo({ application: null, pairs: [], isMentor: false, isMentee: false, formOpen: false, userLevel: null });
+      if (mountedRef.current) {
+        setInfo((prev) =>
+          prev ?? {
+            application: null,
+            pairs: [],
+            isMentor: false,
+            isMentee: false,
+            formOpen: false,
+            userLevel: null,
+          },
+        );
+      }
     } finally {
-      setLoading(false);
+      inFlightRef.current = false;
+      if (mountedRef.current) setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (user) void fetchInfo();
+  }, [user, fetchInfo]);
+
+  /* Visibility-aware silent background sync (45s when tab is active) */
+  useEffect(() => {
+    if (!user || loading) return;
+    const tick = () => {
+      if (document.visibilityState === "visible") void fetchInfo();
+    };
+    const interval = window.setInterval(tick, 45_000);
+    window.addEventListener("focus", tick);
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", tick);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [user, loading, fetchInfo]);
+
+  const isApplyValid =
+    applyForm.motivation.trim().length >= 20 &&
+    applyForm.skills.trim().length > 0 &&
+    applyForm.availability.trim().length > 0;
+
+  const isFeedbackValid = feedbackForm.notes.trim().length >= 10;
+
+  const totalFeedback = useMemo(
+    () => (info?.pairs ?? []).reduce((acc, p) => acc + (p.feedbackCount || 0), 0),
+    [info],
+  );
 
   const handleApply = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isApplyValid || submitting) return;
     setSubmitting(true);
     try {
-      const result = await applyAsMentor(applyForm);
+      const result = await applyAsMentor({
+        ...applyForm,
+        motivation: applyForm.motivation.trim(),
+        skills: applyForm.skills.trim(),
+        availability: applyForm.availability.trim(),
+      });
       if (result.alreadyApplied || result.reason === "already_applied") {
         toast.info("You already have an active TIMP mentor application for this session.");
       } else {
@@ -219,23 +332,67 @@ export default function TimpPage() {
     }
   };
 
+  const handleEditApplication = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isApplyValid || savingAppEdit) return;
+    setSavingAppEdit(true);
+    try {
+      await updateMyTimpApplication({
+        ...applyForm,
+        motivation: applyForm.motivation.trim(),
+        skills: applyForm.skills.trim(),
+        availability: applyForm.availability.trim(),
+      });
+      toast.success("Application updated!");
+      setEditingApp(false);
+      await fetchInfo();
+    } catch {
+      toast.error("Failed to update application");
+    } finally {
+      setSavingAppEdit(false);
+    }
+  };
+
+  const handleWithdrawApplication = async () => {
+    if (withdrawing) return;
+    setWithdrawing(true);
+    try {
+      await withdrawMyTimpApplication();
+      toast.success("Application withdrawn");
+      setConfirmWithdraw(false);
+      await fetchInfo();
+    } catch {
+      toast.error("Failed to withdraw application");
+    } finally {
+      setWithdrawing(false);
+    }
+  };
+
   const handleFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!feedbackPair) return;
+    if (!feedbackPair || !isFeedbackValid || submittingFeedback) return;
     setSubmittingFeedback(true);
     try {
       await submitTimpFeedback(feedbackPair.id, {
         rating: feedbackForm.rating,
-        notes: feedbackForm.notes,
-        concerns: feedbackForm.concerns || undefined,
+        notes: feedbackForm.notes.trim(),
+        concerns: feedbackForm.concerns.trim() || undefined,
         topicsCovered: feedbackForm.topicsCovered
-          ? feedbackForm.topicsCovered.split(",").map((s) => s.trim()).filter(Boolean)
+          ? feedbackForm.topicsCovered
+              .split(",")
+              .map((s) => s.trim())
+              .filter(Boolean)
           : undefined,
       });
-      toast.success("Feedback submitted!");
+      toast.success("Check-in logged!");
+      const submittedPairId = feedbackPair.id;
       setFeedbackPair(null);
       setFeedbackForm({ rating: 4, notes: "", concerns: "", topicsCovered: "" });
       await fetchInfo();
+      if (viewFeedback === submittedPairId) {
+        const fb = await getPairFeedback(submittedPairId);
+        if (activeFeedbackPairRef.current === submittedPairId) setFeedbackHistory(fb);
+      }
     } catch {
       toast.error("Failed to submit feedback");
     } finally {
@@ -245,72 +402,40 @@ export default function TimpPage() {
 
   const loadFeedbackHistory = async (pairId: string) => {
     if (viewFeedback === pairId) {
+      activeFeedbackPairRef.current = null;
       setViewFeedback(null);
       return;
     }
+    activeFeedbackPairRef.current = pairId;
+    setViewFeedback(pairId);
+    setLoadingFeedback(true);
     try {
       const fb = await getPairFeedback(pairId);
-      setFeedbackHistory(fb);
-      setViewFeedback(pairId);
+      if (activeFeedbackPairRef.current === pairId) setFeedbackHistory(fb);
     } catch {
-      toast.error("Failed to load feedback history");
-    }
-  };
-
-  const loadMessages = async (pairId: string) => {
-    if (messagesPairId === pairId) {
-      setMessagesPairId(null);
-      return;
-    }
-    setLoadingMessages(true);
-    try {
-      const msgs = await getPairMessages(pairId, 50);
-      setPairMessages(msgs);
-      setMessagesPairId(pairId);
-      setNewMessage("");
-      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
-    } catch {
-      toast.error("Failed to load messages");
+      if (activeFeedbackPairRef.current === pairId) {
+        toast.error("Failed to load feedback history");
+        setViewFeedback(null);
+      }
     } finally {
-      setLoadingMessages(false);
-    }
-  };
-
-  const handleSendMessage = async (pairId: string) => {
-    const text = newMessage.trim();
-    if (!text || sendingMessage) return;
-    setSendingMessage(true);
-    try {
-      await sendPairMessage(pairId, text);
-      setNewMessage("");
-      // Refresh messages
-      const msgs = await getPairMessages(pairId, 50);
-      setPairMessages(msgs);
-      setTimeout(() => messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }), 100);
-    } catch {
-      toast.error("Failed to send message");
-    } finally {
-      setSendingMessage(false);
+      if (activeFeedbackPairRef.current === pairId) setLoadingFeedback(false);
     }
   };
 
   if (permissionsLoading || loading) {
     return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader title="TIMP" />
-        <div className="flex-1 flex items-center justify-center min-h-[60vh]">
-          <div className="text-center space-y-3">
-            <div className="w-8 h-8 border-[3px] border-teal border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs font-bold text-slate uppercase tracking-wider">Loading TIMP…</p>
-          </div>
-        </div>
-      </div>
+      <main id="main-content" className="min-h-screen bg-[#F2F2F2] flex flex-col items-center justify-center gap-4 p-6">
+        <GearSpinner size={68} className="text-[#070707]" accentColor="#3EA898" label="Loading TIMP" />
+        <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-black/60">
+          Loading TIMP…
+        </span>
+      </main>
     );
   }
 
   const hasApplication = info?.application != null;
   const isApproved = info?.application?.status === "approved";
-  const formOpen = info?.formOpen ?? true;
+  const formOpen = info?.formOpen ?? false;
   const userLevel = info?.userLevel ?? null;
   const numericUserLevel =
     typeof userLevel === "number"
@@ -320,156 +445,343 @@ export default function TimpPage() {
         : NaN;
   const is100L = Number.isFinite(numericUserLevel) && numericUserLevel < 200;
 
-  // Journey progress
   const showJourney = info != null && (hasApplication || info.pairs.length > 0);
   const journeySteps = hasApplication ? MENTOR_STEPS : MENTEE_STEPS;
   const currentStep = info ? computeJourneyStep(info) : -1;
 
+  const roleSummary = isApproved
+    ? "Mentor"
+    : info?.isMentee
+      ? "Mentee"
+      : is100L
+        ? "100L"
+        : hasApplication
+          ? "Applied"
+          : "Member";
+
+  const statusSummary = hasApplication
+    ? (APP_STATUS_BADGE[info!.application!.status]?.label ?? info!.application!.status)
+    : is100L
+      ? "Auto-Match"
+      : formOpen
+        ? "Open"
+        : "Closed";
+
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader title="TIMP" />
-      <ToolHelpModal toolId="timp" isOpen={showHelp} onClose={closeHelp} />
+    <main id="main-content" className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* ═══ FULL-VIEWPORT HERO + 4-TILE SIGNAL STRIP ═══ */}
+      <div className="flex flex-col min-h-[calc(100svh-44px)]">
+        <section className="relative flex-1 flex flex-col justify-center bg-[#070707] text-white border-b border-white/[0.12] overflow-x-clip">
+          <HeroToroidalVortexCanvas variant="hero" />
+          <FilmGrainOverlay opacity={0.48} />
+          <LinedGrid dark withTicks />
 
-      <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8 space-y-8">
-        <div className="flex items-center justify-end gap-2 mb-3">
-          {hasPermission("timp:manage") && (
-            <Link
-              href="/dashboard/timp/manage"
-              className="inline-flex items-center gap-1.5 bg-snow border-[3px] border-navy rounded-xl px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.08em] text-slate hover:bg-cloud hover:text-navy transition-colors"
-            >
-              Manage TIMP
-            </Link>
-          )}
-          <HelpButton onClick={openHelp} />
-        </div>
-        {/* ── Hero ── */}
-        <div className="bg-teal border-4 border-navy rounded-3xl p-8 shadow-[6px_6px_0_0_#000] relative overflow-hidden">
-          <div className="absolute -bottom-10 -right-10 w-36 h-36 rounded-full bg-navy/10 pointer-events-none" />
-          <svg aria-hidden="true" className="absolute top-5 right-8 w-5 h-5 text-snow/20 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-            <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-          </svg>
-          <p className="text-[10px] font-bold uppercase tracking-[0.15em] text-snow/60 mb-2">Mentoring Program</p>
-          <h1 className="font-display font-black text-3xl md:text-4xl text-snow leading-tight">
-            <span className="brush-highlight brush-navy">TIMP</span>
-          </h1>
-          <p className="text-snow/70 text-sm mt-3 max-w-lg">
-            The IESA Mentoring Project pairs experienced students with newcomers for academic guidance, career advice, and personal growth.
-          </p>
-        </div>
+          <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 sm:px-8 lg:px-10 py-14 sm:py-20">
+            <div className="max-w-3xl mx-auto flex flex-col items-center text-center space-y-4">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
+                The IESA Mentoring Project
+              </span>
 
-        {/* ── Journey Progress ── */}
-        {showJourney && (
-          <div className="bg-snow border-4 border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-            <h2 className="font-display font-black text-lg text-navy mb-5">Your TIMP Journey</h2>
-            <div
-              className="flex items-center gap-2 overflow-x-auto -mx-2 px-2 pb-2 sm:overflow-visible sm:mx-0 sm:px-0 sm:pb-0"
-              role="list"
-              aria-label="TIMP progress steps"
-            >
-              {journeySteps.map((step, i) => {
-                const done = i <= currentStep;
-                const isCurrent = i === currentStep;
-                return (
-                  <div key={step.label} className={`flex items-center ${i < journeySteps.length - 1 ? "flex-1" : ""}`} role="listitem">
-                    <div className="flex flex-col items-center text-center min-w-12 sm:min-w-16">
-                      <div
-                        className={`w-9 h-9 rounded-xl flex items-center justify-center border-[3px] transition-all ${
-                          done ? "bg-lime border-navy" : "bg-ghost border-cloud"
-                        } ${isCurrent ? "ring-2 ring-lime ring-offset-2" : ""}`}
-                      >
-                        {done ? (
-                          <svg aria-hidden="true" className="w-4 h-4 text-navy" fill="currentColor" viewBox="0 0 24 24">
-                            <path fillRule="evenodd" d="M19.916 4.626a.75.75 0 0 1 .208 1.04l-9 13.5a.75.75 0 0 1-1.154.114l-6-6a.75.75 0 0 1 1.06-1.06l5.353 5.353 8.493-12.74a.75.75 0 0 1 1.04-.207Z" clipRule="evenodd" />
-                          </svg>
-                        ) : (
-                          <span className="text-xs font-bold text-slate">{i + 1}</span>
-                        )}
-                      </div>
-                      <span className={`text-[10px] font-bold mt-1.5 leading-tight ${done ? "text-navy" : "text-slate"}`}>
-                        {step.label}
-                      </span>
-                      <span className="text-[9px] text-slate hidden sm:block leading-tight">{step.desc}</span>
-                    </div>
-                    {i < journeySteps.length - 1 && (
-                      <div className={`flex-1 h-0.75 mx-1 rounded-full min-w-3 ${i < currentStep ? "bg-lime" : "bg-cloud"}`} />
-                    )}
-                  </div>
-                );
-              })}
+              <TextReveal
+                as="h1"
+                trigger="onAppear"
+                duration={140}
+                pause={0}
+                delay={0}
+                text="TIMP."
+                revealColor="#3EA898"
+                revealColor2="#FFFFFF"
+                beforeColor="rgba(255,255,255,0.14)"
+                afterColor="#FFFFFF"
+                className="font-display font-normal tracking-[-0.035em] text-4xl sm:text-5xl lg:text-6xl leading-[1.02] text-white"
+              />
+
+              <p className="text-sm sm:text-base text-white/65 max-w-lg leading-relaxed">
+                Pair with senior students or guide newcomers through academics, career prep, and campus life.
+              </p>
+
+              <div className="pt-2 flex flex-wrap items-center justify-center gap-2.5">
+                {!hasApplication && !is100L && formOpen && (
+                  <button
+                    onClick={() => {
+                      setShowApply(true);
+                      document.getElementById("timp-apply")?.scrollIntoView({ behavior: "smooth" });
+                    }}
+                    className="bg-[#F02B42] text-white border-2 border-[#F02B42] px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider hover:bg-white hover:text-[#070707] hover:border-white transition-colors"
+                  >
+                    Apply as Mentor
+                  </button>
+                )}
+                {hasPermission("timp:manage") && (
+                  <Link
+                    href="/dashboard/timp/manage"
+                    className="border border-white/35 bg-black/50 backdrop-blur-sm px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider text-white hover:bg-white hover:text-[#070707] transition-colors"
+                  >
+                    Manage TIMP →
+                  </Link>
+                )}
+              </div>
             </div>
           </div>
-        )}
+        </section>
 
-        {/* ── Application Status ── */}
-        {hasApplication && (
-          <div className="bg-snow border-4 border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-            <h2 className="font-display font-black text-lg text-navy mb-4">Your Mentor Application</h2>
-            <div className="flex items-center gap-3 mb-3">
-              <span className={`px-3 py-1 rounded-lg text-xs font-bold ${APPLICATION_STATUS_STYLES[info!.application!.status].bg} ${APPLICATION_STATUS_STYLES[info!.application!.status].text}`}>
-                {APPLICATION_STATUS_STYLES[info!.application!.status].label}
-              </span>
-              <span className="text-xs text-slate">{formatDate(info!.application!.createdAt)}</span>
-            </div>
-            {info!.application!.feedback && (
-              <p className="text-sm text-slate italic bg-ghost rounded-xl p-3 border-2 border-cloud">
-                {info!.application!.feedback}
-              </p>
+        {/* Full-width 4-tile signal strip */}
+        <div className="w-full grid grid-cols-2 lg:grid-cols-4 border-b-2 border-[#070707]">
+          <div
+            style={{ backgroundColor: SIGNAL.teal, color: SIGNAL.obsidian }}
+            className="px-5 sm:px-7 py-5 sm:py-6 border-r border-b lg:border-b-0 border-[#070707]/25"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
+              Your Role
+            </p>
+            <p className="font-display font-bold text-2xl sm:text-3xl mt-1 leading-none">
+              {roleSummary}
+            </p>
+          </div>
+
+          <div
+            style={{ backgroundColor: SIGNAL.lavender, color: "#FFFFFF" }}
+            className="px-5 sm:px-7 py-5 sm:py-6 lg:border-r border-b lg:border-b-0 border-[#070707]/25"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">
+              Active Pairs
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {info?.pairs.length ?? 0}
+            </p>
+          </div>
+
+          <div
+            style={{ backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian }}
+            className="px-5 sm:px-7 py-5 sm:py-6 border-r border-[#070707]/25"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
+              Check-ins Logged
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {totalFeedback}
+            </p>
+          </div>
+
+          <div
+            style={{ backgroundColor: SIGNAL.crimson, color: "#FFFFFF" }}
+            className="px-5 sm:px-7 py-5 sm:py-6"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">
+              Applications
+            </p>
+            <p className="font-display font-bold text-2xl sm:text-3xl mt-1 leading-none">
+              {statusSummary}
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {/* ═══ MAIN WORKSPACE (REFINED BENTO BODY) ═══ */}
+      <div className="mx-auto w-full max-w-7xl px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+        {/* Top Row: Journey + Application Status side-by-side on desktop */}
+        {(showJourney || hasApplication) && (
+          <div
+            className={`grid grid-cols-1 gap-5 ${
+              showJourney && hasApplication ? "lg:grid-cols-12" : ""
+            }`}
+          >
+            {showJourney && (
+              <section
+                className={`bg-white border-2 border-[#070707] border-t-4 border-t-[#84CC3D] p-5 sm:p-6 ${
+                  hasApplication ? "lg:col-span-7" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 mb-5">
+                  <h2 className="font-display font-bold text-lg text-[#070707]">Progress</h2>
+                  <span className="font-mono text-[10px] font-bold uppercase text-black/50">
+                    Step {Math.max(1, currentStep + 1)} of {journeySteps.length}
+                  </span>
+                </div>
+                <div
+                  className="flex items-start gap-2 overflow-x-auto pb-1 sm:overflow-visible sm:pb-0 no-scrollbar"
+                  role="list"
+                  aria-label="TIMP progress steps"
+                >
+                  {journeySteps.map((step, i) => {
+                    const done = i <= currentStep;
+                    const isCurrent = i === currentStep;
+                    return (
+                      <div
+                        key={step.label}
+                        className={`flex items-center ${
+                          i < journeySteps.length - 1 ? "flex-1" : ""
+                        }`}
+                        role="listitem"
+                      >
+                        <div className="flex flex-col items-center text-center min-w-14">
+                          <div
+                            className="w-8 h-8 border-2 flex items-center justify-center font-mono text-xs font-bold"
+                            style={{
+                              backgroundColor: done ? SIGNAL.lime : "#F2F2F2",
+                              borderColor: done || isCurrent ? SIGNAL.obsidian : "#D4D4D4",
+                              color: SIGNAL.obsidian,
+                              boxShadow: isCurrent ? `0 0 0 2px ${SIGNAL.obsidian}` : undefined,
+                            }}
+                          >
+                            {done ? "✓" : i + 1}
+                          </div>
+                          <span
+                            className={`font-mono text-[10px] font-bold uppercase mt-1.5 leading-tight ${
+                              done ? "text-[#070707]" : "text-black/45"
+                            }`}
+                          >
+                            {step.label}
+                          </span>
+                          <span className="text-[10px] text-black/45 hidden sm:block leading-tight">
+                            {step.desc}
+                          </span>
+                        </div>
+                        {i < journeySteps.length - 1 && (
+                          <div
+                            className="flex-1 h-1 mx-1 min-w-3 -mt-5"
+                            style={{ backgroundColor: i < currentStep ? SIGNAL.lime : "#E5E5E5" }}
+                          />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
+            {hasApplication && (
+              <section
+                className={`bg-white border-2 border-[#070707] border-t-4 border-t-[#8E74D1] p-5 sm:p-6 flex flex-col justify-between gap-3 ${
+                  showJourney ? "lg:col-span-5" : ""
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display font-bold text-lg text-[#070707]">
+                      Mentor Application
+                    </h2>
+                    <span
+                      className="font-mono text-[10px] font-bold uppercase px-2.5 py-1"
+                      style={{
+                        backgroundColor:
+                          APP_STATUS_BADGE[info!.application!.status]?.bg ?? "#E5E5E5",
+                        color:
+                          APP_STATUS_BADGE[info!.application!.status]?.color ?? SIGNAL.obsidian,
+                      }}
+                    >
+                      {APP_STATUS_BADGE[info!.application!.status]?.label ??
+                        info!.application!.status}
+                    </span>
+                  </div>
+                  <p className="font-mono text-[10px] uppercase tracking-wider text-black/50">
+                    Submitted {formatDate(info!.application!.createdAt)}
+                  </p>
+                  {info!.application!.feedback && (
+                    <p className="text-sm text-black/75 bg-[#F2F2F2] border-l-4 border-[#070707] p-3 italic">
+                      {info!.application!.feedback}
+                    </p>
+                  )}
+                </div>
+                {info!.application!.status === "pending" && (
+                  <div className="flex flex-wrap gap-1 pt-3 border-t border-black/10">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setApplyForm({
+                          motivation: info!.application!.motivation || "",
+                          skills: info!.application!.skills || "",
+                          availability: info!.application!.availability || "",
+                          maxMentees: info!.application!.maxMentees || 2,
+                        });
+                        setEditingApp(true);
+                      }}
+                      className={`${BTN_SECONDARY_CLS} nd-tactile-join-left`}
+                    >
+                      Edit Application
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmWithdraw(true)}
+                      className={`${TACTILE_CRIMSON} nd-tactile-join-right px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-wider`}
+                    >
+                      Withdraw
+                    </button>
+                  </div>
+                )}
+              </section>
             )}
           </div>
         )}
 
-        {/* ── Apply as Mentor ── */}
+        {/* Apply / 100L / Closed */}
         {!hasApplication && (
-          <div className="bg-snow border-4 border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
+          <section
+            id="timp-apply"
+            className="bg-white border-2 border-[#070707] p-6 sm:p-8"
+            style={{
+              borderTopWidth: 4,
+              borderTopColor: is100L ? SIGNAL.lavender : formOpen ? SIGNAL.lime : SIGNAL.crimson,
+            }}
+          >
             {is100L ? (
-              /* 100L students — can only be mentees */
-              <div className="text-center space-y-3 py-4">
-                <div className="w-14 h-14 bg-lavender-light rounded-2xl flex items-center justify-center mx-auto">
-                  <svg aria-hidden="true" className="w-7 h-7 text-lavender" viewBox="0 0 24 24" fill="currentColor">
-                    <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM6.31 15.117A6.745 6.745 0 0 1 12 12a6.745 6.745 0 0 1 6.709 7.498.75.75 0 0 1-.372.568A18.034 18.034 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" clipRule="evenodd" />
-                  </svg>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <span
+                    className="inline-block font-mono text-[10px] font-bold uppercase px-2 py-0.5 text-white"
+                    style={{ backgroundColor: SIGNAL.lavender }}
+                  >
+                    100L Mentee
+                  </span>
+                  <h2 className="font-display font-bold text-xl text-[#070707]">
+                    You&apos;ll be matched automatically
+                  </h2>
+                  <p className="text-sm text-black/60 max-w-xl">
+                    The TIMP lead pairs every 100-level student with an experienced mentor. Once matched, your mentor card appears right here.
+                  </p>
                 </div>
-                <h2 className="font-display font-black text-lg text-navy">You&apos;ll be Matched with a Mentor</h2>
-                <p className="text-sm text-slate max-w-md mx-auto">
-                  As a 100-level student, you&apos;ll be paired with an experienced mentor by the TIMP lead.
-                  Sit tight — your mentor will be assigned to you soon!
-                </p>
               </div>
             ) : !formOpen ? (
-              /* Form is closed */
-              <div className="text-center space-y-3 py-4">
-                <div className="w-14 h-14 bg-coral-light rounded-2xl flex items-center justify-center mx-auto">
-                  <svg aria-hidden="true" className="w-7 h-7 text-coral" viewBox="0 0 24 24" fill="currentColor">
-                    <path fillRule="evenodd" d="M12 1.5a5.25 5.25 0 0 0-5.25 5.25v3a3 3 0 0 0-3 3v6.75a3 3 0 0 0 3 3h10.5a3 3 0 0 0 3-3v-6.75a3 3 0 0 0-3-3v-3c0-2.9-2.35-5.25-5.25-5.25Zm3.75 8.25v-3a3.75 3.75 0 1 0-7.5 0v3h7.5Z" clipRule="evenodd" />
-                  </svg>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <span
+                    className="inline-block font-mono text-[10px] font-bold uppercase px-2 py-0.5 text-white"
+                    style={{ backgroundColor: SIGNAL.crimson }}
+                  >
+                    Closed
+                  </span>
+                  <h2 className="font-display font-bold text-xl text-[#070707]">
+                    Mentor applications are closed
+                  </h2>
+                  <p className="text-sm text-black/60 max-w-xl">
+                    Check back next intake or wait to be matched with a mentor.
+                  </p>
                 </div>
-                <h2 className="font-display font-black text-lg text-navy">Applications Closed</h2>
-                <p className="text-sm text-slate max-w-md mx-auto">
-                  TIMP mentor applications are currently closed. Check back later or wait to be paired as a mentee.
-                </p>
               </div>
             ) : (
-              /* Can apply */
-              <>
-                <div className="flex items-center justify-between mb-4">
+              <div className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <div>
-                    <h2 className="font-display font-black text-lg text-navy">Become a Mentor</h2>
-                    <p className="text-sm text-slate">Share your experience and guide junior students</p>
+                    <h2 className="font-display font-bold text-xl text-[#070707]">
+                      Become a Mentor
+                    </h2>
+                    <p className="text-sm text-black/60">
+                      Guide junior students through courses, projects, and campus life.
+                    </p>
                   </div>
                   {!showApply && (
-                    <button
-                      onClick={() => setShowApply(true)}
-                      className="bg-lime border-4 border-navy press-3 press-navy px-6 py-2.5 rounded-2xl font-display font-bold text-sm text-navy transition-all"
-                    >
+                    <button onClick={() => setShowApply(true)} className={BTN_PRIMARY_CLS}>
                       Apply Now
                     </button>
                   )}
                 </div>
 
                 {showApply && (
-                  <form onSubmit={handleApply} className="space-y-4 mt-4">
+                  <form onSubmit={handleApply} className="space-y-4 pt-4 border-t border-black/10">
                     <div className="space-y-1.5">
-                      <label className="text-sm font-bold text-navy">Why do you want to be a mentor?</label>
+                      <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                        Why do you want to be a mentor? * (min 20 chars)
+                      </label>
                       <textarea
                         required
                         minLength={20}
@@ -477,525 +789,595 @@ export default function TimpPage() {
                         rows={4}
                         value={applyForm.motivation}
                         onChange={(e) => setApplyForm({ ...applyForm, motivation: e.target.value })}
-                        placeholder="Share your motivation for joining TIMP as a mentor..."
-                        className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate resize-none"
+                        placeholder="Share what you can help junior students navigate…"
+                        className={`${INPUT_CLS} resize-none`}
                       />
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-bold text-navy">Skills & Expertise</label>
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      <div className="space-y-1.5 md:col-span-1">
+                        <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                          Skills & Expertise *
+                        </label>
                         <input
                           required
                           value={applyForm.skills}
                           onChange={(e) => setApplyForm({ ...applyForm, skills: e.target.value })}
-                          placeholder="e.g. Python, MATLAB, Operations Research"
-                          className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate"
+                          placeholder="e.g. Python, MATLAB"
+                          className={INPUT_CLS}
                         />
                       </div>
-                      <div className="space-y-1.5">
-                        <label className="text-sm font-bold text-navy">Availability</label>
+                      <div className="space-y-1.5 md:col-span-1">
+                        <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                          Availability *
+                        </label>
                         <input
                           required
                           value={applyForm.availability}
-                          onChange={(e) => setApplyForm({ ...applyForm, availability: e.target.value })}
-                          placeholder="e.g. Weekdays after 4pm, weekends"
-                          className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate"
+                          onChange={(e) =>
+                            setApplyForm({ ...applyForm, availability: e.target.value })
+                          }
+                          placeholder="e.g. Weekdays after 4pm"
+                          className={INPUT_CLS}
                         />
                       </div>
+                      <div className="space-y-1.5 md:col-span-1">
+                        <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                          Max Mentees
+                        </label>
+                        <select
+                          value={applyForm.maxMentees}
+                          onChange={(e) =>
+                            setApplyForm({ ...applyForm, maxMentees: Number(e.target.value) })
+                          }
+                          title="Maximum number of mentees"
+                          className={INPUT_CLS}
+                        >
+                          {[1, 2, 3, 4, 5].map((n) => (
+                            <option key={n} value={n}>
+                              {n}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
                     </div>
-                    <div className="space-y-1.5">
-                      <label className="text-sm font-bold text-navy">Max Mentees</label>
-                      <select
-                        value={applyForm.maxMentees}
-                        onChange={(e) => setApplyForm({ ...applyForm, maxMentees: Number(e.target.value) })}
-                        title="Maximum number of mentees"
-                        className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-                      >
-                        {[1, 2, 3, 4, 5].map((n) => (
-                          <option key={n} value={n}>{n}</option>
-                        ))}
-                      </select>
-                    </div>
-                    <div className="flex gap-3 pt-2">
+                    <div className="flex flex-wrap gap-1 pt-1">
                       <button
                         type="button"
                         onClick={() => setShowApply(false)}
-                        className="px-5 py-2.5 rounded-2xl border-[3px] border-navy text-navy text-sm font-bold hover:bg-cloud transition-colors"
+                        className={`${BTN_SECONDARY_CLS} nd-tactile-join-left`}
                       >
                         Cancel
                       </button>
                       <button
                         type="submit"
-                        disabled={submitting}
-                        className="px-5 py-2.5 rounded-2xl bg-navy border-[3px] border-lime text-snow text-sm font-bold press-3 press-lime transition-all disabled:opacity-50"
+                        disabled={!isApplyValid || submitting}
+                        className={`${BTN_PRIMARY_CLS} nd-tactile-join-right`}
                       >
-                        {submitting ? "Submitting\u2026" : "Submit Application"}
+                        {submitting ? "Submitting…" : "Submit Application"}
                       </button>
                     </div>
                   </form>
                 )}
-              </>
+              </div>
             )}
-          </div>
+          </section>
         )}
 
-        {/* ── My Mentorship Pairs ── */}
+        {/* Mentorship Pairs — Clean 2-Column Bento Grid */}
         {info && info.pairs.length > 0 && (
-          <div className="space-y-4">
-            <h2 className="font-display font-black text-xl text-navy">
-              {isApproved ? "My Mentees" : "My Mentorship"}
-            </h2>
+          <section className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="font-display font-bold text-xl sm:text-2xl text-[#070707]">
+                {isApproved ? "My Mentees" : "My Mentorship"}
+              </h2>
+              <span className="font-mono text-[11px] uppercase text-black/50">
+                {info.pairs.length} pair{info.pairs.length !== 1 ? "s" : ""}
+              </span>
+            </div>
 
-            {info.pairs.map((pair) => {
-              const isMentorForPair = pair.mentorId === user?.id;
-              const otherName = isMentorForPair ? pair.menteeName : pair.mentorName;
-              const otherUserId = isMentorForPair ? pair.menteeId : pair.mentorId;
-              const otherRole = isMentorForPair ? "Mentee" : "Mentor";
-              const partner = isMentorForPair ? pair.mentee : pair.mentor;
-              const partnerName = partner?.name || otherName;
-              const partnerLevel = formatLevel(partner?.level);
-              const partnerEmail = partner?.email || null;
-              const partnerPhone = partner?.phone || null;
-              const partnerBio = partner?.bio || null;
-              const partnerSkills = Array.isArray(partner?.skills)
-                ? (partner?.skills ?? []).filter((skill) => typeof skill === "string" && skill.trim().length > 0)
-                : partner?.skills
-                  ? [String(partner.skills)].filter((skill) => skill.trim().length > 0)
-                  : [];
-              const maxBioLength = 140;
-              const maxSkills = 6;
-              const maxSkillLength = 24;
-              const bioDisplay = partnerBio ? truncateText(partnerBio, maxBioLength) : null;
-              const skillsToShow = partnerSkills.slice(0, maxSkills).map((skill) => {
-                return { skill, ...truncateText(skill, maxSkillLength) };
-              });
-              const extraSkillsCount = Math.max(0, partnerSkills.length - skillsToShow.length);
-              const whatsappHref = buildWhatsAppHref(partnerPhone);
-              const partnerAvatarUrl = resolveProfileImageUrl(partner);
-              const partnerInitials = getInitials(partnerName || otherName);
-              const statusStyle = PAIR_STATUS_STYLES[pair.status];
+            <div
+              className={`grid grid-cols-1 gap-5 ${
+                info.pairs.length > 1 ? "lg:grid-cols-2" : ""
+              }`}
+            >
+              {info.pairs.map((pair) => {
+                const isMentorForPair = pair.mentorId === user?.id;
+                const otherName = isMentorForPair ? pair.menteeName : pair.mentorName;
+                const otherUserId = isMentorForPair ? pair.menteeId : pair.mentorId;
+                const otherRole = isMentorForPair ? "Mentee" : "Mentor";
+                const partner = isMentorForPair ? pair.mentee : pair.mentor;
+                const partnerName = partner?.name || otherName;
+                const partnerLevel = formatLevel(partner?.level);
+                const partnerEmail = partner?.email || null;
+                const partnerPhone = partner?.phone || null;
+                const partnerBio = partner?.bio || null;
+                const partnerSkills = parseSkills(partner?.skills);
+                const whatsappHref = buildWhatsAppHref(partnerPhone);
+                const partnerAvatarUrl = resolveProfileImageUrl(partner);
+                const partnerInitials = getInitials(partnerName);
+                const statusBadge = PAIR_STATUS_BADGE[pair.status] ?? {
+                  label: pair.status,
+                  bg: "#E5E5E5",
+                  color: SIGNAL.obsidian,
+                };
+                const milestones = getPairMilestones(pair);
+                const cadence = getCheckInCadence(pair);
 
-              return (
-                <div
-                  key={pair.id}
-                  className="bg-snow border-4 border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]"
-                >
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
-                    <div>
-                      <div className="flex items-center gap-2 mb-1">
-                        <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold uppercase ${statusStyle.bg} ${statusStyle.text}`}>
-                          {statusStyle.label}
-                        </span>
-                        <span className="text-xs text-slate">{otherRole}</span>
-                      </div>
-                      <h3 className="font-display font-black text-lg text-navy">{partnerName}</h3>
-                      <p className="text-xs text-slate">
-                        Paired since {formatDate(pair.createdAt)} · {pair.feedbackCount} feedback entries
-                      </p>
-                    </div>
-
-                    <div className="flex gap-2 flex-wrap">
-                        <Link
-                          href={buildMessagesHref({
-                            userId: otherUserId,
-                            userName: partnerName,
-                            context: "timp_pair",
-                            contextId: pair.id,
-                            contextLabel: `TIMP ${otherRole}`,
-                          })}
-                          className="bg-lavender border-[3px] border-navy press-3 press-navy px-4 py-2 rounded-xl font-display font-bold text-xs text-navy transition-all"
+                return (
+                  <article
+                    key={pair.id}
+                    className="bg-white border-2 border-[#070707] border-t-4 border-t-[#3EA898] flex flex-col justify-between"
+                  >
+                    {/* Card Top: Identity */}
+                    <div className="p-5 sm:p-6 space-y-4">
+                      <div className="flex items-start gap-3.5">
+                        <div
+                          className="w-14 h-14 shrink-0 border-2 border-[#070707] flex items-center justify-center overflow-hidden font-mono text-sm font-bold text-white"
+                          style={{ backgroundColor: SIGNAL.lavender }}
                         >
-                          Open DM
-                        </Link>
-                        <button
-                          onClick={() => loadMessages(pair.id)}
-                          className={`border-[3px] px-4 py-2 rounded-xl font-display font-bold text-xs transition-all ${
-                            messagesPairId === pair.id
-                              ? "bg-teal border-navy text-navy shadow-[2px_2px_0_0_#000]"
-                              : "bg-teal-light border-navy text-navy hover:bg-teal/40"
-                          }`}
-                        >
-                          <span className="flex items-center gap-1.5">
-                            <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24"><path d="M4.913 2.658c2.075-.27 4.19-.408 6.337-.408 2.147 0 4.262.139 6.337.408 1.922.25 3.291 1.861 3.405 3.727a4.403 4.403 0 00-1.032-.211 50.89 50.89 0 00-8.42 0c-2.358.196-4.04 2.19-4.04 4.434v4.286a4.47 4.47 0 002.433 3.984L7.28 21.53A.75.75 0 016 21v-4.03a48.527 48.527 0 01-1.087-.128C2.905 16.58 1.5 14.833 1.5 12.862V6.638c0-1.97 1.405-3.718 3.413-3.979z" /><path d="M15.75 7.5c-1.376 0-2.739.057-4.086.169C10.124 7.797 9 9.103 9 10.609v4.285c0 1.507 1.128 2.814 2.67 2.94 1.243.102 2.5.157 3.768.165l2.782 2.781a.75.75 0 001.28-.53v-2.39l.33-.026c1.542-.125 2.67-1.433 2.67-2.94v-4.286c0-1.505-1.125-2.811-2.664-2.94A49.392 49.392 0 0015.75 7.5z" /></svg>
-                            {messagesPairId === pair.id ? "Hide Chat" : "Messages"}
-                          </span>
-                        </button>
-                        {pair.status === "active" && (
-                          <button
-                            onClick={() => {
-                              setFeedbackPair(pair);
-                              setFeedbackForm({ rating: 4, notes: "", concerns: "", topicsCovered: "" });
-                            }}
-                            className="bg-lavender border-[3px] border-navy press-3 press-navy px-4 py-2 rounded-xl font-display font-bold text-xs text-navy transition-all"
-                          >
-                            Submit Feedback
-                          </button>
-                        )}
-                        <button
-                          onClick={() => loadFeedbackHistory(pair.id)}
-                          className="bg-ghost border-[3px] border-navy rounded-xl px-4 py-2 font-display font-bold text-xs text-navy hover:bg-cloud transition-all"
-                        >
-                          {viewFeedback === pair.id ? "Hide" : "View"} History
-                        </button>
-                      </div>
-                  </div>
-
-                  <div className="bg-ghost border-2 border-cloud rounded-2xl p-4 mb-4">
-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-                      <div className="flex items-center gap-3">
-                        <div className="w-12 h-12 rounded-2xl bg-lavender-light border-[3px] border-navy flex items-center justify-center overflow-hidden">
                           {partnerAvatarUrl ? (
                             <Image
                               src={partnerAvatarUrl}
                               alt={partnerName}
-                              width={48}
-                              height={48}
+                              width={56}
+                              height={56}
                               className="w-full h-full object-cover"
                             />
                           ) : (
-                            <span className="text-navy font-black text-xs">{partnerInitials}</span>
+                            partnerInitials
                           )}
                         </div>
-                        <div>
-                          <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">
-                            {otherRole} Details
-                          </p>
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="font-display font-black text-base text-navy">{partnerName}</span>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className="font-mono text-[9px] font-bold uppercase px-2 py-0.5"
+                              style={{ backgroundColor: statusBadge.bg, color: statusBadge.color }}
+                            >
+                              {statusBadge.label}
+                            </span>
+                            <span className="font-mono text-[10px] font-bold uppercase text-black/50">
+                              {otherRole}
+                            </span>
                             {partnerLevel && (
-                              <span className="px-2 py-0.5 rounded-md bg-lime-light text-navy text-[10px] font-bold">
+                              <span
+                                className="font-mono text-[9px] font-bold px-1.5 py-0.5"
+                                style={{ backgroundColor: SIGNAL.lime, color: SIGNAL.obsidian }}
+                              >
                                 {partnerLevel}
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-slate mt-2 space-y-1">
-                            <div>
-                              <span className="font-bold text-navy">Email:</span> {partnerEmail || "Not available"}
-                            </div>
-                            <div>
-                              <span className="font-bold text-navy">Phone:</span> {partnerPhone || "Not available"}
-                            </div>
-                            <div>
-                              <span className="font-bold text-navy">Bio:</span>{" "}
-                              {bioDisplay ? (
-                                <span title={bioDisplay.truncated ? partnerBio ?? undefined : undefined}>
-                                  {bioDisplay.text}
-                                </span>
-                              ) : (
-                                "Not available"
-                              )}
-                            </div>
+                          <h3 className="font-display font-bold text-xl text-[#070707] truncate">
+                            {partnerName}
+                          </h3>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p className="font-mono text-[10px] uppercase text-black/45">
+                              Since {formatDate(pair.createdAt)} · {pair.feedbackCount || 0} check-in
+                              {(pair.feedbackCount || 0) !== 1 ? "s" : ""}
+                            </p>
+                            {cadence && (
+                              <span
+                                className="font-mono text-[9px] font-bold uppercase px-1.5 py-0.5"
+                                style={{
+                                  backgroundColor: cadence.isDue ? SIGNAL.sunny : "#F2F2F2",
+                                  color: SIGNAL.obsidian,
+                                }}
+                              >
+                                {cadence.label}
+                              </span>
+                            )}
                           </div>
-                          {partnerSkills.length > 0 ? (
-                            <div className="mt-3">
-                              <div className="text-xs text-slate">
-                                <span className="font-bold text-navy">Skills:</span>
-                              </div>
-                              <div className="mt-2 flex flex-wrap gap-2">
-                                {skillsToShow.map((item, idx) => (
-                                  <span
-                                    key={`${item.skill}-${idx}`}
-                                    className="px-2 py-0.5 rounded-md bg-sunny-light text-navy text-[10px] font-bold"
-                                    title={item.truncated ? item.skill : undefined}
-                                  >
-                                    {item.text}
-                                  </span>
-                                ))}
-                                {extraSkillsCount > 0 && (
-                                  <span className="px-2 py-0.5 rounded-md bg-ghost text-navy text-[10px] font-bold border-2 border-cloud">
-                                    +{extraSkillsCount} more
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="text-xs text-slate mt-1">
-                              <span className="font-bold text-navy">Skills:</span> Not available
-                            </div>
-                          )}
                         </div>
                       </div>
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {whatsappHref && (
-                          <a href={whatsappHref}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="bg-lime border-[3px] border-navy press-3 press-navy px-4 py-2 rounded-xl text-body font-bold text-xs text-navy transition-all"
-                          >
-                            WhatsApp
-                          </a>
-                        )}
-                        {partnerEmail && (
-                          <a href={`mailto:${partnerEmail}`}
-                            className="bg-snow border-[3px] border-navy press-3 press-navy px-4 py-2 rounded-xl text-body font-bold text-xs text-navy transition-all"
-                          >
-                            Email
-                          </a>
+
+                      {/* Contact & Bio */}
+                      <div className="bg-[#F2F2F2] border border-[#070707]/15 p-3.5 space-y-1.5 text-xs text-black/70">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                          <p className="break-all">
+                            <span className="font-mono text-[10px] uppercase text-black/45 block">
+                              Email
+                            </span>
+                            <span className="font-semibold text-[#070707]">
+                              {partnerEmail || "—"}
+                            </span>
+                          </p>
+                          <p>
+                            <span className="font-mono text-[10px] uppercase text-black/45 block">
+                              Phone
+                            </span>
+                            <span className="font-semibold text-[#070707]">
+                              {partnerPhone || "—"}
+                            </span>
+                          </p>
+                        </div>
+                        {partnerBio && (
+                          <p className="pt-1.5 border-t border-black/10 leading-relaxed line-clamp-2">
+                            {partnerBio}
+                          </p>
                         )}
                       </div>
-                    </div>
-                  </div>
 
-                  {/* Pair milestones */}
-                  {getPairMilestones(pair).length > 0 && (
-                    <div className="flex items-center gap-2 flex-wrap mb-3">
-                      <span className="text-[10px] font-bold text-slate uppercase tracking-wider">Milestones</span>
-                      {getPairMilestones(pair).map((ms) => (
-                        <span key={ms.label} className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[10px] font-bold ${ms.bg} ${ms.text}`}>
-                          <svg aria-hidden="true" className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-                          </svg>
-                          {ms.label}
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Feedback history */}
-                  {viewFeedback === pair.id && feedbackHistory.length > 0 && (
-                    <div className="space-y-3 mt-4 pt-4 border-t-[3px] border-cloud">
-                      {feedbackHistory.map((fb) => (
-                        <div key={fb.id} className="bg-ghost rounded-2xl p-4 border-2 border-cloud">
-                          <div className="flex items-center justify-between mb-2">
-                            <div className="flex items-center gap-2">
-                              <span className="text-xs font-bold text-navy">Week {fb.weekNumber}</span>
-                              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${fb.submitterRole === "mentor" ? "bg-teal-light text-teal" : "bg-lavender-light text-lavender"}`}>
-                                {fb.submitterName} ({fb.submitterRole})
-                              </span>
+                      {/* Skills & Milestones */}
+                      {(partnerSkills.length > 0 || milestones.length > 0) && (
+                        <div className="space-y-2">
+                          {partnerSkills.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {partnerSkills.slice(0, 6).map((skill, idx) => (
+                                <span
+                                  key={`${skill}-${idx}`}
+                                  className="font-mono text-[10px] font-bold px-2 py-0.5 bg-[#F2F2F2] border border-[#070707]/20 text-[#070707]"
+                                >
+                                  {skill}
+                                </span>
+                              ))}
+                              {partnerSkills.length > 6 && (
+                                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 text-black/50">
+                                  +{partnerSkills.length - 6}
+                                </span>
+                              )}
                             </div>
-                            <Stars rating={fb.rating} />
-                          </div>
-                          <p className="text-sm text-navy-muted">{fb.notes}</p>
-                          {fb.concerns && (
-                            <p className="text-xs text-coral mt-2 italic">Concern: {fb.concerns}</p>
                           )}
-                          {fb.topicsCovered && fb.topicsCovered.length > 0 && (
-                            <div className="flex gap-1 mt-2 flex-wrap">
-                              {fb.topicsCovered.map((t, i) => (
-                                <span key={i} className="px-2 py-0.5 rounded-md bg-lime-light text-navy text-[10px] font-bold">
-                                  {t}
+                          {milestones.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {milestones.map((ms) => (
+                                <span
+                                  key={ms.label}
+                                  className="font-mono text-[9px] font-bold uppercase px-2 py-0.5"
+                                  style={{ backgroundColor: ms.bg, color: ms.color }}
+                                >
+                                  ★ {ms.label}
                                 </span>
                               ))}
                             </div>
                           )}
                         </div>
-                      ))}
-                    </div>
-                  )}
-                  {viewFeedback === pair.id && feedbackHistory.length === 0 && (
-                    <p className="text-sm text-slate mt-4 pt-4 border-t-[3px] border-cloud">No feedback submitted yet.</p>
-                  )}
-
-                  {/* Messages panel */}
-                  {messagesPairId === pair.id && (
-                    <div className="mt-4 pt-4 border-t-[3px] border-cloud">
-                      <h4 className="font-display font-bold text-sm text-navy mb-3 flex items-center gap-2">
-                        <svg aria-hidden="true" className="w-4 h-4 text-teal" fill="currentColor" viewBox="0 0 24 24"><path d="M4.913 2.658c2.075-.27 4.19-.408 6.337-.408 2.147 0 4.262.139 6.337.408 1.922.25 3.291 1.861 3.405 3.727a4.403 4.403 0 00-1.032-.211 50.89 50.89 0 00-8.42 0c-2.358.196-4.04 2.19-4.04 4.434v4.286a4.47 4.47 0 002.433 3.984L7.28 21.53A.75.75 0 016 21v-4.03a48.527 48.527 0 01-1.087-.128C2.905 16.58 1.5 14.833 1.5 12.862V6.638c0-1.97 1.405-3.718 3.413-3.979z" /><path d="M15.75 7.5c-1.376 0-2.739.057-4.086.169C10.124 7.797 9 9.103 9 10.609v4.285c0 1.507 1.128 2.814 2.67 2.94 1.243.102 2.5.157 3.768.165l2.782 2.781a.75.75 0 001.28-.53v-2.39l.33-.026c1.542-.125 2.67-1.433 2.67-2.94v-4.286c0-1.505-1.125-2.811-2.664-2.94A49.392 49.392 0 0015.75 7.5z" /></svg>
-                        Pair Chat
-                      </h4>
-
-                      {loadingMessages ? (
-                        <div className="flex items-center justify-center py-6">
-                          <div className="w-5 h-5 border-[3px] border-teal border-t-transparent rounded-full animate-spin" />
-                        </div>
-                      ) : (
-                        <>
-                          {/* Message list */}
-                          <div className="max-h-72 overflow-y-auto space-y-2 mb-3 pr-1">
-                            {pairMessages.length === 0 ? (
-                              <p className="text-xs text-slate text-center py-4">No messages yet. Start the conversation!</p>
-                            ) : (
-                              pairMessages.map((msg) => {
-                                const isMe = msg.senderId === user?.id;
-                                return (
-                                  <div key={msg._id} className={`flex ${isMe ? "justify-end" : "justify-start"}`}>
-                                    <div className={`max-w-[75%] rounded-2xl px-4 py-2.5 ${
-                                      isMe
-                                        ? "bg-lime-light border-2 border-lime/40"
-                                        : "bg-ghost border-2 border-cloud"
-                                    }`}>
-                                      <div className="flex items-center gap-2 mb-1">
-                                        <span className={`text-[10px] font-bold uppercase tracking-wider ${
-                                          msg.senderRole === "mentor" ? "text-teal" : "text-lavender"
-                                        }`}>
-                                          {isMe ? "You" : msg.senderName}
-                                        </span>
-                                        <span className="text-[9px] text-slate">
-                                          {new Date(msg.createdAt).toLocaleString("en-NG", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}
-                                        </span>
-                                      </div>
-                                      <p className="text-sm text-navy whitespace-pre-wrap break-words">{msg.content}</p>
-                                    </div>
-                                  </div>
-                                );
-                              })
-                            )}
-                          </div>
-
-                          {/* Send message form */}
-                          <div ref={messagesEndRef} />
-                          <div className="flex gap-2 items-end">
-                            <textarea
-                              value={newMessage}
-                              onChange={(e) => {
-                                setNewMessage(e.target.value);
-                                const el = e.target;
-                                el.style.height = "auto";
-                                el.style.height = Math.min(el.scrollHeight, 120) + "px";
-                              }}
-                              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); handleSendMessage(pair.id); } }}
-                              placeholder="Type a message… (Shift+Enter for new line)"
-                              rows={1}
-                              className="flex-1 resize-none px-4 py-2.5 bg-ghost border-[3px] border-cloud rounded-xl text-sm text-navy placeholder:text-slate focus:border-navy focus:outline-none transition-colors"
-                              style={{ maxHeight: "120px" }}
-                            />
-                            <button
-                              onClick={() => handleSendMessage(pair.id)}
-                              disabled={!newMessage.trim() || sendingMessage}
-                              aria-label="Send message"
-                              className="bg-navy border-[3px] border-lime px-4 py-2.5 rounded-xl font-display font-bold text-xs text-snow press-2 press-lime transition-all disabled:opacity-40 disabled:cursor-not-allowed"
-                            >
-                              {sendingMessage ? (
-                                <svg aria-hidden="true" className="w-4 h-4 animate-spin" fill="none" viewBox="0 0 24 24"><circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" /><path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" /></svg>
-                              ) : (
-                                <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path d="M3.478 2.405a.75.75 0 00-.926.94l2.432 7.905H13.5a.75.75 0 010 1.5H4.984l-2.432 7.905a.75.75 0 00.926.94 60.519 60.519 0 0018.445-8.986.75.75 0 000-1.218A60.517 60.517 0 003.478 2.405z" /></svg>
-                              )}
-                            </button>
-                          </div>
-                        </>
                       )}
                     </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        )}
 
-        {/* ── No involvement yet ── */}
-        {info && !hasApplication && info.pairs.length === 0 && !showApply && (
-          <div className="bg-lavender-light border-4 border-navy rounded-3xl p-10 text-center shadow-[4px_4px_0_0_#000] space-y-4">
-            <div className="w-16 h-16 bg-teal-light rounded-2xl flex items-center justify-center mx-auto">
-              <svg aria-hidden="true" className="w-8 h-8 text-teal" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM6.31 15.117A6.745 6.745 0 0 1 12 12a6.745 6.745 0 0 1 6.709 7.498.75.75 0 0 1-.372.568A18.034 18.034 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" clipRule="evenodd" />
-              </svg>
+                    {/* Card Action Bar */}
+                    <div className="px-5 sm:px-6 py-3.5 bg-[#F2F2F2] border-t-2 border-[#070707] flex flex-wrap items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openChatDock({ userId: otherUserId, userName: partnerName })
+                          }
+                          className={`${TACTILE_LAVENDER} ${
+                            whatsappHref || partnerEmail ? "nd-tactile-join-left" : ""
+                          } px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-wider`}
+                        >
+                          Open DM
+                        </button>
+                        {whatsappHref && (
+                          <a
+                            href={whatsappHref}
+                            target="_blank"
+                            rel="noreferrer"
+                            className={`${TACTILE_LIME} ${
+                              partnerEmail ? "nd-tactile-join-mid" : "nd-tactile-join-right"
+                            } px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-wider`}
+                          >
+                            WhatsApp
+                          </a>
+                        )}
+                        {partnerEmail && (
+                          <a
+                            href={`mailto:${partnerEmail}`}
+                            className={`${BTN_SECONDARY_CLS} nd-tactile-join-right`}
+                          >
+                            Email
+                          </a>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        {pair.status === "active" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFeedbackPair(pair);
+                              setFeedbackForm({
+                                rating: 4,
+                                notes: "",
+                                concerns: "",
+                                topicsCovered: "",
+                              });
+                            }}
+                            className={`${BTN_PRIMARY_CLS} nd-tactile-join-left`}
+                          >
+                            Log Check-in
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => void loadFeedbackHistory(pair.id)}
+                          className={`${BTN_SECONDARY_CLS} ${
+                            pair.status === "active" ? "nd-tactile-join-right" : ""
+                          }`}
+                        >
+                          {viewFeedback === pair.id ? "Hide History" : "History"}
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Expandable Check-in History */}
+                    {viewFeedback === pair.id && (
+                      <div className="p-5 sm:p-6 bg-white border-t-2 border-[#070707] space-y-2.5">
+                        <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-black/50">
+                          Check-in History
+                        </p>
+                        {loadingFeedback ? (
+                          <p className="text-xs text-black/55">Loading history…</p>
+                        ) : feedbackHistory.length === 0 ? (
+                          <p className="text-sm text-black/55">No check-ins submitted yet.</p>
+                        ) : (
+                          feedbackHistory.map((fb) => (
+                            <div
+                              key={fb.id}
+                              className="bg-[#F2F2F2] border border-[#070707]/20 p-3.5 space-y-1.5"
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono text-[11px] font-bold text-[#070707]">
+                                    Week {fb.weekNumber}
+                                  </span>
+                                  <span
+                                    className="font-mono text-[9px] font-bold uppercase px-1.5 py-0.5"
+                                    style={{
+                                      backgroundColor:
+                                        fb.submitterRole === "mentor"
+                                          ? SIGNAL.teal
+                                          : SIGNAL.lavender,
+                                      color:
+                                        fb.submitterRole === "mentor"
+                                          ? SIGNAL.obsidian
+                                          : "#FFFFFF",
+                                    }}
+                                  >
+                                    {fb.submitterName} · {fb.submitterRole}
+                                  </span>
+                                </div>
+                                <Stars rating={fb.rating} />
+                              </div>
+                              <p className="text-sm text-[#070707]">{fb.notes}</p>
+                              {fb.concerns && (
+                                <p
+                                  className="text-xs italic font-medium"
+                                  style={{ color: SIGNAL.crimson }}
+                                >
+                                  Concern: {fb.concerns}
+                                </p>
+                              )}
+                              {fb.topicsCovered && fb.topicsCovered.length > 0 && (
+                                <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                  {fb.topicsCovered.map((t, i) => (
+                                    <span
+                                      key={i}
+                                      className="font-mono text-[10px] font-bold px-2 py-0.5 bg-white border border-[#070707]/20"
+                                    >
+                                      {t}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          ))
+                        )}
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
             </div>
-            <h3 className="font-display font-black text-lg text-navy">
-              {is100L ? "TIMP Mentoring" : "Join TIMP"}
-            </h3>
-            <p className="text-sm text-slate max-w-md mx-auto">
-              {is100L
-                ? "As a 100-level student, you'll be paired with a mentor by the TIMP lead. No action needed — stay tuned!"
-                : !formOpen
-                  ? "TIMP mentor applications are currently closed. Check back later or wait to be paired as a mentee."
-                  : "Apply as a mentor to guide junior students, or wait to be matched with a mentor by the TIMP lead."}
-            </p>
-          </div>
-        )}
-
-        {/* ── Feedback Modal ── */}
-        {feedbackPair && (
-          <div className="fixed inset-0 z-[70] flex items-center justify-center px-4">
-            <div className="absolute inset-0 bg-navy/50" onClick={() => setFeedbackPair(null)} />
-            <div className="relative bg-snow border-4 border-navy rounded-3xl p-8 w-full max-w-lg shadow-[6px_6px_0_0_#000] max-h-[calc(100vh-2rem)] sm:max-h-[85vh] flex flex-col overflow-y-auto">
-              <div className="flex items-center justify-between mb-6">
-                <div>
-                  <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Weekly Check-in</p>
-                  <h3 className="font-display font-black text-xl text-navy">Submit Feedback</h3>
-                </div>
-                <button onClick={() => setFeedbackPair(null)} className="p-2 rounded-xl hover:bg-cloud transition-colors" aria-label="Close">
-                  <svg aria-hidden="true" className="w-5 h-5 text-slate" viewBox="0 0 24 24" fill="currentColor">
-                    <path fillRule="evenodd" d="M5.47 5.47a.75.75 0 0 1 1.06 0L12 10.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L13.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                  </svg>
-                </button>
-              </div>
-
-              <form onSubmit={handleFeedback} className="space-y-5">
-                {/* Rating */}
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-navy">Rating</label>
-                  <div className="flex gap-2">
-                    {[1, 2, 3, 4, 5].map((r) => (
-                      <button
-                        key={r}
-                        type="button"
-                        onClick={() => setFeedbackForm({ ...feedbackForm, rating: r })}
-                        className={`w-10 h-10 rounded-xl border-[3px] font-bold transition-all ${
-                          r <= feedbackForm.rating
-                            ? "bg-sunny border-navy text-navy"
-                            : "bg-ghost border-cloud text-slate hover:border-navy"
-                        }`}
-                      >
-                        {r}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Notes */}
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-navy">Notes</label>
-                  <textarea
-                    required
-                    minLength={10}
-                    maxLength={1000}
-                    rows={3}
-                    value={feedbackForm.notes}
-                    onChange={(e) => setFeedbackForm({ ...feedbackForm, notes: e.target.value })}
-                    placeholder="How did the session go this week?"
-                    className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate resize-none"
-                  />
-                </div>
-
-                {/* Topics */}
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-navy">
-                    Topics Covered <span className="text-slate font-normal">(comma-separated)</span>
-                  </label>
-                  <input
-                    value={feedbackForm.topicsCovered}
-                    onChange={(e) => setFeedbackForm({ ...feedbackForm, topicsCovered: e.target.value })}
-                    placeholder="e.g. Python basics, CGPA calculation"
-                    className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate"
-                  />
-                </div>
-
-                {/* Concerns */}
-                <div className="space-y-1.5">
-                  <label className="text-sm font-bold text-navy">
-                    Concerns <span className="text-slate font-normal">(optional)</span>
-                  </label>
-                  <textarea
-                    rows={2}
-                    maxLength={500}
-                    value={feedbackForm.concerns}
-                    onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })}
-                    placeholder="Any issues or concerns?"
-                    className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate resize-none"
-                  />
-                </div>
-
-                <div className="flex gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() => setFeedbackPair(null)}
-                    className="flex-1 px-5 py-2.5 rounded-2xl border-[3px] border-navy text-navy text-sm font-bold hover:bg-cloud transition-colors"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={submittingFeedback}
-                    className="flex-1 px-5 py-2.5 rounded-2xl bg-navy border-[3px] border-lime text-snow text-sm font-bold press-3 press-lime transition-all disabled:opacity-50"
-                  >
-                    {submittingFeedback ? "Submitting…" : "Submit Feedback"}
-                  </button>
-                </div>
-              </form>
-            </div>
-          </div>
+          </section>
         )}
       </div>
-    </div>
+
+      {/* ─── FEEDBACK MODAL ──────────────────────────────────── */}
+      <Modal
+        isOpen={feedbackPair != null}
+        onClose={() => setFeedbackPair(null)}
+        title="Weekly Check-in Feedback"
+        size="lg"
+      >
+        <form onSubmit={handleFeedback} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Rating
+            </label>
+            <div className="flex gap-2">
+              {[1, 2, 3, 4, 5].map((r) => (
+                <button
+                  key={r}
+                  type="button"
+                  onClick={() => setFeedbackForm({ ...feedbackForm, rating: r })}
+                  className="w-10 h-10 border-2 border-[#070707] font-mono font-bold text-sm transition-colors"
+                  style={{
+                    backgroundColor: r <= feedbackForm.rating ? SIGNAL.sunny : "#FFFFFF",
+                    color: SIGNAL.obsidian,
+                  }}
+                >
+                  {r}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Notes * (min 10 chars)
+            </label>
+            <textarea
+              required
+              minLength={10}
+              maxLength={1000}
+              rows={3}
+              value={feedbackForm.notes}
+              onChange={(e) => setFeedbackForm({ ...feedbackForm, notes: e.target.value })}
+              placeholder="How did the session go this week?"
+              className={`${INPUT_CLS} resize-none`}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Topics Covered (comma-separated)
+            </label>
+            <input
+              value={feedbackForm.topicsCovered}
+              onChange={(e) =>
+                setFeedbackForm({ ...feedbackForm, topicsCovered: e.target.value })
+              }
+              placeholder="e.g. Python basics, CGPA calculation"
+              className={INPUT_CLS}
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Concerns (optional)
+            </label>
+            <textarea
+              rows={2}
+              maxLength={500}
+              value={feedbackForm.concerns}
+              onChange={(e) => setFeedbackForm({ ...feedbackForm, concerns: e.target.value })}
+              placeholder="Any issues or concerns?"
+              className={`${INPUT_CLS} resize-none`}
+            />
+          </div>
+
+          <div className="flex gap-1 pt-2">
+            <button
+              type="button"
+              onClick={() => setFeedbackPair(null)}
+              className={`${BTN_SECONDARY_CLS} nd-tactile-join-left flex-1`}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!isFeedbackValid || submittingFeedback}
+              className={`${BTN_PRIMARY_CLS} nd-tactile-join-right flex-1`}
+            >
+              {submittingFeedback ? "Submitting…" : "Submit Feedback"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ─── EDIT APPLICATION MODAL ──────────────────────────── */}
+      <Modal
+        isOpen={editingApp}
+        onClose={() => setEditingApp(false)}
+        title="Edit Mentor Application"
+        size="lg"
+      >
+        <form onSubmit={handleEditApplication} className="space-y-4">
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Motivation * (min 20 chars)
+            </label>
+            <textarea
+              required
+              minLength={20}
+              maxLength={1000}
+              rows={4}
+              value={applyForm.motivation}
+              onChange={(e) => setApplyForm({ ...applyForm, motivation: e.target.value })}
+              className={`${INPUT_CLS} resize-none`}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="space-y-1.5">
+              <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                Skills *
+              </label>
+              <input
+                required
+                value={applyForm.skills}
+                onChange={(e) => setApplyForm({ ...applyForm, skills: e.target.value })}
+                className={INPUT_CLS}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+                Availability *
+              </label>
+              <input
+                required
+                value={applyForm.availability}
+                onChange={(e) => setApplyForm({ ...applyForm, availability: e.target.value })}
+                className={INPUT_CLS}
+              />
+            </div>
+          </div>
+          <div className="space-y-1.5">
+            <label className="font-mono text-[11px] font-bold uppercase text-black/70">
+              Max Mentees
+            </label>
+            <select
+              value={applyForm.maxMentees}
+              onChange={(e) => setApplyForm({ ...applyForm, maxMentees: Number(e.target.value) })}
+              title="Maximum number of mentees"
+              className={`${INPUT_CLS} w-28`}
+            >
+              {[1, 2, 3, 4, 5].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="flex gap-1 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingApp(false)}
+              className={`${BTN_SECONDARY_CLS} nd-tactile-join-left flex-1`}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!isApplyValid || savingAppEdit}
+              className={`${BTN_PRIMARY_CLS} nd-tactile-join-right flex-1`}
+            >
+              {savingAppEdit ? "Saving…" : "Save Changes"}
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* ─── WITHDRAW CONFIRM MODAL ──────────────────────────── */}
+      <Modal
+        isOpen={confirmWithdraw}
+        onClose={() => setConfirmWithdraw(false)}
+        title="Withdraw Mentor Application?"
+        size="sm"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-black/70">
+            This removes your pending mentor application for this session. You can re-apply while applications are still open.
+          </p>
+          <div className="flex gap-1">
+            <button
+              type="button"
+              onClick={() => setConfirmWithdraw(false)}
+              className={`${BTN_SECONDARY_CLS} nd-tactile-join-left flex-1`}
+            >
+              Keep
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleWithdrawApplication()}
+              disabled={withdrawing}
+              className={`${TACTILE_CRIMSON} nd-tactile-join-right flex-1 px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-wider disabled:opacity-40`}
+            >
+              {withdrawing ? "Withdrawing…" : "Withdraw"}
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </main>
   );
 }

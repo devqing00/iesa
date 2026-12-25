@@ -65,6 +65,26 @@ def _slugify(text: str) -> str:
     return slug[:120]
 
 
+async def _is_strict_super_admin(user: dict, db) -> bool:
+    """Strictly True ONLY for super_admin — excludes regular admin, president, and all other roles."""
+    if not isinstance(user, dict):
+        return False
+    if str(user.get("role") or "").lower() in ("super_admin", "superadmin"):
+        return True
+    user_id = str(user.get("_id") or user.get("id") or "")
+    if not user_id:
+        return False
+    id_variants: list = [user_id]
+    if ObjectId.is_valid(user_id):
+        id_variants.append(ObjectId(user_id))
+    role_doc = await db["roles"].find_one({
+        "userId": {"$in": id_variants},
+        "position": "super_admin",
+        "isActive": True,
+    })
+    return bool(role_doc)
+
+
 async def _check_press_member(user: dict, db) -> bool:
     """Check if user is a press team member in the active session."""
     return await _has_press_capability(
@@ -81,7 +101,11 @@ async def _has_press_capability(
     required_permissions: list[str],
     allow_press_position_fallback: bool = False,
 ) -> bool:
-    """Check whether user has any required press capability on active-session role."""
+    """Check whether user has any required press capability across all active-session roles."""
+    # Top-level platform admins / super admins always have full press access
+    if user.get("role") in ("admin", "super_admin"):
+        return True
+
     roles = db["roles"]
     sessions = db["sessions"]
 
@@ -90,22 +114,30 @@ async def _has_press_capability(
         return False
     session_id = str(active_session.get("_id"))
 
-    user_role = await roles.find_one({
-        "userId": user["_id"],
+    user_id_variants: list = [user["_id"]]
+    if isinstance(user["_id"], str) and ObjectId.is_valid(user["_id"]):
+        user_id_variants.append(ObjectId(user["_id"]))
+
+    cursor = roles.find({
+        "userId": {"$in": user_id_variants},
         "sessionId": session_id,
         "isActive": True,
     })
-
-    if not user_role:
+    user_roles = await cursor.to_list(length=50)
+    if not user_roles:
         return False
 
-    permissions = user_role.get("permissions") or []
-    if any(permission in permissions for permission in required_permissions):
-        return True
+    for role_doc in user_roles:
+        position = str(role_doc.get("position", "")).lower()
+        if position in ("super_admin", "admin"):
+            return True
 
-    if allow_press_position_fallback:
-        position = str(user_role.get("position", ""))
-        return "press" in position.lower()
+        permissions = role_doc.get("permissions") or []
+        if any(permission in permissions for permission in required_permissions):
+            return True
+
+        if allow_press_position_fallback and "press" in position:
+            return True
 
     return False
 
@@ -249,6 +281,30 @@ async def get_published_article(slug: str, request: Request):
 # ══════════════════════════════════════════════════════════
 # AUTHOR ENDPOINTS (press team members)
 # ══════════════════════════════════════════════════════════
+
+# ══════════════════════════════════════════════════════════
+# ACCESS / CAPABILITY CHECK (avoids 403 polling noise)
+# ══════════════════════════════════════════════════════════
+
+@router.get("/me/access")
+async def get_my_press_access(user: dict = Depends(get_current_user)):
+    """Return the current user's press capabilities cleanly without triggering 403s."""
+    db = get_database()
+    is_super_admin = await _is_strict_super_admin(user, db)
+    is_member = await _check_press_member(user, db)
+    can_review = await _check_press_reviewer(user, db)
+    can_publish = await _check_press_publisher(user, db)
+    can_manage = await _check_press_manager(user, db)
+    is_head = can_review or can_publish or can_manage
+    return {
+        "isMember": is_member or is_head or is_super_admin,
+        "isHead": is_head or is_super_admin,
+        "canReview": can_review or is_super_admin,
+        "canPublish": can_publish or is_super_admin,
+        "canManage": can_manage or is_super_admin,
+        "isSuperAdmin": is_super_admin,
+    }
+
 
 @router.get("/my-articles", response_model=List[Article])
 async def list_my_articles(
@@ -418,9 +474,9 @@ async def upload_cover_image(
     import uuid
 
     # Validate file type
-    allowed_types = {"image/jpeg", "image/png", "image/webp"}
+    allowed_types = {"image/jpeg", "image/png", "image/webp", "image/gif"}
     if file.content_type not in allowed_types:
-        raise HTTPException(status_code=400, detail="Only JPEG, PNG and WebP images are allowed")
+        raise HTTPException(status_code=400, detail="Only JPEG, PNG, WebP, and GIF images are allowed")
 
     # Validate file size (5MB)
     contents = await file.read()
@@ -484,6 +540,40 @@ async def submit_article(article_id: str, request: Request, user: dict = Depends
     )
 
     return {"message": "Article submitted for review", "status": "submitted"}
+
+
+@router.post("/{article_id}/withdraw")
+async def withdraw_article(article_id: str, request: Request, user: dict = Depends(get_current_user)):
+    """Withdraw a submitted article back to draft before editorial review begins."""
+    _validate_oid(article_id)
+    db = get_database()
+    articles = db["press_articles"]
+
+    doc = await articles.find_one({"_id": ObjectId(article_id)})
+    if not doc:
+        raise HTTPException(404, "Article not found")
+    if doc["authorId"] != user["_id"]:
+        raise HTTPException(403, "Not your article")
+    if doc["status"] != "submitted":
+        raise HTTPException(400, f"Can only withdraw submitted articles (current: '{doc['status']}')")
+
+    await articles.update_one(
+        {"_id": ObjectId(article_id)},
+        {"$set": {"status": "draft", "updatedAt": datetime.now(timezone.utc)}},
+    )
+
+    await AuditLogger.log(
+        action="press.withdrawn",
+        actor_id=user["_id"],
+        actor_email=user.get("email", "unknown"),
+        resource_type="press_article",
+        resource_id=article_id,
+        details={"title": doc.get("title"), "fromStatus": "submitted", "toStatus": "draft"},
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    return {"message": "Submission withdrawn back to draft", "status": "draft"}
 
 
 @router.delete("/{article_id}")
@@ -644,7 +734,10 @@ async def start_review(article_id: str, request: Request, user: dict = Depends(g
         actor_email=user.get("email", "unknown"),
         resource_type="press_article",
         resource_id=article_id,
+        resource_label=doc.get("title"),
         details={"title": doc.get("title"), "fromStatus": "submitted", "toStatus": "in_review"},
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
     )
 
     return {"message": "Article is now in review", "status": "in_review"}
@@ -909,6 +1002,21 @@ async def publish_article(article_id: str, request: Request, user: dict = Depend
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )
+
+    # Notify the author that their article is now live
+    author_id = str(doc.get("authorId", ""))
+    if author_id:
+        slug = doc.get("slug")
+        await create_notification(
+            user_id=author_id,
+            type="press",
+            title="Article Published!",
+            message=f'Your article "{doc.get("title", "Untitled")}" is now live on IESA Press.',
+            link=f"/blog/{slug}" if slug else "/dashboard/press",
+            related_id=article_id,
+            category="press",
+        )
+
     return {"message": "Article is now live!", "status": "published"}
 
 

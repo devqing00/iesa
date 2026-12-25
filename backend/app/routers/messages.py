@@ -25,7 +25,7 @@ import os
 import io
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, UploadFile, File, Form
 from pydantic import BaseModel, Field
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
@@ -56,6 +56,7 @@ class SendMessageBody(BaseModel):
     recipientId: str
     content: str = Field("", max_length=MESSAGE_MAX_LENGTH)
     replyToId: Optional[str] = None
+    context: Optional[str] = None
 
 
 class BlockUserBody(BaseModel):
@@ -835,7 +836,7 @@ async def report_user(
                 })
 
     now = datetime.now(timezone.utc)
-    await db["dm_reports"].insert_one({
+    report_res = await db["dm_reports"].insert_one({
         "reporterId": reporter_id,
         "reportedUserId": reported_id,
         "conversationKey": conv_key,
@@ -848,6 +849,21 @@ async def report_user(
         "reviewedAt": None,
         "createdAt": now,
     })
+
+    try:
+        from app.core.error_handling import fire_and_forget
+        from app.routers.notifications import notify_admins_with_permission
+        fire_and_forget(notify_admins_with_permission(
+            permission="messages:manage",
+            type="admin_report",
+            title="New Message Report",
+            message=f"Reported conversation: {body.reason.strip()[:90]}",
+            link="/admin/moderation",
+            related_id=str(report_res.inserted_id),
+            exclude_user_id=reporter_id,
+        ))
+    except Exception:
+        pass
 
     return {"reported": True, "message": "Report submitted. An admin will review it."}
 
@@ -975,6 +991,7 @@ async def list_reports(
 
 @_admin_router.post("/reports/{report_id}/review")
 async def review_report(
+    request: Request,
     report_id: str,
     body: ReviewReportBody,
     user: dict = Depends(require_permission("messages:manage")),
@@ -1029,6 +1046,21 @@ async def review_report(
             },
         })
 
+    from app.core.audit import AuditLogger
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.MODERATION_REPORT_REVIEWED,
+        resource_type="moderation",
+        resource_id=report_id,
+        details={
+            "reportedUserId": reported_user_id,
+            "adminAction": body.action,
+            "muteDays": body.muteDays if body.action == "mute" else None,
+            "adminNote": body.adminNote,
+        },
+    )
+
     return {"reviewed": True, "action": body.action}
 
 
@@ -1055,14 +1087,24 @@ async def list_muted_users(
 
 @_admin_router.delete("/muted-users/{target_user_id}")
 async def unmute_user(
+    request: Request,
     target_user_id: str,
     user: dict = Depends(require_permission("messages:manage")),
     db: AsyncIOMotorDatabase = Depends(get_database),
 ):
     """Admin: unmute a user."""
+    from app.core.audit import AuditLogger
     result = await db["dm_mutes"].delete_one({"userId": target_user_id})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="User is not muted")
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.MODERATION_USER_UNMUTED,
+        resource_type="moderation",
+        resource_id=target_user_id,
+        details={"targetUserId": target_user_id},
+    )
     return {"unmuted": True}
 
 
@@ -1090,6 +1132,12 @@ async def send_message(
     sender_id = str(user["_id"])
     recipient_id = body.recipientId
 
+    if user.get("alumniVerificationStatus") in ("pending", "rejected"):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your alumni profile is awaiting verification before initiating direct messages.",
+        )
+
     if sender_id == recipient_id:
         raise HTTPException(status_code=400, detail="Cannot message yourself")
     if not ObjectId.is_valid(recipient_id):
@@ -1107,13 +1155,27 @@ async def send_message(
     # Verify recipient exists
     recipient = await db["users"].find_one(
         {"_id": ObjectId(recipient_id)},
-        {"firstName": 1, "lastName": 1},
+        {"firstName": 1, "lastName": 1, "dateOfBirth": 1},
     )
     if not recipient:
         raise HTTPException(status_code=404, detail="Recipient not found")
 
     # 4. Connection check
-    connected = await _are_connected(db, sender_id, recipient_id)
+    # Allow direct birthday wishes on the recipient's verified birthday today (WAT or UTC)
+    is_verified_birthday_wish = False
+    if body.context == "birthday_wish":
+        dob = recipient.get("dateOfBirth")
+        if dob is not None:
+            today_utc = datetime.now(timezone.utc).date()
+            today_wat = datetime.now(timezone(timedelta(hours=1))).date()
+            dob_date = dob.date() if isinstance(dob, datetime) else dob
+            if hasattr(dob_date, "month") and hasattr(dob_date, "day"):
+                is_verified_birthday_wish = (
+                    (dob_date.month == today_utc.month and dob_date.day == today_utc.day)
+                    or (dob_date.month == today_wat.month and dob_date.day == today_wat.day)
+                )
+
+    connected = is_verified_birthday_wish or await _are_connected(db, sender_id, recipient_id)
 
     if not connected:
         # Not connected -- create a message request instead
@@ -1330,12 +1392,14 @@ async def list_conversations(
         if oids:
             async for u in db["users"].find(
                 {"_id": {"$in": oids}},
-                {"firstName": 1, "lastName": 1, "email": 1, "lastSeenAt": 1},
+                {"firstName": 1, "lastName": 1, "email": 1, "lastSeenAt": 1, "currentLevel": 1, "showEmailInDirectory": 1},
             ):
                 uid = str(u["_id"])
+                is_alum = str(u.get("currentLevel") or "").strip().lower() in {"alumni", "graduated", "600l", "700l"}
+                expose_email = (not is_alum) or bool(u.get("showEmailInDirectory", False))
                 user_map[uid] = {
                     "name": f"{u.get('firstName', '')} {u.get('lastName', '')}".strip(),
-                    "email": u.get("email", ""),
+                    "email": u.get("email", "") if expose_email else "",
                     "lastSeenAt": u.get("lastSeenAt"),
                 }
 
@@ -1434,8 +1498,12 @@ async def get_conversation(
 
     other_user = await db["users"].find_one(
         {"_id": ObjectId(other_user_id)},
-        {"firstName": 1, "lastName": 1, "email": 1, "lastSeenAt": 1},
+        {"firstName": 1, "lastName": 1, "email": 1, "lastSeenAt": 1, "currentLevel": 1, "showEmailInDirectory": 1},
     )
+    expose_email = False
+    if other_user:
+        is_alum = str(other_user.get("currentLevel") or "").strip().lower() in {"alumni", "graduated", "600l", "700l"}
+        expose_email = (not is_alum) or bool(other_user.get("showEmailInDirectory", False))
 
     # Include connection + block status
     connected = await _are_connected(db, user_id, other_user_id)
@@ -1452,7 +1520,7 @@ async def get_conversation(
         "otherUser": {
             "id": other_user_id,
             "name": f"{other_user.get('firstName', '')} {other_user.get('lastName', '')}".strip() if other_user else "Unknown",
-            "email": other_user.get("email", "") if other_user else "",
+            "email": other_user.get("email", "") if other_user and expose_email else "",
             "lastSeenAt": other_user.get("lastSeenAt").isoformat() if other_user and other_user.get("lastSeenAt") else None,
         },
         "isConnected": connected,
@@ -1522,6 +1590,8 @@ async def search_users_for_messaging(
     cursor = db["users"].find(
         {
             "_id": {"$nin": exclude_oids},
+            "isActive": {"$ne": False},
+            "alumniVerificationStatus": {"$nin": ["pending", "rejected"]},
             "$or": [
                 {"firstName": {"$regex": pattern}},
                 {"lastName": {"$regex": pattern}},
@@ -1529,17 +1599,19 @@ async def search_users_for_messaging(
                 {"matricNumber": {"$regex": pattern}},
             ],
         },
-        {"firstName": 1, "lastName": 1, "email": 1, "level": 1, "currentLevel": 1},
+        {"firstName": 1, "lastName": 1, "email": 1, "level": 1, "currentLevel": 1, "showEmailInDirectory": 1},
     ).limit(10)
 
     # Also batch-check connection status for these users
     results = []
     async for u in cursor:
         uid = str(u["_id"])
+        is_alum = str(u.get("currentLevel") or "").strip().lower() in {"alumni", "graduated", "600l", "700l"}
+        expose_email = (not is_alum) or bool(u.get("showEmailInDirectory", False))
         results.append({
             "id": uid,
             "name": f"{u.get('firstName', '')} {u.get('lastName', '')}".strip(),
-            "email": u.get("email", ""),
+            "email": u.get("email", "") if expose_email else "",
             "level": u.get("currentLevel") or u.get("level"),
         })
 

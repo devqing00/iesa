@@ -61,14 +61,32 @@ async def _get_user_from_query_token(token: str = Query(..., description="JWT ac
 class _RealtimeManager:
     def __init__(self):
         self.connections: dict[str, dict[str, Any]] = {}
+        self.MAX_CONNS_PER_USER = 4
 
     async def connect(self, sub_id: str, ws: WebSocket, *, user_id: str, role: str, is_external: bool) -> None:
+        # Evict oldest sockets for this user if they exceed the cap (prevents leak/tab buildup)
+        user_conns = [
+            (sid, conn)
+            for sid, conn in list(self.connections.items())
+            if conn.get("user_id") == user_id
+        ]
+        if len(user_conns) >= self.MAX_CONNS_PER_USER:
+            user_conns.sort(key=lambda kv: float(kv[1].get("connected_at", 0.0)))
+            to_evict = user_conns[: len(user_conns) - self.MAX_CONNS_PER_USER + 1]
+            for old_sid, old_conn in to_evict:
+                self.connections.pop(old_sid, None)
+                try:
+                    await old_conn["ws"].close(code=4000, reason="Replaced by newer session")
+                except Exception:
+                    pass
+
         await ws.accept(headers=[(b"X-Accel-Buffering", b"no")])
         self.connections[sub_id] = {
             "ws": ws,
             "user_id": user_id,
             "role": role,
             "is_external": is_external,
+            "connected_at": time.time(),
         }
 
     def disconnect(self, sub_id: str) -> None:
@@ -102,6 +120,14 @@ class _RealtimeManager:
 
 
 _manager = _RealtimeManager()
+
+
+def get_ws_stats() -> dict[str, int]:
+    """Return active realtime notification WebSocket connection count."""
+    return {
+        "connections": len(_manager.connections),
+        "unique_users": len({c.get("user_id") for c in _manager.connections.values() if c.get("user_id")}),
+    }
 
 
 async def _broadcast_async(msg: dict[str, Any]) -> None:

@@ -620,19 +620,28 @@ async def resend_secondary_email_verification(
     
     if user_doc.get("secondaryEmailVerified"):
         return {"message": "Secondary email is already verified."}
-    
+
+    from .auth import check_verification_resend_allowed, record_verification_resend
+    check_verification_resend_allowed(user_doc, "secondary")
+
     try:
         frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
         verification_token, _ = create_verification_token(
             user_id, secondary_email, token_type="secondary_email_verification"
         )
         verification_url = f"{frontend_url}/verify-secondary-email?token={verification_token}"
-        name = f"{user_doc.get('firstName', '')} {user_doc.get('lastName', '')}".strip() or "Student"
+        eco = "alumni" if str(user_doc.get("currentLevel") or "").strip().lower() == "alumni" else "student"
+        name = f"{user_doc.get('firstName', '')} {user_doc.get('lastName', '')}".strip() or ("Graduate" if eco == "alumni" else "Student")
         await send_verification_email(
             to=secondary_email,
             name=name,
-            verification_url=verification_url
+            verification_url=verification_url,
+            ecosystem=eco,
+            is_secondary=True,
         )
+        cooldown = await record_verification_resend(users, user_id, user_doc, "secondary")
+    except HTTPException:
+        raise
     except Exception as e:
         import logging
         logging.error(f"Failed to resend secondary email verification: {e}")
@@ -640,8 +649,12 @@ async def resend_secondary_email_verification(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to send verification email. Please try again later."
         )
-    
-    return {"message": f"Verification email resent to {secondary_email}."}
+
+    return {
+        "message": f"Verification email resent to {secondary_email}.",
+        "cooldownSeconds": cooldown,
+        "retryAfterSeconds": cooldown,
+    }
 
 
 @router.delete("/secondary-email")

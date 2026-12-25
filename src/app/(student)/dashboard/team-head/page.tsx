@@ -2,20 +2,22 @@
 
 import Link from "next/link";
 import { withAuth } from "@/lib/withAuth";
-import { TeamHeadPortal } from "@/app/(admin)/admin/team-head/page";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
+import { TeamHeadPortal } from "@/components/team-head/TeamHeadPortal";
 import { usePermissions } from "@/context/PermissionsContext";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { TACTILE_DARK, TACTILE_LIGHT } from "@/components/student/StudentPrimitives";
 
 function StudentTeamHeadPage() {
   const { hasPermission, loading: permissionsLoading, loaded: permissionsLoaded } = usePermissions();
 
   if (permissionsLoading || !permissionsLoaded) {
     return (
-      <div className="min-h-screen bg-ghost p-6">
-        <div className="max-w-5xl mx-auto">
-          <div className="bg-snow border-4 border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000]">
-            <p className="font-bold text-navy">Loading team portal...</p>
-          </div>
+      <div className="min-h-[70vh] bg-[#F2F2F2] flex items-center justify-center p-6">
+        <div className="bg-white border-2 border-[#070707] px-6 py-4 flex items-center gap-3">
+          <GearSpinner size={18} className="text-[#070707]" label="Loading team portal" />
+          <span className="font-mono text-xs font-bold uppercase tracking-wider">
+            Loading team portal…
+          </span>
         </div>
       </div>
     );
@@ -23,32 +25,33 @@ function StudentTeamHeadPage() {
 
   if (!hasPermission("team_head:view_members")) {
     return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader />
-        <main id="main-content" className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-          <section className="bg-snow border-4 border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000]">
-            <p className="text-label text-slate">TEAM HEAD PORTAL</p>
-            <h1 className="font-display font-black text-display-md text-navy mt-2">Team Head Access Required</h1>
-            <p className="text-slate mt-3">
-              This page is only available to students assigned as Team Heads in the active session.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              <Link
-                href="/dashboard/teams"
-                className="bg-lime border-[3px] border-navy press-3 press-navy rounded-2xl px-5 py-2.5 text-sm font-bold text-navy"
-              >
-                Go to Teams
-              </Link>
-              <Link
-                href="/dashboard/applications"
-                className="bg-snow border-[3px] border-navy press-3 press-black rounded-2xl px-5 py-2.5 text-sm font-bold text-navy"
-              >
-                View Applications
-              </Link>
-            </div>
-          </section>
-        </main>
-      </div>
+      <main id="main-content" className="min-h-[70vh] bg-[#F2F2F2] flex items-center justify-center p-4 sm:p-6">
+        <section className="max-w-lg w-full bg-white border-2 border-[#070707] border-t-4 border-t-[#F02B42] p-6 sm:p-8 space-y-4">
+          <span className="inline-block px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase">
+            Restricted
+          </span>
+          <h1 className="font-display font-bold text-2xl text-[#070707]">
+            Team Head Access Required
+          </h1>
+          <p className="text-sm text-black/65 leading-relaxed">
+            This portal is available to students assigned as Team Heads in the active session.
+          </p>
+          <div className="flex flex-wrap gap-1 pt-2">
+            <Link
+              href="/dashboard/teams"
+              className={`${TACTILE_DARK} nd-tactile-join-left px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider`}
+            >
+              Go to Teams
+            </Link>
+            <Link
+              href="/dashboard/applications"
+              className={`${TACTILE_LIGHT} nd-tactile-join-right px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-wider`}
+            >
+              View Applications
+            </Link>
+          </div>
+        </section>
+      </main>
     );
   }
 

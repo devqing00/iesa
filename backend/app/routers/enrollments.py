@@ -7,7 +7,7 @@ Admins can view, create, update, and delete enrollments.
 
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from typing import List, Optional
 from bson import ObjectId
 from datetime import datetime, timezone
@@ -382,13 +382,18 @@ async def update_enrollment(
         actor_email=str(current_user.get("email", "") if isinstance(current_user, dict) else getattr(current_user, "email", "")),
         resource_type="enrollment",
         resource_id=enrollment_id,
-        details={"updated_fields": list(update_data.keys())}
+        session_id=updated_enrollment.get("sessionId"),
+        details={
+            "studentId": updated_enrollment.get("studentId"),
+            "changes": AuditLogger.compute_diff(existing, updated_enrollment, [k for k in update_data.keys() if k != "updatedAt"]),
+        },
     )
     return Enrollment(**updated_enrollment)
 
 
 @router.delete("/{enrollment_id}", dependencies=[Depends(require_permission("enrollment:delete"))])
 async def delete_enrollment(
+    request: Request,
     enrollment_id: str,
     current_user: User = Depends(get_current_user)
 ):
@@ -400,6 +405,7 @@ async def delete_enrollment(
     enrollments = db["enrollments"]
     
     try:
+        existing = await enrollments.find_one({"_id": ObjectId(enrollment_id)})
         result = await enrollments.delete_one({"_id": ObjectId(enrollment_id)})
     except Exception:
         raise HTTPException(status_code=400, detail="Invalid enrollment ID")
@@ -407,14 +413,18 @@ async def delete_enrollment(
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Enrollment not found")
     
-    actor_id = str(current_user.get("_id", "") if isinstance(current_user, dict) else getattr(current_user, "_id", ""))
-    actor_email = str(current_user.get("email", "") if isinstance(current_user, dict) else getattr(current_user, "email", ""))
-    await AuditLogger.log(
+    actor_dict = current_user if isinstance(current_user, dict) else {"_id": getattr(current_user, "_id", ""), "email": getattr(current_user, "email", "")}
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=actor_dict,
         action=AuditLogger.ENROLLMENT_DELETED,
-        actor_id=actor_id,
-        actor_email=actor_email,
         resource_type="enrollment",
         resource_id=enrollment_id,
+        session_id=(existing or {}).get("sessionId"),
+        details={
+            "studentId": (existing or {}).get("studentId"),
+            "level": (existing or {}).get("level"),
+        },
     )
     from app.routers.sse import publish
     from app.core.cache import cache_delete
@@ -425,6 +435,7 @@ async def delete_enrollment(
 
 @router.post("/bulk", dependencies=[Depends(require_permission("enrollment:create"))])
 async def bulk_enroll_students(
+    request: Request,
     enrollments: List[EnrollmentCreate],
     current_user: User = Depends(get_current_user)
 ):
@@ -474,6 +485,14 @@ async def bulk_enroll_students(
         except Exception as e:
             errors.append({"index": idx, "error": str(e)})
     
+    actor_dict = current_user if isinstance(current_user, dict) else {"_id": getattr(current_user, "_id", ""), "email": getattr(current_user, "email", "")}
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=actor_dict,
+        action=AuditLogger.ENROLLMENT_BULK_CREATED,
+        resource_type="enrollment",
+        details={"createdCount": len(created), "errorCount": len(errors), "submittedCount": len(enrollments)},
+    )
     return {
         "created": len(created),
         "errors": len(errors),

@@ -16,7 +16,8 @@ export interface ReceiptEventData {
 export interface ReceiptData {
   transactionId: string;
   reference: string;
-  receiptType: "paystack" | "bank_transfer";
+  sessionName?: string | null;
+  receiptType: "paystack" | "bachs" | "bank_transfer";
   isEventPayment?: boolean;
   event?: ReceiptEventData | null;
   student: {
@@ -31,6 +32,7 @@ export interface ReceiptData {
     category: string;
     amount: number;
     description?: string;
+    sessionName?: string | null;
   };
   transaction: {
     method: string;

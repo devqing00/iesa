@@ -1,40 +1,31 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
+import { toast } from "sonner";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  ChevronEyebrow,
+  LinedGrid,
+  NeidenCursor,
+  ProgressiveBottomBlur,
+  RollingText,
+  ScrollEdgeProgressAndTopBtn,
+  SmoothScrollController,
+  StaggerReveal,
+} from "@/components/landing/MotionPrimitives";
+import { LandingHeader } from "@/components/landing/LandingHeader";
+import { LandingFooter } from "@/components/landing/LandingFooter";
+import { Alumni3DIcon } from "@/components/alumni/AlumniPrimitives";
+import { LetsTalkSection } from "@/components/landing/SharedSections";
 import { getApiUrl } from "@/lib/api";
-
-interface ArticlePublic {
-  _id: string;
-  title: string;
-  slug: string;
-  excerpt?: string;
-  category: string;
-  tags: string[];
-  coverImageUrl?: string;
-  authorName: string;
-  authorProfilePicture?: string;
-  viewCount: number;
-  likeCount: number;
-  publishedAt?: string;
-  createdAt: string;
-}
-
-const CATEGORY_COLORS: Record<string, { bg: string; text: string }> = {
-  news: { bg: "bg-lime-light", text: "text-navy" },
-  feature: { bg: "bg-lavender-light", text: "text-navy" },
-  opinion: { bg: "bg-coral-light", text: "text-navy" },
-  interview: { bg: "bg-teal-light", text: "text-navy" },
-  event_coverage: { bg: "bg-sunny-light", text: "text-navy" },
-  academic: { bg: "bg-lime-light", text: "text-navy" },
-  campus_life: { bg: "bg-coral-light", text: "text-navy" },
-  tech: { bg: "bg-lavender-light", text: "text-navy" },
-  sports: { bg: "bg-teal-light", text: "text-navy" },
-  other: { bg: "bg-cloud", text: "text-navy" },
-};
+import {
+  CURATED_PRESS_ARTICLES,
+  type ArticlePublic,
+} from "@/lib/pressFallback";
+import { getArticleCategorySignal } from "@/lib/publicPalette";
+import "@/styles/neiden.css";
 
 const CATEGORIES = [
   "all",
@@ -49,33 +40,105 @@ const CATEGORIES = [
   "sports",
 ];
 
+function formatArticleDate(dateStr?: string): string {
+  if (!dateStr) return "RECENT";
+  const d = new Date(dateStr);
+  if (Number.isNaN(d.getTime())) return "RECENT";
+  return d
+    .toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+      year: "numeric",
+    })
+    .toUpperCase();
+}
+
+function estimateReadMinutes(article: ArticlePublic): string {
+  const words = (article.content || article.excerpt || "").split(/\s+/).length;
+  const mins = Math.max(3, Math.ceil(words / 180) + 2);
+  return `${mins} MIN. READ`;
+}
+
+function resolveCover(category: string, coverImageUrl?: string): string {
+  if (coverImageUrl && coverImageUrl.trim()) return coverImageUrl;
+  const fallback = CURATED_PRESS_ARTICLES.find(
+    (a) => a.category.toLowerCase() === category.toLowerCase(),
+  );
+  return fallback?.coverImageUrl || "/images/landing/innovation-team.jpg";
+}
+
 export default function BlogPage() {
-  const [articles, setArticles] = useState<ArticlePublic[]>([]);
+  const [apiArticles, setApiArticles] = useState<ArticlePublic[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [activeCategory, setActiveCategory] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+
+  const [subscribeEmail, setSubscribeEmail] = useState("");
+  const [subscribed, setSubscribed] = useState(false);
+  const [subscribing, setSubscribing] = useState(false);
+
+  const handleSubscribe = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const email = subscribeEmail.trim();
+    if (!email) return;
+    setSubscribing(true);
+    try {
+      const res = await fetch(getApiUrl("/api/v1/contact"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: "Newsletter Subscriber",
+          email,
+          subject: "Blog Newsletter Signup",
+          message: `Please add ${email} to the IESA Press blog updates and IEPOD notices list.`,
+        }),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => null);
+        throw new Error(err?.detail || "Could not subscribe right now.");
+      }
+      setSubscribed(true);
+      setSubscribeEmail("");
+      toast.success("Subscribed to IESA Press updates.");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Subscription failed.");
+    } finally {
+      setSubscribing(false);
+    }
+  };
+
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(searchQuery), 300);
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 260);
     return () => clearTimeout(t);
   }, [searchQuery]);
 
   const fetchArticles = useCallback(async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
     try {
       setLoading(true);
       const params = new URLSearchParams();
       if (activeCategory !== "all") params.set("category", activeCategory);
       if (debouncedSearch) params.set("search", debouncedSearch);
       const qs = params.toString();
-      const res = await fetch(getApiUrl(`/api/v1/press/published${qs ? `?${qs}` : ""}`));
+      const res = await fetch(
+        getApiUrl(`/api/v1/press/published${qs ? `?${qs}` : ""}`),
+        { signal: controller.signal },
+      );
       if (res.ok) {
-        const data = await res.json();
-        setArticles(data);
+        const data: ArticlePublic[] = await res.json();
+        setApiArticles(Array.isArray(data) ? data : []);
+      } else {
+        setApiArticles([]);
       }
     } catch {
-      setArticles([]);
+      setApiArticles([]);
     } finally {
+      clearTimeout(timer);
       setLoading(false);
     }
   }, [activeCategory, debouncedSearch]);
@@ -84,237 +147,475 @@ export default function BlogPage() {
     fetchArticles();
   }, [fetchArticles]);
 
+  useEffect(() => {
+    const handleDown = (e: MouseEvent) => {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(e.target as Node)
+      ) {
+        setDropdownOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setDropdownOpen(false);
+    };
+    window.addEventListener("mousedown", handleDown);
+    window.addEventListener("keydown", handleKey);
+    return () => {
+      window.removeEventListener("mousedown", handleDown);
+      window.removeEventListener("keydown", handleKey);
+    };
+  }, []);
+
+  // Use live press articles whenever available; if backend returns empty cleanly fall back to curated IESA Press showcase
+  const articles = useMemo(() => {
+    if (apiArticles && apiArticles.length > 0) return apiArticles;
+    const q = debouncedSearch.trim().toLowerCase();
+    return CURATED_PRESS_ARTICLES.filter((a) => {
+      const catMatch =
+        activeCategory === "all" || a.category === activeCategory;
+      const textMatch =
+        !q ||
+        a.title.toLowerCase().includes(q) ||
+        (a.excerpt || "").toLowerCase().includes(q) ||
+        a.authorName.toLowerCase().includes(q) ||
+        a.category.toLowerCase().includes(q);
+      return catMatch && textMatch;
+    });
+  }, [apiArticles, activeCategory, debouncedSearch]);
+
   const featured = articles[0];
   const rest = articles.slice(1);
+  const activeCatLabel =
+    activeCategory === "all"
+      ? "ALL CATEGORIES"
+      : activeCategory.replace(/_/g, " ").toUpperCase();
 
   return (
-    <div className="min-h-screen bg-ghost text-navy overflow-x-hidden">
-      {/* Diamond sparkle decorators */}
-      <svg className="fixed top-20 left-[8%] w-6 h-6 text-navy/12 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed top-[40%] right-[12%] w-7 h-7 text-coral/15 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed bottom-[30%] left-[18%] w-5 h-5 text-lavender/20 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
+    <div className="nd-root nd-font-sans relative min-h-screen bg-white text-black selection:bg-[#F02B42] selection:text-white overflow-x-clip">
+      <SmoothScrollController />
+      <NeidenCursor />
+      <ProgressiveBottomBlur />
+      <ScrollEdgeProgressAndTopBtn />
+      <LandingHeader />
 
-      <Header />
+      <main id="main-content" className="relative">
+        {/* 1. Light Architectural Hero + Edge Filter Strip (page_105) */}
+        <section className="relative z-30 bg-white text-black pt-24 sm:pt-36 lg:pt-44 overflow-visible">
+          <LinedGrid />
 
-      <main id="main-content" className="pt-14 sm:pt-16 pb-12">
-        {/* ── Hero ── */}
-        <section className="relative overflow-hidden md:min-h-[calc(100vh-5rem)] flex flex-col justify-center pt-16 pb-16">
-          {/* Background image */}
-          <div className="absolute inset-0 z-0">
-            <Image
-              src="https://images.unsplash.com/photo-1455390582262-044cdead277a?q=80&w=1920"
-              alt=""
-              fill
-              priority
-              sizes="100vw"
-              className="object-cover"
-              aria-hidden="true"
-            />
-            <div className="absolute inset-0 bg-linear-to-r from-navy/90 via-navy/75 to-navy/40" />
-            <div className="absolute inset-0 bg-linear-to-t from-navy/60 to-transparent" />
-          </div>
-          <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <h1 className="font-display font-black text-[2.5rem] sm:text-[4rem] lg:text-[5rem] leading-[0.9] text-snow mb-4">
-              IESA Press &amp;
-              <br />
-              Process Stories
-            </h1>
-            <p className="text-lg text-snow/70 max-w-2xl">
-              Stories, features, and perspectives on Industrial &amp; Production Engineering, student life, and professional growth at UI.
-            </p>
-          </div>
-        </section>
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 lg:gap-0 pb-14 sm:pb-20">
+              <div className="hidden lg:flex flex-col justify-end pb-1 pr-6">
+                <p className="nd-label text-black/45">IESA PRESS ARCHIVE</p>
+                <p className="text-xs text-black/55 mt-1">
+                  {articles.length}{" "}
+                  {articles.length === 1 ? "Article" : "Articles"}
+                </p>
+              </div>
 
-        {/* ── Search & Filter ── */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-10 mb-10">
-          {/* Search */}
-          <div className="mb-6">
-            <div className="relative max-w-md">
-              <svg aria-hidden="true" className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-              </svg>
-              <input
-                type="text"
-                placeholder="Search articles..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-10 pr-4 py-3 bg-snow border-[2px] border-navy rounded-2xl font-display text-sm text-navy placeholder:text-slate focus:outline-none focus:ring-2 focus:ring-lime shadow-[3px_3px_0_0_#000]"
-              />
+              <div className="lg:col-span-2">
+                <ChevronEyebrow tag="BLOG" sub="IESA PRESS" />
+                <TextReveal
+                  as="h1"
+                  text="Blog Insights"
+                  revealColor="#8E74D1"
+                  revealColor2="#111111"
+                  beforeColor="rgba(17,17,17,0.14)"
+                  afterColor="#111111"
+                  className="nd-display-lg text-black mt-5 mb-5"
+                />
+                <p className="text-sm sm:text-base text-black/55 max-w-lg leading-relaxed">
+                  Stories, internship reflections, study guides, and news from
+                  IESA UI students and alumni.
+                </p>
+              </div>
             </div>
-          </div>
 
-          {/* Categories */}
-          <div className="flex flex-wrap gap-2">
-            {CATEGORIES.map((cat) => (
-              <button
-                key={cat}
-                onClick={() => setActiveCategory(cat)}
-                className={`px-4 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider rounded-xl border-[2px] transition-all ${
- activeCategory === cat
- ?"bg-navy text-snow border-lime press-3 press-lime"
- :"bg-snow text-navy border-cloud hover:border-navy"
- }`}
-              >
-                {cat === "event_coverage" ? "Events" : cat === "campus_life" ? "Campus" : cat}
-              </button>
-            ))}
-          </div>
-        </section>
+            {/* Bottom Edge Filter Row matching page_105 */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 lg:gap-0 border-t border-black/[0.08]">
+              {/* Col 1: Interactive Frosted Category Dropdown */}
+              <div ref={dropdownRef} className="relative">
+                <button
+                  type="button"
+                  aria-expanded={dropdownOpen}
+                  aria-haspopup="listbox"
+                  onClick={() => setDropdownOpen((o) => !o)}
+                  data-cursor="button"
+                  className="w-full h-full bg-[#F2F2F2] hover:bg-[#EAEAEA] px-5 sm:px-6 py-4 flex items-center justify-between text-left transition-colors duration-300"
+                >
+                  <span className="nd-label text-black">{activeCatLabel}</span>
+                  <span
+                    aria-hidden="true"
+                    className={`text-xs text-black/65 transition-transform duration-300 ${
+                      dropdownOpen ? "rotate-180 text-[#F02B42]" : ""
+                    }`}
+                  >
+                    ▾
+                  </span>
+                </button>
 
-        {/* ── Content ── */}
-        <section className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {loading ? (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {[1, 2, 3, 4, 5, 6].map((i) => (
-                <div key={i} className="bg-snow border-[2px] border-cloud rounded-3xl p-6 animate-pulse">
-                  <div className="h-40 bg-cloud rounded-2xl mb-4" />
-                  <div className="h-4 bg-cloud rounded w-1/3 mb-3" />
-                  <div className="h-6 bg-cloud rounded w-3/4 mb-2" />
-                  <div className="h-4 bg-cloud rounded w-full" />
-                </div>
-              ))}
-            </div>
-          ) : articles.length === 0 ? (
-            <div className="bg-snow border-[2px] border-navy rounded-3xl p-12 shadow-[3px_3px_0_0_#000] text-center">
-              <svg aria-hidden="true" className="w-16 h-16 text-slate/30 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-              </svg>
-              <h3 className="font-display font-black text-xl text-navy mb-2">No articles yet</h3>
-              <p className="text-slate">Check back soon for IPE stories from the press team.</p>
-            </div>
-          ) : (
-            <>
-              {/* Featured Article (first one) */}
-              {featured && (
-                <Link href={`/blog/${featured.slug}`} className="block mb-8 group">
-                  <div className="bg-lime border-[2px] border-navy rounded-3xl overflow-hidden press-4 press-black transition-all rotate-[-0.5deg] hover:rotate-0">
-                    <div className="grid grid-cols-1 lg:grid-cols-2">
-                      {/* Cover image */}
-                      <div className="relative h-64 lg:h-80">
-                        {featured.coverImageUrl ? (
-                          <Image
-                            src={featured.coverImageUrl}
-                            alt={featured.title}
-                            fill
-                            sizes="(max-width: 1024px) 100vw, 50vw"
-                            className="object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full bg-cloud flex items-center justify-center">
-                            <svg aria-hidden="true" className="w-20 h-20 text-slate/30" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                            </svg>
-                          </div>
-                        )}
-                      </div>
-                      {/* Content */}
-                      <div className="p-8 lg:p-10 flex flex-col justify-center">
-                        <div className="flex items-center gap-2 mb-3">
-                          <span className={`px-2 py-0.5 text-[10px] font-display font-bold uppercase tracking-wider rounded-lg ${CATEGORY_COLORS[featured.category]?.bg || "bg-cloud"} ${CATEGORY_COLORS[featured.category]?.text || "text-navy"}`}>
-                            {featured.category.replace("_", " ")}
-                          </span>
-                          <span className="text-[10px] font-bold text-slate uppercase tracking-wider">Featured</span>
-                        </div>
-                        <h2 className="font-display font-black text-2xl lg:text-3xl text-navy mb-3 group-hover:text-navy-muted transition-colors leading-tight">
-                          {featured.title}
-                        </h2>
-                        {featured.excerpt && (
-                          <p className="text-navy-muted text-sm mb-4 line-clamp-3">{featured.excerpt}</p>
-                        )}
-                        <div className="flex items-center gap-3 mt-auto">
-                          <div className="w-8 h-8 rounded-full bg-cloud flex items-center justify-center overflow-hidden border-[2px] border-navy">
-                            {featured.authorProfilePicture ? (
-                              <Image src={featured.authorProfilePicture} alt="" width={32} height={32} className="object-cover" />
-                            ) : (
-                              <span className="text-xs font-bold text-navy">{featured.authorName[0]}</span>
-                            )}
-                          </div>
-                          <div>
-                            <p className="text-xs text-body font-bold text-navy">{featured.authorName}</p>
-                            <p className="text-[10px] text-slate">
-                              {featured.publishedAt ? new Date(featured.publishedAt).toLocaleDateString("en-NG", { month: "short", day: "numeric", year: "numeric" }) : ""}
-                            </p>
-                          </div>
-                          <div className="ml-auto flex items-center gap-3 text-[10px] text-slate font-bold">
-                            <span className="flex items-center gap-1">
-                              <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" /><path fillRule="evenodd" d="M.664 10.59a1.651 1.651 0 010-1.186A10.004 10.004 0 0110 3c4.257 0 7.893 2.66 9.336 6.41.147.381.146.804 0 1.186A10.004 10.004 0 0110 17c-4.257 0-7.893-2.66-9.336-6.41z" clipRule="evenodd" /></svg>
-                              {featured.viewCount}
-                            </span>
-                            <span className="flex items-center gap-1">
-                              <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M9.653 16.915l-.005-.003-.019-.01a20.759 20.759 0 01-1.162-.682 22.045 22.045 0 01-2.582-1.9C4.045 12.733 2 10.352 2 7.5a4.5 4.5 0 018-2.828A4.5 4.5 0 0118 7.5c0 2.852-2.044 5.233-3.885 6.82a22.049 22.049 0 01-3.744 2.582l-.019.01-.005.003h-.002a.723.723 0 01-.692 0l-.002-.001z" /></svg>
-                              {featured.likeCount}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                {dropdownOpen && (
+                  <div
+                    role="listbox"
+                    aria-label="Filter articles by category"
+                    className="nd-dropdown-in absolute left-0 top-full w-full z-50 backdrop-blur-2xl bg-white/90 border-x border-b border-black/[0.10] shadow-[0_24px_48px_rgba(0,0,0,0.22)] max-h-[320px] overflow-y-auto"
+                  >
+                    {CATEGORIES.map((cat) => {
+                      const isActive = activeCategory === cat;
+                      const label =
+                        cat === "all"
+                          ? "ALL CATEGORIES"
+                          : cat.replace(/_/g, " ").toUpperCase();
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          role="option"
+                          aria-selected={isActive}
+                          onClick={() => {
+                            setActiveCategory(cat);
+                            setDropdownOpen(false);
+                          }}
+                          className={`w-full px-5 sm:px-6 py-3 flex items-center justify-between text-left nd-label text-[11px] border-b border-black/[0.05] last:border-b-0 transition-colors duration-200 ${
+                            isActive
+                              ? cat === "all"
+                                ? "bg-[#8E74D1] text-white"
+                                : getArticleCategorySignal(cat).badgeCls
+                              : "text-black/80 hover:bg-black/[0.06] hover:text-black"
+                          }`}
+                        >
+                          <span>{label}</span>
+                          {isActive && <span aria-hidden="true">●</span>}
+                        </button>
+                      );
+                    })}
                   </div>
-                </Link>
-              )}
+                )}
+              </div>
 
-              {/* Grid of remaining articles */}
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {rest.map((article, idx) => {
-                  const rotation = idx % 3 === 0 ? "rotate-[-0.5deg]" : idx % 3 === 1 ? "rotate-[0.5deg]" : "";
+              <div className="hidden lg:block bg-[#F7F7F7]/65" />
+
+              {/* Col 3: Right Search Input */}
+              <div className="flex items-center justify-between gap-3 px-5 sm:px-6 py-3.5 border-t sm:border-t-0 sm:border-l lg:border-l-0 border-black/[0.08] bg-white">
+                <input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="SEARCH ARTICLES"
+                  aria-label="Search blog articles"
+                  className="w-full bg-transparent nd-label text-[11px] text-black placeholder:text-black/60 focus:outline-none"
+                />
+                {searchQuery ? (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery("")}
+                    aria-label="Clear search"
+                    className="nd-label text-black/45 hover:text-[#F02B42] transition-colors shrink-0"
+                  >
+                    ✕
+                  </button>
+                ) : (
+                  <svg
+                    aria-hidden="true"
+                    className="w-4 h-4 text-black/65 shrink-0"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={1.75}
+                  >
+                    <circle cx="11" cy="11" r="7" />
+                    <path d="M20 20l-3.5-3.5" strokeLinecap="round" />
+                  </svg>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Articles Feed Band matching page_105 & page_117 */}
+        <section className="relative bg-[#F5F5F5] text-black py-10 sm:py-14 border-t border-black/[0.08]">
+          <LinedGrid />
+
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10 space-y-10 sm:space-y-14">
+            {loading ? (
+              <div className="grid grid-cols-1 lg:grid-cols-3 border border-black/[0.08] bg-white animate-pulse">
+                <div className="lg:col-span-2 aspect-[16/10] bg-black/[0.06]" />
+                <div className="p-8 space-y-4">
+                  <div className="h-3 w-28 bg-black/[0.08]" />
+                  <div className="h-7 w-full bg-black/[0.08]" />
+                  <div className="h-4 w-4/5 bg-black/[0.06]" />
+                </div>
+              </div>
+            ) : articles.length === 0 ? (
+              <div className="bg-white border border-black/[0.08] py-20 px-6 text-center max-w-lg mx-auto">
+                <p className="nd-label text-[#F02B42] mb-2">NO ARTICLES FOUND</p>
+                <h2 className="text-2xl font-semibold tracking-[-0.03em] text-black mb-3">
+                  Nothing matches that filter.
+                </h2>
+                <p className="text-sm text-black/55 mb-6">
+                  Reset the category filter or clear your search query to browse
+                  all published IESA articles.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveCategory("all");
+                    setSearchQuery("");
+                  }}
+                  className="nd-tactile nd-tactile-dark px-7 py-3.5 nd-label"
+                >
+                  SHOW ALL ARTICLES ↺
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Featured Lead Article: Col 1..2 Image + Col 3 Editorial Summary with Perspective Depth */}
+                {featured && (() => {
+                  const featuredSignal = getArticleCategorySignal(featured.category);
                   return (
-                    <Link key={article._id} href={`/blog/${article.slug}`} className="block group">
-                      <div className={`bg-snow border-[2px] border-navy rounded-3xl overflow-hidden press-4 press-black transition-all ${rotation} hover:rotate-0 h-full flex flex-col`}>
-                        {/* Cover */}
-                        <div className="relative h-44">
-                          {article.coverImageUrl ? (
-                            <Image src={article.coverImageUrl} alt={article.title} fill sizes="(max-width: 768px) 100vw, (max-width: 1024px) 50vw, 33vw" className="object-cover" />
-                          ) : (
-                            <div className={`w-full h-full ${CATEGORY_COLORS[article.category]?.bg || "bg-cloud"} flex items-center justify-center`}>
-                              <svg aria-hidden="true" className="w-12 h-12 text-navy/15" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-                              </svg>
-                            </div>
+                  <StaggerReveal index={0} className="pb-2">
+                    <Link
+                      href={`/blog/${featured.slug}`}
+                      data-cursor="article"
+                      className={`nd-roll-trigger nd-depth ${featuredSignal.depthCls} group relative grid grid-cols-1 lg:grid-cols-3 lg:gap-0 bg-white`}
+                    >
+                      <div className="lg:col-span-2 relative aspect-[16/10] sm:aspect-[16/9.5] overflow-hidden bg-[#eaeaea]">
+                        <Image
+                          unoptimized
+                          src={resolveCover(
+                            featured.category,
+                            featured.coverImageUrl,
                           )}
+                          alt={featured.title}
+                          fill
+                          sizes="(max-width: 1024px) 100vw, 900px"
+                          className="object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                        />
+                        <span
+                          className={`absolute top-4 left-4 px-3 py-1 nd-label text-[10px] ${featuredSignal.badgeCls}`}
+                        >
+                          {featured.category.replace(/_/g, " ").toUpperCase()}
+                        </span>
+                      </div>
+
+                      <div className="p-6 sm:p-10 flex flex-col justify-between gap-8 border-t lg:border-t-0 lg:border-l border-black/[0.08]">
+                        <div>
+                          <p className="nd-label text-black/45 mb-4">
+                            {formatArticleDate(
+                              featured.publishedAt || featured.createdAt,
+                            )}{" "}
+                            · {estimateReadMinutes(featured)}
+                          </p>
+                          <h2
+                            className={`text-2xl sm:text-3xl font-semibold tracking-[-0.03em] leading-[1.15] text-black ${featuredSignal.hoverTextLightCls} transition-colors duration-500`}
+                          >
+                            {featured.title}
+                          </h2>
                         </div>
-                        {/* Body */}
-                        <div className="p-5 flex flex-col flex-1">
-                          <div className="flex items-center gap-2 mb-2">
-                            <span className={`px-2 py-0.5 text-[9px] font-display font-bold uppercase tracking-wider rounded-lg ${CATEGORY_COLORS[article.category]?.bg || "bg-cloud"} ${CATEGORY_COLORS[article.category]?.text || "text-navy"}`}>
-                              {article.category.replace("_", " ")}
-                            </span>
-                          </div>
-                          <h3 className="font-display font-black text-lg text-navy mb-2 leading-tight line-clamp-2 group-hover:text-navy-muted transition-colors">
-                            {article.title}
-                          </h3>
-                          {article.excerpt && (
-                            <p className="text-sm text-slate line-clamp-2 mb-3">{article.excerpt}</p>
+
+                        <div className="space-y-5">
+                          {featured.excerpt && (
+                            <p className="text-sm text-black/55 leading-relaxed line-clamp-3">
+                              {featured.excerpt}
+                            </p>
                           )}
-                          <div className="flex items-center gap-2 mt-auto pt-3 border-t border-cloud">
-                            <div className="w-6 h-6 rounded-full bg-cloud flex items-center justify-center overflow-hidden border-[2px] border-navy">
-                              {article.authorProfilePicture ? (
-                                <Image src={article.authorProfilePicture} alt="" width={24} height={24} className="object-cover" />
-                              ) : (
-                                <span className="text-[8px] font-bold text-navy">{article.authorName[0]}</span>
-                              )}
+
+                          <div className="flex items-center justify-between pt-4 border-t border-black/[0.06]">
+                            <div className="flex items-center gap-3">
+                              <div className="relative h-8 w-8 rounded-full overflow-hidden bg-[#EAEAEA] shrink-0">
+                                {featured.authorProfilePicture ? (
+                                  <Image
+                                    unoptimized
+                                    src={featured.authorProfilePicture}
+                                    alt={featured.authorName}
+                                    fill
+                                    sizes="32px"
+                                    className="object-cover"
+                                  />
+                                ) : (
+                                  <span className="flex h-full w-full items-center justify-center text-xs font-bold text-black">
+                                    {featured.authorName[0]}
+                                  </span>
+                                )}
+                              </div>
+                              <div>
+                                <p className="text-[11px] text-black/45 leading-none">
+                                  Article by
+                                </p>
+                                <p className="text-xs font-semibold text-black mt-0.5">
+                                  {featured.authorName}
+                                </p>
+                              </div>
                             </div>
-                            <span className="text-[10px] font-display font-bold text-navy">{article.authorName}</span>
-                            <span className="text-[10px] text-slate ml-auto">
-                              {article.publishedAt ? new Date(article.publishedAt).toLocaleDateString("en-NG", { month: "short", day: "numeric" }) : ""}
+
+                            <span
+                              className={`nd-label text-black/40 ${featuredSignal.hoverTextLightCls} transition-colors duration-500`}
+                            >
+                              <RollingText text="READ" /> →
                             </span>
                           </div>
                         </div>
                       </div>
                     </Link>
+                  </StaggerReveal>
                   );
-                })}
-              </div>
-            </>
-          )}
+                })()}
+
+                {/* Remaining Articles Architectural Grid with Calm Perspective Depth */}
+                {rest.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                    {rest.map((article, idx) => {
+                      const signal = getArticleCategorySignal(article.category);
+                      return (
+                      <StaggerReveal
+                        key={article._id}
+                        index={idx % 3}
+                        stepMs={70}
+                        className="pb-1.5 h-full"
+                      >
+                        <Link
+                          href={`/blog/${article.slug}`}
+                          data-cursor="article"
+                          className="nd-depth-sm group relative flex flex-col justify-between h-full p-5 sm:p-6 bg-white hover:bg-[#FAFAFA] transition-colors duration-500"
+                        >
+                          <div>
+                            <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#EAEAEA] mb-5">
+                              <Image
+                                unoptimized
+                                src={resolveCover(
+                                  article.category,
+                                  article.coverImageUrl,
+                                )}
+                                alt={article.title}
+                                fill
+                                sizes="(max-width: 768px) 100vw, 440px"
+                                className="object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.04]"
+                              />
+                              <span
+                                className={`absolute top-3 left-3 px-2.5 py-1 nd-label text-[10px] ${signal.badgeCls}`}
+                              >
+                                {article.category
+                                  .replace(/_/g, " ")
+                                  .toUpperCase()}
+                              </span>
+                            </div>
+
+                            <p className="nd-label text-black/45 text-[10px] mb-2">
+                              {formatArticleDate(
+                                article.publishedAt || article.createdAt,
+                              )}{" "}
+                              · {estimateReadMinutes(article)}
+                            </p>
+                            <h3
+                              className={`text-lg sm:text-xl font-semibold tracking-[-0.025em] leading-[1.25] text-black ${signal.hoverTextLightCls} transition-colors duration-500`}
+                            >
+                              {article.title}
+                            </h3>
+                            {article.excerpt && (
+                              <p className="mt-2.5 text-xs sm:text-sm text-black/55 leading-relaxed line-clamp-2">
+                                {article.excerpt}
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="mt-6 pt-4 border-t border-black/[0.06] flex items-center justify-between">
+                            <span className="text-xs font-medium text-black/65">
+                              {article.authorName}
+                            </span>
+                            <span
+                              className={`nd-label text-black/35 ${signal.hoverTextLightCls} transition-colors duration-500`}
+                            >
+                              ↗
+                            </span>
+                          </div>
+                        </Link>
+                      </StaggerReveal>
+                      );
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
         </section>
+
+        {/* 3. White Subscribe Strip matching page_117 */}
+        <section className="relative bg-white text-black py-16 sm:py-24 border-t border-black/[0.08] overflow-hidden">
+          <LinedGrid />
+
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="mb-4">
+              <ChevronEyebrow tag="STAY UPDATED" sub="CHAPTER NOTES" />
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-8 lg:gap-0 items-center">
+              <div className="lg:pr-8">
+                <TextReveal
+                  as="h2"
+                  text="Subscribe"
+                  revealColor="#3EA898"
+                  revealColor2="#111111"
+                  beforeColor="rgba(17,17,17,0.14)"
+                  afterColor="#111111"
+                  className="nd-display-lg text-black"
+                />
+              </div>
+
+              <form
+                onSubmit={handleSubscribe}
+                className="flex flex-col gap-2"
+              >
+                <label htmlFor="blog-subscribe-email" className="nd-label text-black/45 text-[10px]">
+                  ENTER YOUR EMAIL
+                </label>
+                <div className="flex items-stretch">
+                  <input
+                    id="blog-subscribe-email"
+                    type="email"
+                    required
+                    value={subscribeEmail}
+                    onChange={(e) => {
+                      setSubscribeEmail(e.target.value);
+                      if (subscribed) setSubscribed(false);
+                    }}
+                    placeholder="student@ui.edu.ng"
+                    className="flex-1 h-12 bg-[#F2F2F2] px-4 text-xs text-black placeholder:text-black/35 focus:outline-none focus:bg-[#EAEAEA] transition-colors"
+                  />
+                  <button
+                    type="submit"
+                    disabled={subscribing || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subscribeEmail.trim())}
+                    aria-label="Subscribe to IESA Press updates"
+                    data-cursor="button"
+                    className={`h-12 w-12 shrink-0 flex items-center justify-center text-sm font-bold ${
+                      subscribed
+                        ? "nd-tactile nd-tactile-lime nd-tactile-sm"
+                        : "nd-tactile nd-tactile-lavender nd-tactile-sm"
+                    }`}
+                  >
+                    {subscribed ? "✓" : "↗"}
+                  </button>
+                </div>
+              </form>
+
+              <div className="lg:pl-10 flex items-center gap-5">
+                <div className="hidden sm:block shrink-0">
+                  <Alumni3DIcon kind="mentorship" size={76} highlight="dark" />
+                </div>
+                <p className="text-xs text-black/50 leading-relaxed max-w-xs">
+                  {subscribed
+                    ? "You're subscribed to IESA Press updates and IEPOD notices."
+                    : "New articles, past-question updates, and IEPOD reminders. No spam."}
+                </p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <LetsTalkSection eyebrowTag="CONTRIBUTE" eyebrowSub="WRITE FOR US" accentHex="#8E74D1" accentVariant="lavender" />
       </main>
 
-      <Footer />
+      <LandingFooter />
     </div>
   );
 }

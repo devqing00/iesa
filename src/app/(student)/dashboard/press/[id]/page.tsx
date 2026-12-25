@@ -1,270 +1,611 @@
 "use client";
 
-import { useState, useEffect, useCallback, useMemo } from "react";
-import { useParams } from "next/navigation";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
 import { useAuth } from "@/context/AuthContext";
 import { getApiUrl } from "@/lib/api";
 import { sanitizeRichHtml } from "@/lib/sanitizeHtml";
+import { getArticleCategorySignal } from "@/lib/publicPalette";
 import { toast } from "sonner";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
-
-interface FeedbackItem {
-  id: string;
-  reviewerId: string;
-  reviewerName: string;
-  message: string;
-  createdAt: string;
-}
-
-interface ArticleDetail {
-  _id: string;
-  title: string;
-  slug: string;
-  content: string;
-  excerpt?: string;
-  category: string;
-  tags: string[];
-  coverImageUrl?: string;
-  authorId: string;
-  authorName: string;
-  status: string;
-  feedback: FeedbackItem[];
-  viewCount: number;
-  likeCount: number;
-  publishedAt?: string;
-  submittedAt?: string;
-  reviewedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-const STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
-  draft: { bg: "bg-cloud", text: "text-slate", label: "Draft" },
-  submitted: { bg: "bg-sunny-light", text: "text-navy", label: "Submitted" },
-  in_review: { bg: "bg-lavender-light", text: "text-navy", label: "In Review" },
-  revision_requested: { bg: "bg-coral-light", text: "text-navy", label: "Needs Revision" },
-  approved: { bg: "bg-teal-light", text: "text-navy", label: "Approved" },
-  published: { bg: "bg-lime-light", text: "text-navy", label: "Published" },
-  rejected: { bg: "bg-coral", text: "text-snow", label: "Rejected" },
-  archived: { bg: "bg-navy-muted", text: "text-snow", label: "Archived" },
-};
+import { Modal } from "@/components/ui/Modal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_DARK,
+  TACTILE_GHOST,
+  TACTILE_LAVENDER,
+  TACTILE_LIGHT,
+  TACTILE_LIME,
+  TACTILE_SNOW,
+  TACTILE_SUNNY,
+  TACTILE_TEAL,
+} from "@/components/student/StudentPrimitives";
+import {
+  PRESS_STATUS_META,
+  countWords,
+  estimateReadTime,
+  formatShortDate,
+  getCategoryAccent,
+  getCategoryLabel,
+  type PressAccess,
+  type PressArticle,
+} from "@/lib/pressUtils";
 
 export default function ArticleDetailPage() {
   const params = useParams();
+  const router = useRouter();
   const articleId = params?.id as string;
   const { user, getAccessToken } = useAuth();
+  const mountedRef = useRef(true);
 
-  const [article, setArticle] = useState<ArticleDetail | null>(null);
+  const [article, setArticle] = useState<PressArticle | null>(null);
+  const [access, setAccess] = useState<PressAccess | null>(null);
   const [loading, setLoading] = useState(true);
-  const sanitizedContent = useMemo(
+  const [acting, setActing] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchDetail = useCallback(async () => {
+    if (!articleId || !user) return;
+    setLoading(true);
+    try {
+      const token = await getAccessToken();
+      const headers = { Authorization: `Bearer ${token}` };
+
+      const [artRes, accRes] = await Promise.all([
+        fetch(getApiUrl(`/api/v1/press/${articleId}`), { headers }),
+        fetch(getApiUrl("/api/v1/press/me/access"), { headers }),
+      ]);
+      if (!mountedRef.current) return;
+
+      if (!artRes.ok) {
+        toast.error("Article not found or access denied");
+        router.push("/dashboard/press");
+        return;
+      }
+
+      setArticle(await artRes.json());
+      if (accRes.ok) {
+        setAccess(await accRes.json());
+      }
+    } catch {
+      if (mountedRef.current) toast.error("Failed to load article");
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, [articleId, user, getAccessToken, router]);
+
+  useEffect(() => {
+    fetchDetail();
+  }, [fetchDetail]);
+
+  const sanitizedHtml = useMemo(
     () => sanitizeRichHtml(article?.content || ""),
     [article?.content],
   );
 
-  const fetchArticle = useCallback(async () => {
-    try {
-      setLoading(true);
-      const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/press/${articleId}`), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        setArticle(await res.json());
-      } else {
-        toast.error("Failed to load article");
-      }
-    } catch {
-      toast.error("Error loading article");
-    } finally {
-      setLoading(false);
-    }
-  }, [articleId, getAccessToken, toast]);
+  const signal = getArticleCategorySignal(article?.category);
 
-  useEffect(() => {
-    if (user && articleId) fetchArticle();
-  }, [user, articleId, fetchArticle]);
-
-  const handleSubmit = async () => {
+  const runAction = async (
+    endpoint: string,
+    requiresNote = false,
+  ) => {
     if (!article) return;
+    const trimmed = noteText.trim();
+    if (requiresNote && !trimmed) {
+      toast.error("Add an editorial note before continuing");
+      return;
+    }
+
+    setActing(endpoint);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/press/${article._id}/submit`), {
+      const res = await fetch(getApiUrl(`/api/v1/press/${article._id}/${endpoint}`), {
         method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
+        },
+        body: requiresNote ? JSON.stringify({ message: trimmed }) : undefined,
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Action failed");
+
+      toast.success(data.message || "Updated");
+      if (requiresNote) setNoteText("");
+      await fetchDetail();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Action failed");
+    } finally {
+      setActing(null);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!article) return;
+    setActing("delete");
+    try {
+      const token = await getAccessToken();
+      const res = await fetch(getApiUrl(`/api/v1/press/${article._id}`), {
+        method: "DELETE",
         headers: { Authorization: `Bearer ${token}` },
       });
-      if (res.ok) {
-        toast.success("Article submitted for review!");
-        fetchArticle();
-      } else {
-        const err = await res.json();
-        toast.error(err.detail || "Submit failed");
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.detail || "Failed to delete draft");
       }
-    } catch {
-      toast.error("Failed to submit");
+      toast.success("Draft deleted");
+      router.push("/dashboard/press");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to delete");
+    } finally {
+      setActing(null);
+      setConfirmDeleteOpen(false);
     }
   };
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader title="Article" />
-        <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-          <div className="space-y-4 animate-pulse">
-            <div className="h-6 bg-cloud rounded w-1/4" />
-            <div className="h-10 bg-cloud rounded w-3/4" />
-            <div className="h-64 bg-cloud rounded-2xl" />
-          </div>
-        </div>
+      <div className="min-h-[70vh] flex flex-col items-center justify-center gap-4 bg-[#F7F7F5]">
+        <GearSpinner size={40} accentColor="#070707" />
+        <p className="font-mono text-xs uppercase tracking-[0.14em] text-[#070707]/60">
+          Loading manuscript...
+        </p>
       </div>
     );
   }
 
-  if (!article) {
-    return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader title="Article" />
-        <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-          <div className="bg-snow border-[3px] border-navy rounded-3xl p-10 shadow-[4px_4px_0_0_#000] text-center">
-            <h3 className="font-display font-black text-xl text-navy mb-2">Article not found</h3>
-            <Link href="/dashboard/press" className="text-sm font-display font-bold text-lavender hover:text-navy transition-colors">
-              Back to Press
-            </Link>
-          </div>
-        </div>
-      </div>
-    );
-  }
+  if (!article) return null;
 
-  const st = STATUS_STYLES[article.status] || STATUS_STYLES.draft;
-  const isAuthor = user?.id === article.authorId;
-  const canEdit = isAuthor && (article.status === "draft" || article.status === "revision_requested");
-  const canSubmit = isAuthor && (article.status === "draft" || article.status === "revision_requested");
+  const statusMeta = PRESS_STATUS_META[article.status] || PRESS_STATUS_META.draft;
+  const catAccent = getCategoryAccent(article.category);
+  const words = countWords(article.content);
+  const readMin = estimateReadTime(article.content);
+  const isAuthor = Boolean(user && article.authorId === user.id);
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader title="Article Detail" />
-      <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-    <div className="space-y-6 max-w-4xl">
-      {/* Back + Status */}
-      <div className="flex items-center justify-between">
-        <Link href="/dashboard/press" className="inline-flex items-center gap-1 text-xs font-display font-bold text-slate hover:text-navy transition-colors">
-          <svg aria-hidden="true" className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
-          Back to Press
-        </Link>
-        <span className={`px-3 py-1 text-[10px] font-display font-bold uppercase tracking-wider rounded-xl ${st.bg} ${st.text}`}>
-          {st.label}
-        </span>
-      </div>
-
-      {/* Title & Meta */}
-      <div>
-        <h1 className="font-display font-black text-3xl text-navy mb-2 leading-tight">{article.title}</h1>
-        <div className="flex flex-wrap items-center gap-3 text-xs text-slate">
-          <span>By {article.authorName}</span>
-          <span>Category: {article.category.replace("_", " ")}</span>
-          <span>Created: {new Date(article.createdAt).toLocaleDateString("en-NG", { month: "short", day: "numeric", year: "numeric" })}</span>
-          {article.publishedAt && <span>Published: {new Date(article.publishedAt).toLocaleDateString("en-NG", { month: "short", day: "numeric", year: "numeric" })}</span>}
-        </div>
-        {article.tags.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 mt-2">
-            {article.tags.map((tag) => (
-              <span key={tag} className="px-2 py-0.5 bg-ghost border border-navy/10 rounded-lg text-[10px] font-bold text-navy/60">
-                #{tag}
-              </span>
-            ))}
+    <div className="min-h-screen bg-[#F7F7F5] text-[#070707] pb-20">
+      {/* ═══ 1. DARK EDITORIAL HEADER ═══ */}
+      <section className="relative bg-[#0D0D0D] text-white pt-8 pb-10 sm:pt-12 sm:pb-14 overflow-hidden">
+        {article.coverImageUrl && (
+          <div aria-hidden="true" className="absolute inset-0">
+            <Image
+              unoptimized
+              src={article.coverImageUrl}
+              alt={article.title}
+              fill
+              sizes="100vw"
+              className="object-cover opacity-30"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#0D0D0D] via-[#0D0D0D]/75 to-black/55" />
           </div>
         )}
-      </div>
+        <FilmGrainOverlay opacity={0.42} />
+        <LinedGrid dark withTicks />
 
-      {/* Actions */}
-      <div className="flex flex-wrap gap-2">
-        {canEdit && (
-          <Link
-            href={`/dashboard/press/write?edit=${article._id}`}
-            className="px-4 py-2 bg-snow border-[3px] border-navy rounded-xl font-display font-bold text-sm text-navy press-3 press-black transition-all"
-          >
-            Edit Article
-          </Link>
-        )}
-        {canSubmit && (
-          <button onClick={handleSubmit}
-            className="px-4 py-2 bg-lime border-[3px] border-navy rounded-xl text-body font-bold text-sm text-navy press-3 press-navy transition-all"
-          >
-            Submit for Review
-          </button>
-        )}
-        {article.status === "published" && (
-          <Link
-            href={`/blog/${article.slug}`}
-            target="_blank"
-            className="px-4 py-2 bg-teal-light border-[3px] border-navy rounded-xl font-display font-bold text-sm text-navy press-3 press-black transition-all"
-          >
-            View Live
-          </Link>
-        )}
-      </div>
+        <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
+          {/* Breadcrumb & Quick Actions */}
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-7">
+            <div className="flex items-center gap-3 font-mono text-[11px] font-bold uppercase tracking-[0.1em]">
+              <Link
+                href="/dashboard/press"
+                className="text-white/70 hover:text-white transition-colors"
+              >
+                ← Newsroom
+              </Link>
+              {access?.isHead && (
+                <>
+                  <span className="text-white/25">/</span>
+                  <Link
+                    href="/dashboard/press/review"
+                    className="text-white/70 hover:text-white transition-colors"
+                  >
+                    Editorial Desk
+                  </Link>
+                </>
+              )}
+            </div>
 
-      {/* Preview */}
-      <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 sm:p-8 shadow-[4px_4px_0_0_#000]">
-        <p className="text-[10px] font-bold uppercase tracking-wider text-slate mb-4">Article Preview</p>
-        {article.excerpt && (
-          <p className="text-sm text-navy/70 italic mb-4 pb-4 border-b border-cloud">{article.excerpt}</p>
-        )}
-        <article
-          className="prose max-w-none text-navy/90 leading-relaxed
-            [&_h2]:font-display [&_h2]:font-black [&_h2]:text-navy [&_h2]:mt-8 [&_h2]:mb-3
-            [&_h3]:font-display [&_h3]:font-bold [&_h3]:text-navy
-            [&_p]:mb-3 [&_a]:text-lavender [&_a]:font-bold
-            [&_blockquote]:border-l-[3px] [&_blockquote]:border-ghost/20 [&_blockquote]:pl-4 [&_blockquote]:italic
-            [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5
-          "
-          dangerouslySetInnerHTML={{ __html: sanitizedContent }}
-        />
-      </div>
-
-      {/* Feedback Thread */}
-      {article.feedback.length > 0 && (
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-          <h2 className="font-display font-black text-lg text-navy mb-4 flex items-center gap-2">
-            <svg aria-hidden="true" className="w-5 h-5 text-coral" fill="currentColor" viewBox="0 0 20 20">
-              <path fillRule="evenodd" d="M18 5v8a2 2 0 01-2 2h-5l-5 4v-4H4a2 2 0 01-2-2V5a2 2 0 012-2h12a2 2 0 012 2zM7 8H5v2h2V8zm2 0h2v2H9V8zm6 0h-2v2h2V8z" clipRule="evenodd" />
-            </svg>
-            Reviewer Feedback ({article.feedback.length})
-          </h2>
-          <div className="space-y-3">
-            {article.feedback.map((fb, idx) => (
-              <div key={fb.id || idx} className="bg-ghost border-[2px] border-navy/10 rounded-2xl p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs text-body font-bold text-navy">{fb.reviewerName}</span>
-                  <span className="text-[10px] text-slate">
-                    {new Date(fb.createdAt).toLocaleDateString("en-NG", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                  </span>
+            {/* Context Actions on Dark Hero */}
+            <div className="flex flex-wrap items-center gap-2">
+              {isAuthor && (article.status === "draft" || article.status === "revision_requested") && (
+                <div className="inline-flex gap-0">
+                  <Link
+                    href={`/dashboard/press/write?edit=${article._id}`}
+                    className={`${TACTILE_SNOW} nd-tactile-join-left px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em]`}
+                  >
+                    {article.status === "revision_requested" ? "Revise Story" : "Edit Draft"}
+                  </Link>
+                  <button
+                    type="button"
+                    disabled={Boolean(acting)}
+                    onClick={() => runAction("submit")}
+                    className={`${TACTILE_LIME} nd-tactile-join-right px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                  >
+                    Submit
+                  </button>
                 </div>
-                <p className="text-sm text-navy/80 leading-relaxed">{fb.message}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+              )}
 
-      {/* Stats (if published) */}
-      {article.status === "published" && (
-        <div className="grid grid-cols-2 gap-3">
-          <div className="bg-lime-light border-[3px] border-navy rounded-2xl p-4 shadow-[3px_3px_0_0_#000]">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-navy/50">Views</p>
-            <p className="font-display font-black text-3xl text-navy">{article.viewCount}</p>
+              {isAuthor && article.status === "submitted" && (
+                <button
+                  type="button"
+                  disabled={Boolean(acting)}
+                  onClick={() => runAction("withdraw")}
+                  className={`${TACTILE_GHOST} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                >
+                  Withdraw to Draft
+                </button>
+              )}
+
+              {article.status === "published" && (
+                <Link
+                  href={`/blog/${article.slug}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={`${TACTILE_TEAL} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em]`}
+                >
+                  View Live Blog ↗
+                </Link>
+              )}
+            </div>
           </div>
-          <div className="bg-coral-light border-[3px] border-navy rounded-2xl p-4 shadow-[3px_3px_0_0_#000]">
-            <p className="text-[10px] font-bold uppercase tracking-wider text-navy/50">Likes</p>
-            <p className="font-display font-black text-3xl text-navy">{article.likeCount}</p>
+
+          {/* Badges */}
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span
+              className="px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white"
+              style={{ backgroundColor: catAccent }}
+            >
+              {getCategoryLabel(article.category)}
+            </span>
+
+            <span
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.1em] border"
+              style={{
+                backgroundColor: statusMeta.bg,
+                color: statusMeta.text,
+                borderColor: statusMeta.border,
+              }}
+            >
+              <span className="w-1.5 h-1.5" style={{ backgroundColor: statusMeta.dot }} />
+              {statusMeta.label}
+            </span>
+
+            <span className="font-mono text-[11px] text-white/55">
+              {words} words · ~{readMin} min read
+            </span>
+          </div>
+
+          {/* Headline & Standfirst */}
+          <h1 className="font-display font-bold text-3xl sm:text-5xl text-white tracking-[-0.03em] leading-[1.08] mt-4 max-w-4xl">
+            {article.title}
+          </h1>
+
+          {article.excerpt && (
+            <p className="mt-4 text-sm sm:text-base text-white/75 leading-relaxed max-w-2xl">
+              {article.excerpt}
+            </p>
+          )}
+
+          {/* Author Strip */}
+          <div className="mt-6 pt-5 border-t border-white/15 flex flex-wrap items-center justify-between gap-4">
+            <div className="flex items-center gap-3">
+              <div className="relative w-9 h-9 bg-white/15 overflow-hidden shrink-0 flex items-center justify-center font-mono text-xs font-bold text-white">
+                {article.authorProfilePicture ? (
+                  <Image
+                    unoptimized
+                    src={article.authorProfilePicture}
+                    alt={article.authorName}
+                    fill
+                    sizes="36px"
+                    className="object-cover"
+                  />
+                ) : (
+                  article.authorName?.[0]?.toUpperCase() || "A"
+                )}
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-white">{article.authorName}</p>
+                <p className="font-mono text-[10px] uppercase tracking-[0.1em] text-white/50">
+                  Updated {formatShortDate(article.updatedAt)}
+                </p>
+              </div>
+            </div>
+
+            {article.status === "published" && (
+              <div className="flex items-center gap-5 font-mono text-xs text-white/70">
+                <span>{article.viewCount.toLocaleString()} VIEWS</span>
+                <span>♥ {article.likeCount.toLocaleString()}</span>
+              </div>
+            )}
           </div>
         </div>
-      )}
-    </div>
-    </div>
+
+        <div
+          aria-hidden="true"
+          className="absolute bottom-0 inset-x-0 h-[3px]"
+          style={{ backgroundColor: catAccent }}
+        />
+      </section>
+
+      {/* ═══ 2. TWO-COLUMN ARTICLE + EDITORIAL RAIL ═══ */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 pt-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+          {/* Left 8 Cols: Cover + Formatted Manuscript */}
+          <div className="lg:col-span-8 bg-white border-2 border-[#070707] p-6 sm:p-10">
+            {article.coverImageUrl && (
+              <div className="relative aspect-[16/9] w-full mb-8 bg-[#EAEAEA] border-2 border-[#070707] overflow-hidden">
+                <Image
+                  unoptimized
+                  src={article.coverImageUrl}
+                  alt={article.title}
+                  fill
+                  sizes="(max-width: 1024px) 100vw, 760px"
+                  className="object-cover"
+                />
+              </div>
+            )}
+
+            <article
+              style={{ ["--article-accent" as string]: signal.deepHex }}
+              className="prose prose-base sm:prose-lg max-w-none leading-[1.8] text-[#171717]
+                [&_h2]:font-display [&_h2]:font-bold [&_h2]:text-[#070707] [&_h2]:text-2xl [&_h2]:mt-8 [&_h2]:mb-3
+                [&_h3]:font-display [&_h3]:font-bold [&_h3]:text-[#070707] [&_h3]:text-xl [&_h3]:mt-6 [&_h3]:mb-2
+                [&_p]:mb-5
+                [&_blockquote]:border-l-[3px] [&_blockquote]:border-[var(--article-accent)] [&_blockquote]:pl-5 [&_blockquote]:italic [&_blockquote]:text-[#070707]/75 [&_blockquote]:my-6
+                [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6
+                [&_a]:text-[var(--article-accent)] [&_a]:underline"
+              dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+            />
+
+            {article.tags && article.tags.length > 0 && (
+              <div className="mt-10 pt-6 border-t border-[#070707]/12 flex flex-wrap gap-2">
+                {article.tags.map((tag) => (
+                  <span
+                    key={tag}
+                    className={`border px-2.5 py-1 font-mono text-[10px] font-bold uppercase ${signal.softTagCls}`}
+                  >
+                    #{tag}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Right 4 Cols: Editorial Console, Timeline & Feedback */}
+          <aside className="lg:col-span-4 space-y-5 lg:sticky lg:top-20">
+            {/* Editorial Actions Console (for Press Heads/Reviewers/Publishers) */}
+            {access?.isHead && (
+              <div className="bg-white border-2 border-[#070707] p-5 space-y-4">
+                <div className="flex items-center gap-2">
+                  <span className="w-2 h-2 bg-[#F02B42]" />
+                  <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[#070707]">
+                    Editorial Actions
+                  </h2>
+                </div>
+
+                {access.canReview && (
+                  <textarea
+                    rows={3}
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="Add editorial note or revision guidance..."
+                    className="w-full px-3 py-2 bg-[#F8F8F6] border-2 border-[#070707] text-xs text-[#070707] placeholder:text-[#070707]/35 focus:outline-none focus:bg-white resize-none"
+                  />
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {article.status === "submitted" && access.canReview && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => runAction("start-review")}
+                      className={`${TACTILE_LAVENDER} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                    >
+                      Start Review
+                    </button>
+                  )}
+
+                  {(article.status === "submitted" || article.status === "in_review") && access.canReview && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={Boolean(acting)}
+                        onClick={() => runAction("approve")}
+                        className={`${TACTILE_LIME} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                      >
+                        Approve
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(acting)}
+                        onClick={() => runAction("request-revision", true)}
+                        className={`${TACTILE_SUNNY} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                      >
+                        Request Revision
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(acting)}
+                        onClick={() => runAction("reject", true)}
+                        className={`${TACTILE_CRIMSON} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                      >
+                        Reject
+                      </button>
+                    </>
+                  )}
+
+                  {article.status === "approved" && access.canPublish && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => runAction("publish")}
+                      className={`${TACTILE_LIME} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                    >
+                      Publish Live
+                    </button>
+                  )}
+
+                  {article.status === "published" && access.canPublish && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => runAction("unpublish")}
+                      className={`${TACTILE_LIGHT} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                    >
+                      Unpublish
+                    </button>
+                  )}
+
+                  {access.canReview && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting) || !noteText.trim()}
+                      onClick={() => runAction("feedback", true)}
+                      className={`${TACTILE_LIGHT} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-40`}
+                    >
+                      Post Note
+                    </button>
+                  )}
+
+                  {access.canManage && article.status !== "archived" && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => runAction("archive")}
+                      className={`${TACTILE_DARK} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                    >
+                      Archive
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Editorial Feedback Timeline */}
+            <div className="bg-white border-2 border-[#070707] p-5">
+              <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[#070707] mb-3">
+                Editorial Notes ({article.feedback?.length || 0})
+              </h2>
+
+              {article.feedback && article.feedback.length > 0 ? (
+                <div className="space-y-3">
+                  {[...article.feedback].reverse().map((fb) => (
+                    <div
+                      key={fb.id}
+                      className="p-3.5 bg-[#FAFAF8] border-l-[3px] border-[#F02B42] text-xs"
+                    >
+                      <div className="flex items-center justify-between gap-2 mb-1">
+                        <span className="font-bold text-[#070707]">{fb.reviewerName}</span>
+                        <span className="font-mono text-[10px] text-[#070707]/45">
+                          {formatShortDate(fb.createdAt)}
+                        </span>
+                      </div>
+                      <p className="text-[#070707]/80 leading-relaxed whitespace-pre-wrap">
+                        {fb.message}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-xs text-[#070707]/50">
+                  No editorial notes have been posted on this manuscript yet.
+                </p>
+              )}
+            </div>
+
+            {/* Publication Metadata */}
+            <div className="bg-white border-2 border-[#070707] p-5 space-y-2.5 text-xs">
+              <h2 className="font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[#070707] mb-3">
+                Manuscript Record
+              </h2>
+              <div className="flex justify-between gap-2">
+                <span className="font-mono uppercase text-[#070707]/50">Created</span>
+                <span className="font-semibold">{formatShortDate(article.createdAt)}</span>
+              </div>
+              {article.submittedAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="font-mono uppercase text-[#070707]/50">Submitted</span>
+                  <span className="font-semibold">{formatShortDate(article.submittedAt)}</span>
+                </div>
+              )}
+              {article.reviewedAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="font-mono uppercase text-[#070707]/50">Reviewed</span>
+                  <span className="font-semibold">{formatShortDate(article.reviewedAt)}</span>
+                </div>
+              )}
+              {article.publishedAt && (
+                <div className="flex justify-between gap-2">
+                  <span className="font-mono uppercase text-[#070707]/50">Published</span>
+                  <span className="font-semibold">{formatShortDate(article.publishedAt)}</span>
+                </div>
+              )}
+
+              {isAuthor && (article.status === "draft" || article.status === "rejected") && (
+                <div className="pt-4 mt-2 border-t border-[#070707]/12">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDeleteOpen(true)}
+                    className="w-full py-2 border border-[#F02B42] text-[#F02B42] hover:bg-[#FEE9EC] font-mono text-[11px] font-bold uppercase tracking-[0.08em] transition-colors cursor-pointer"
+                  >
+                    Delete Draft
+                  </button>
+                </div>
+              )}
+            </div>
+          </aside>
+        </div>
+      </main>
+
+      {/* Delete Confirm Modal */}
+      <Modal
+        isOpen={confirmDeleteOpen}
+        onClose={() => !acting && setConfirmDeleteOpen(false)}
+        title="Delete Manuscript Permanently"
+        size="sm"
+      >
+        <div className="space-y-5">
+          <p className="text-sm text-[#070707]/80 leading-relaxed">
+            Permanently delete <strong className="text-[#070707]">&ldquo;{article.title}&rdquo;</strong>? This cannot be undone.
+          </p>
+          <div className="flex justify-end">
+            <div className="inline-flex gap-0">
+              <button
+                type="button"
+                disabled={Boolean(acting)}
+                onClick={() => setConfirmDeleteOpen(false)}
+                className={`${TACTILE_LIGHT} nd-tactile-join-left px-4 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.08em] cursor-pointer`}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(acting)}
+                onClick={handleDelete}
+                className={`${TACTILE_CRIMSON} nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.08em] cursor-pointer`}
+              >
+                {acting === "delete" && <GearSpinner size={14} accentColor="#FFFFFF" />}
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

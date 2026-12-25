@@ -95,6 +95,9 @@ export interface AdminStatsResponse {
     seen24h: number;
     windowMinutes?: number;
   };
+  ipeStudents?: number;
+  externalStudents?: number;
+  announcementsByAudience?: { all: number; ipe: number; external: number };
   upcomingBirthdays?: {
     id: string;
     firstName: string;
@@ -107,6 +110,51 @@ export interface AdminStatsResponse {
     birthdayMonth: number;
     birthdayDay: number;
   }[];
+}
+
+export interface AdminPaymentAnalyticsResponse {
+  error?: string;
+  sessionName?: string;
+  totalCollected: number;
+  totalCollectedOnline: number;
+  totalCollectedPaystack: number;
+  totalCollectedBachs: number;
+  totalCollectedTransfer: number;
+  totalExpected: number;
+  collectionRate: number;
+  byCategory: {
+    category: string;
+    title: string;
+    amount: number;
+    paidCount: number;
+    totalTarget: number;
+  }[];
+  monthlyTrend: { month: string; amount: number; count: number }[];
+  paymentDues: {
+    id: string;
+    title: string;
+    amount: number;
+    category: string;
+    paidCount: number;
+    deadline: string;
+  }[];
+}
+
+export interface AdminEngagementResponse {
+  inactiveStudents: number;
+  totalStudents: number;
+  activeStudents7d: number;
+  unenrolledStudents: number;
+  iepod: {
+    totalRegistrations?: number;
+    completionRate?: number;
+    byPhase?: Record<string, number>;
+  };
+  library: {
+    uploads30d: number;
+    uploads7d: number;
+  };
+  aiUsage7d: number;
 }
 
 export interface Announcement {
@@ -192,6 +240,32 @@ export function useAdminStats(enabled = true) {
   );
 }
 
+/** Financial-level payment analytics for the active session. */
+export function useAdminPaymentAnalytics(enabled = true) {
+  return useSWR<AdminPaymentAnalyticsResponse>(
+    enabled ? "/api/v1/admin/payment-analytics" : null,
+    apiFetcher,
+    {
+      ...DEFAULT_CONFIG,
+      dedupingInterval: 60_000,
+      onError: () => {},
+    },
+  );
+}
+
+/** Actionable engagement analytics (inactive, unenrolled, IEPOD, library). */
+export function useAdminEngagement(enabled = true) {
+  return useSWR<AdminEngagementResponse>(
+    enabled ? "/api/v1/admin/engagement" : null,
+    apiFetcher,
+    {
+      ...DEFAULT_CONFIG,
+      dedupingInterval: 60_000,
+      onError: () => {},
+    },
+  );
+}
+
 // ──────────────────────────────────────────────
 // Student hooks
 // ──────────────────────────────────────────────
@@ -266,6 +340,9 @@ const PREFETCH_MAP: Record<string, string[]> = {
   "/dashboard/payments":     ["/api/v1/payments/"],
   "/dashboard/timetable":    ["/api/v1/timetable/classes"],
   "/admin/dashboard":        ["/api/v1/admin/stats"],
+  "/admin/payments":         ["/api/v1/admin/payment-analytics"],
+  "/admin/analytics":        ["/api/v1/admin/engagement"],
+  "/admin/treasury":         ["/api/v1/admin/payment-analytics"],
 };
 
 /**

@@ -1,65 +1,142 @@
 "use client";
 
-/**
- * Verify Email Page
- *
- * Primary email verification is now handled by Firebase Auth.
- * This page informs users and redirects them to login.
- * The verify-secondary-email page still uses the custom backend flow.
- */
-
-import { useEffect } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import Image from "next/image";
+import { AuthShell } from "@/components/auth/AuthShell";
+import { TextReveal } from "@/components/landing/TextReveal";
+import { RollingText } from "@/components/landing/MotionPrimitives";
+import { getApiUrl } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { getPortalDestination, isAlumni } from "@/lib/studentAccess";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 
-export default function VerifyEmailPage() {
+function VerifyEmailContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const token = searchParams?.get("token");
+  const { user, refreshProfile } = useAuth();
+
+  const [status, setStatus] = useState<"idle" | "verifying" | "verified" | "error">(
+    token ? "verifying" : "idle",
+  );
+  const [message, setMessage] = useState<string>("");
+  const [targetEco, setTargetEco] = useState<"student" | "alumni">("student");
 
   useEffect(() => {
-    const timer = setTimeout(() => router.push("/login"), 5000);
-    return () => clearTimeout(timer);
-  }, [router]);
+    if (!token) {
+      const timer = setTimeout(() => router.push("/login"), 6000);
+      return () => clearTimeout(timer);
+    }
+
+    let cancelled = false;
+    fetch(getApiUrl(`/api/v1/auth/verify-email?token=${encodeURIComponent(token)}`))
+      .then(async (res) => {
+        const json = await res.json().catch(() => ({}));
+        if (cancelled) return;
+        if (!res.ok) {
+          setStatus("error");
+          setMessage(json?.detail || "This verification link is invalid or has expired.");
+          return;
+        }
+        setStatus("verified");
+        setMessage(json?.message || "Your primary email address is now verified.");
+        if (json?.ecosystem === "alumni") setTargetEco("alumni");
+        await refreshProfile().catch(() => {});
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setStatus("error");
+          setMessage("Could not verify your link right now. Please try again.");
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [token, router, refreshProfile]);
+
+  const continueHref = user
+    ? targetEco === "alumni" || isAlumni(user.currentLevel)
+      ? "/alumni/mentorship"
+      : getPortalDestination(user).profileHref
+    : status === "verified"
+      ? targetEco === "alumni"
+        ? "/login?next=/alumni/mentorship"
+        : "/login?next=/dashboard/profile"
+      : "/login";
 
   return (
-    <div className="min-h-screen bg-ghost flex items-center justify-center p-8">
-      <main id="main-content" className="w-full max-w-md space-y-8 text-center">
-        {/* Logo */}
-        <Link href="/" className="inline-flex items-center justify-center gap-3">
-          <div className="w-10 h-10 flex items-center justify-center">
-            <Image src="/assets/images/logo.svg" alt="IESA Logo" width={40} height={40} className="object-contain" />
-          </div>
-          <span className="font-display font-black text-xl text-navy">IESA</span>
-        </Link>
+    <AuthShell
+      eyebrow="VERIFICATION"
+      eyebrowSub="メール確認"
+      headline="Verify"
+      headlineMuted="Inbox."
+      subtitle="Confirm your primary iesaui® email so receipts, alerts, and mentorship messages always reach you."
+      quote="Verified identity keeps your chapter records & notifications reliable."
+    >
+      <div className="space-y-6 border-2 border-[#070707] bg-[#FAFAFA] p-7 sm:p-9">
+        <span className="nd-label text-[#F02B42]">PRIMARY VERIFICATION</span>
+        <TextReveal
+          as="h1"
+          text="Email Verification"
+          trigger="onAppear"
+          revealColor="#F02B42"
+          revealColor2="#111111"
+          beforeColor="rgba(17,17,17,0.14)"
+          afterColor="#111111"
+          className="nd-display-lg text-black"
+        />
 
-        <div className="bg-snow border-[4px] border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000] space-y-6">
-          <div className="w-16 h-16 mx-auto bg-teal-light border-[3px] border-navy rounded-2xl flex items-center justify-center">
-            <svg className="w-8 h-8 text-teal" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
-            </svg>
+        {status === "verifying" ? (
+          <div className="flex items-center gap-3 py-2 text-sm text-black/75">
+            <GearSpinner size={18} className="text-[#070707]" label="Confirming your verification link" />
+            <span>Confirming your verification link&hellip;</span>
           </div>
-
-          <div className="space-y-3">
-            <h1 className="font-display font-black text-2xl text-navy">Email Verification</h1>
-            <p className="font-display font-normal text-navy/60">
-              Email verification is handled automatically. Check your inbox for a verification link from Firebase, then sign in.
+        ) : status === "verified" ? (
+          <div className="border-l-4 border-emerald-600 bg-emerald-50 p-4 space-y-1">
+            <p className="nd-label text-[10px] text-emerald-700">CONFIRMED</p>
+            <p className="text-sm font-medium text-black">{message}</p>
+          </div>
+        ) : status === "error" ? (
+          <div className="border-l-4 border-[#F02B42] bg-[#F02B42]/10 p-4 space-y-1">
+            <p className="nd-label text-[10px] text-[#F02B42]">VERIFICATION ISSUE</p>
+            <p className="text-sm font-medium text-black">{message}</p>
+            <p className="text-xs text-black/60 pt-1">
+              Sign in and visit your Profile page anytime to request a fresh verification link.
             </p>
           </div>
+        ) : (
+          <p className="text-sm text-black/60 leading-relaxed">
+            Check your inbox for a verification email from iesaui®, confirm
+            your address, and return to your portal.
+          </p>
+        )}
 
-          <Link
-            href="/login"
-            className="inline-block py-3.5 px-8 bg-lime border-[3px] border-navy rounded-2xl press-3 press-navy font-display font-black text-navy transition-all"
-          >
-            Go to Login
+        <Link
+          href={continueHref}
+          data-cursor="button"
+          className="nd-tactile nd-tactile-dark nd-roll-trigger w-full flex items-center justify-between px-7 py-4 text-xs font-bold"
+        >
+          <RollingText text={user ? "OPEN MY PROFILE" : "GO TO LOGIN"} className="nd-label" />
+          <span aria-hidden="true">→</span>
+        </Link>
+
+        <div className="flex items-center justify-between pt-2 nd-label text-[10px] text-black/45">
+          <span>{token ? "IESAUI® IDENTITY DESK" : "REDIRECTING IN 6S..."}</span>
+          <Link href="/contact" className="text-black hover:text-[#F02B42]">
+            SUPPORT →
           </Link>
-
-          <p className="text-xs text-slate">Redirecting automatically in 5 seconds...</p>
         </div>
+      </div>
+    </AuthShell>
+  );
+}
 
-        <p className="text-body font-normal text-sm text-navy/60">
-          Need help? <Link href="/contact" className="text-navy hover:underline">Contact support</Link>
-        </p>
-      </main>
-    </div>
+export default function VerifyEmailPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#070707]" />}>
+      <VerifyEmailContent />
+    </Suspense>
   );
 }

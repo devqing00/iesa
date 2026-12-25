@@ -1,11 +1,17 @@
-import { Bricolage_Grotesque } from "next/font/google";
+import { Bricolage_Grotesque, DM_Sans } from "next/font/google";
 import type { Metadata } from "next";
 import "./globals.css";
 import { Providers } from "./providers";
 import Script from "next/script";
-import MaintenanceModal from "@/components/MaintenanceModal";
 
 const bricolage = Bricolage_Grotesque({ subsets: ["latin"], variable: '--font-display' });
+const dmSans = DM_Sans({
+  subsets: ["latin"],
+  weight: ["400", "500", "600", "700", "900"],
+  style: ["normal", "italic"],
+  display: "block",
+  variable: "--font-nd-sans",
+});
 
 export const metadata: Metadata = {
   title: {
@@ -38,9 +44,25 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-scroll-behavior="smooth" suppressHydrationWarning>
+      <head>
+        <link
+          rel="preload"
+          href="/fonts/CalSans.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+        <link
+          rel="preload"
+          href="/fonts/PatungRegular.woff2"
+          as="font"
+          type="font/woff2"
+          crossOrigin="anonymous"
+        />
+      </head>
       <body
-        className={`${bricolage.variable} antialiased`}
+        className={`${bricolage.variable} ${dmSans.variable} antialiased`}
       >
         <a href="#main-content" className="skip-link">
           Skip to main content
@@ -100,33 +122,46 @@ export default function RootLayout({
             })();
           }
         `}</Script>
-        {/* Unregister lingering legacy PWA workers, but keep push-sw.js */}
+        {/* Unregister lingering legacy PWA workers, and prevent stale SW cache on localhost */}
         <Script id="unregister-sw" strategy="afterInteractive">{`
-          if ('serviceWorker' in navigator) {
-            navigator.serviceWorker.getRegistrations().then(function(regs) {
-              regs.forEach(function(r) {
-                var scriptUrl =
-                  (r.active && r.active.scriptURL) ||
-                  (r.waiting && r.waiting.scriptURL) ||
-                  (r.installing && r.installing.scriptURL) ||
-                  '';
-
-                var isPushWorker = scriptUrl.indexOf('/push-sw.js') !== -1;
-                var isLegacyPwaWorker =
-                  scriptUrl.endsWith('/sw.js') ||
-                  scriptUrl.indexOf('/service-worker.js') !== -1 ||
-                  scriptUrl.indexOf('workbox') !== -1;
-
-                if (isLegacyPwaWorker && !isPushWorker) {
-                  r.unregister();
-                }
+          (function() {
+            var isLocal =
+              window.location.hostname === 'localhost' ||
+              window.location.hostname === '127.0.0.1';
+            if (isLocal && 'caches' in window) {
+              caches.keys().then(function(keys) {
+                keys.forEach(function(k) { caches.delete(k); });
               });
-            });
-          }
+            }
+            if ('serviceWorker' in navigator) {
+              navigator.serviceWorker.getRegistrations().then(function(regs) {
+                regs.forEach(function(r) {
+                  var scriptUrl =
+                    (r.active && r.active.scriptURL) ||
+                    (r.waiting && r.waiting.scriptURL) ||
+                    (r.installing && r.installing.scriptURL) ||
+                    '';
+
+                  var isPushWorker = scriptUrl.indexOf('/push-sw.js') !== -1;
+                  var isLegacyPwaWorker =
+                    scriptUrl.endsWith('/sw.js') ||
+                    scriptUrl.indexOf('/service-worker.js') !== -1 ||
+                    scriptUrl.indexOf('workbox') !== -1;
+
+                  if (isLocal) {
+                    r.unregister();
+                  } else if (isLegacyPwaWorker && !isPushWorker) {
+                    r.unregister();
+                  } else if (isPushWorker) {
+                    r.update().catch(function() {});
+                  }
+                });
+              });
+            }
+          })();
         `}</Script>
         <Providers>
           {children}
-          <MaintenanceModal />
         </Providers>
       </body>
     </html>

@@ -5,8 +5,9 @@ Handles academic session CRUD operations and session switching.
 This is the core of the "time travel" feature.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status
-from typing import List
+from fastapi import APIRouter, HTTPException, Depends, Query, status
+from pydantic import BaseModel, Field
+from typing import List, Optional
 from datetime import datetime, timezone
 from bson import ObjectId
 
@@ -16,8 +17,37 @@ from app.core.security import verify_token
 from app.core.permissions import require_permission
 from app.core.transactions import activate_session_atomically, delete_session_with_data
 from app.core.audit import AuditLogger
+from app.routers.notifications import create_bulk_notifications
 
 router = APIRouter(prefix="/api/v1/sessions", tags=["Sessions"])
+
+IPE_DEPARTMENTS = ["Industrial Engineering", "Industrial and Production Engineering"]
+ROLLOVER_ORDER = [
+    ("500L", "Alumni"),
+    ("400L", "500L"),
+    ("300L", "400L"),
+    ("200L", "300L"),
+    ("100L", "200L"),
+]
+
+
+class SessionRolloverRequest(BaseModel):
+    graduationYear: int = Field(..., ge=2000, le=2040)
+    graduateFinalYear: bool = True
+    promoteUndergraduates: bool = True
+    ipeOnly: bool = True
+    sendAlumniWelcomeNotification: bool = True
+
+
+def _infer_graduation_year(session_doc: dict) -> int:
+    name = str(session_doc.get("name") or "")
+    parts = name.split("/")
+    if len(parts) == 2 and parts[1].isdigit():
+        return int(parts[1])
+    end_dt = session_doc.get("semester2EndDate") or session_doc.get("endDate")
+    if isinstance(end_dt, datetime):
+        return end_dt.year
+    return datetime.now(timezone.utc).year
 
 
 def normalize_session_doc(doc: dict) -> dict:
@@ -102,6 +132,7 @@ async def create_session(
     from app.core.cache import cache_delete, cache_delete_pattern
     await cache_delete("admin_stats")
     await cache_delete_pattern("student_dashboard:*")
+    await cache_delete_pattern("academic_context:*")
     return Session(**created_session)
 
 
@@ -266,11 +297,14 @@ async def update_session(
         actor_email=user_data.get("email", ""),
         resource_type="session",
         resource_id=session_id,
-        details={"updated_fields": list(update_data.keys())}
+        resource_label=updated_session.get("name"),
+        session_id=session_id,
+        details={"name": updated_session.get("name"), "updated_fields": [k for k in update_data.keys() if k != "updatedAt"]},
     )
     from app.core.cache import cache_delete, cache_delete_pattern
     await cache_delete("admin_stats")
     await cache_delete_pattern("student_dashboard:*")
+    await cache_delete_pattern("academic_context:*")
     return Session(**updated_session)
 
 
@@ -325,4 +359,205 @@ async def delete_session(
     from app.core.cache import cache_delete, cache_delete_pattern
     await cache_delete("admin_stats")
     await cache_delete_pattern("student_dashboard:*")
+    await cache_delete_pattern("academic_context:*")
     return None
+
+
+@router.get("/{session_id}/rollover-preview")
+async def preview_session_rollover(
+    session_id: str,
+    ipe_only: bool = Query(True),
+    user_data: dict = Depends(require_permission("session:edit")),
+):
+    """
+    Preview exact student cohort counts before concluding a session and
+    graduating 500L students to Alumni / promoting 100L-400L cohorts.
+    """
+    if not ObjectId.is_valid(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
+
+    db = get_database()
+    session_doc = await db.sessions.find_one({"_id": ObjectId(session_id)})
+    if not session_doc:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    eligible_base = {
+        "isActive": {"$ne": False},
+        "lastPromotedFromSessionId": {"$ne": session_id},
+        "graduatedFromSessionId": {"$ne": session_id},
+    }
+
+    transitions = []
+    total_graduating = 0
+    total_promoting = 0
+
+    for from_lvl, to_lvl in ROLLOVER_ORDER:
+        lvl_query = {**eligible_base, "currentLevel": from_lvl}
+        ipe_count = await db.users.count_documents(
+            {**lvl_query, "department": {"$in": IPE_DEPARTMENTS}}
+        )
+        total_lvl_count = await db.users.count_documents(lvl_query)
+        ext_count = max(0, total_lvl_count - ipe_count)
+        selected_count = ipe_count if ipe_only else total_lvl_count
+
+        if from_lvl == "500L":
+            total_graduating += selected_count
+        else:
+            total_promoting += selected_count
+
+        transitions.append(
+            {
+                "fromLevel": from_lvl,
+                "toLevel": to_lvl,
+                "ipeCount": ipe_count,
+                "externalCount": ext_count,
+                "selectedCount": selected_count,
+            }
+        )
+
+    already_processed = await db.users.count_documents(
+        {
+            "$or": [
+                {"lastPromotedFromSessionId": session_id},
+                {"graduatedFromSessionId": session_id},
+            ]
+        }
+    )
+
+    return {
+        "sessionId": session_id,
+        "sessionName": session_doc.get("name"),
+        "isConcluded": bool(session_doc.get("concludedAt")),
+        "concludedAt": session_doc.get("concludedAt").isoformat() if session_doc.get("concludedAt") else None,
+        "suggestedGraduationYear": _infer_graduation_year(session_doc),
+        "ipeOnly": ipe_only,
+        "transitions": transitions,
+        "totalWillGraduate": total_graduating,
+        "totalWillPromote": total_promoting,
+        "alreadyProcessedCount": already_processed,
+    }
+
+
+@router.post("/{session_id}/conclude-and-promote")
+async def conclude_session_and_promote(
+    session_id: str,
+    payload: SessionRolloverRequest,
+    user_data: dict = Depends(require_permission("session:edit")),
+):
+    """
+    Safely execute end-of-session transition:
+    1. Graduate 500L -> Alumni (with graduationYear + graduatedFromSessionId)
+    2. Promote 400L->500L, 300L->400L, 200L->300L, 100L->200L top-down
+    Idempotent per session via lastPromotedFromSessionId / graduatedFromSessionId.
+    """
+    if not ObjectId.is_valid(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
+
+    db = get_database()
+    session_doc = await db.sessions.find_one({"_id": ObjectId(session_id)})
+    if not session_doc:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if not (payload.graduateFinalYear or payload.promoteUndergraduates):
+        raise HTTPException(status_code=400, detail="Select at least one promotion or graduation action")
+
+    now = datetime.now(timezone.utc)
+    dept_filter = {"department": {"$in": IPE_DEPARTMENTS}} if payload.ipeOnly else {}
+    eligible_guard = {
+        "isActive": {"$ne": False},
+        "lastPromotedFromSessionId": {"$ne": session_id},
+        "graduatedFromSessionId": {"$ne": session_id},
+        **dept_filter,
+    }
+
+    summary: dict[str, int] = {}
+    graduated_user_ids: list[str] = []
+
+    if payload.graduateFinalYear:
+        grad_query = {**eligible_guard, "currentLevel": "500L"}
+        grad_docs = await db.users.find(grad_query, {"_id": 1}).to_list(length=5000)
+        graduated_user_ids = [str(d["_id"]) for d in grad_docs]
+        if graduated_user_ids:
+            grad_oids = [ObjectId(uid) for uid in graduated_user_ids]
+            res = await db.users.update_many(
+                {"_id": {"$in": grad_oids}},
+                {
+                    "$set": {
+                        "currentLevel": "Alumni",
+                        "graduationYear": payload.graduationYear,
+                        "graduatedFromSessionId": session_id,
+                        "lastPromotedFromSessionId": session_id,
+                        "updatedAt": now,
+                    }
+                },
+            )
+            summary["500L->Alumni"] = res.modified_count
+        else:
+            summary["500L->Alumni"] = 0
+
+    if payload.promoteUndergraduates:
+        for from_lvl, to_lvl in ROLLOVER_ORDER[1:]:
+            q = {**eligible_guard, "currentLevel": from_lvl}
+            res = await db.users.update_many(
+                q,
+                {
+                    "$set": {
+                        "currentLevel": to_lvl,
+                        "lastPromotedFromSessionId": session_id,
+                        "updatedAt": now,
+                    }
+                },
+            )
+            summary[f"{from_lvl}->{to_lvl}"] = res.modified_count
+
+    await db.sessions.update_one(
+        {"_id": ObjectId(session_id)},
+        {
+            "$set": {
+                "concludedAt": now,
+                "graduationYear": payload.graduationYear,
+                "updatedAt": now,
+            }
+        },
+    )
+
+    if payload.sendAlumniWelcomeNotification and graduated_user_ids:
+        try:
+            await create_bulk_notifications(
+                user_ids=graduated_user_ids,
+                type="system",
+                title=f"Welcome to UI IPE Alumni (Class of {payload.graduationYear})",
+                message="Your account has transitioned to the Alumni Network. Complete your career spotlight and connect with undergraduates.",
+                link="/alumni/mentorship",
+                related_id=session_id,
+            )
+        except Exception:
+            pass
+
+    await AuditLogger.log(
+        action="session.concluded_and_promoted",
+        actor_id=user_data.get("_id", ""),
+        actor_email=user_data.get("email", ""),
+        resource_type="session",
+        resource_id=session_id,
+        details={
+            "sessionName": session_doc.get("name"),
+            "graduationYear": payload.graduationYear,
+            "ipeOnly": payload.ipeOnly,
+            "summary": summary,
+        },
+    )
+
+    from app.core.cache import cache_delete, cache_delete_pattern
+    await cache_delete("admin_stats")
+    await cache_delete_pattern("student_dashboard:*")
+    await cache_delete_pattern("academic_context:*")
+
+    return {
+        "ok": True,
+        "sessionId": session_id,
+        "sessionName": session_doc.get("name"),
+        "graduationYear": payload.graduationYear,
+        "summary": summary,
+        "graduatedCount": summary.get("500L->Alumni", 0),
+    }

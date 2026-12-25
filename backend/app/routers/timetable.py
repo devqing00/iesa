@@ -202,6 +202,7 @@ def parse_level_value(raw_level: Optional[str]) -> Optional[int]:
 
 @router.post("/classes", response_model=ClassSessionResponse)
 async def create_class_session(
+    request: Request,
     class_data: ClassSessionCreate,
     user: dict = Depends(require_permission("timetable:create")),
     db: AsyncIOMotorDatabase = Depends(get_database)
@@ -256,6 +257,24 @@ async def create_class_session(
         "New Class Added",
         f"{class_data.courseCode.upper()} — {class_data.day} {class_data.startTime}–{class_data.endTime} at {class_data.venue}",
     ))
+
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.TIMETABLE_CREATED,
+        resource_type="timetable",
+        resource_id=class_doc["_id"],
+        resource_label=f"{class_doc['courseCode']} ({class_doc['day']})",
+        session_id=class_doc["sessionId"],
+        details={
+            "courseCode": class_doc["courseCode"],
+            "level": class_doc["level"],
+            "day": class_doc["day"],
+            "startTime": class_doc["startTime"],
+            "endTime": class_doc["endTime"],
+            "venue": class_doc["venue"],
+        },
+    )
 
     return ClassSessionResponse(**class_doc)
 
@@ -729,11 +748,41 @@ async def _dispatch_class_reminders_for_users(
     level: int,
     user_ids: list[str],
     now: Optional[datetime] = None,
+    academic_context: Optional[dict] = None,
 ) -> dict:
-    from app.routers.notifications import create_notification
+    from pymongo.errors import BulkWriteError
+    from app.core.academic_context import get_academic_context
+    from app.routers.notifications import create_bulk_notifications
 
     if not user_ids:
         return {"created": 0, "reminders": []}
+
+    # Strictly guard class reminders against the real academic calendar
+    ctx = academic_context
+    if ctx is None and ObjectId.is_valid(session_id):
+        session_doc = await db["sessions"].find_one({"_id": ObjectId(session_id)})
+        if session_doc:
+            ctx = await get_academic_context(db, session_doc)
+
+    if ctx is not None:
+        if (
+            not ctx.get("isLecturePeriod")
+            or ctx.get("isHoliday")
+            or ctx.get("isExamPeriod")
+        ):
+            return {
+                "created": 0,
+                "reminders": [],
+                "skipped": True,
+                "reason": "outside_lecture_period",
+            }
+        if int(level) == 400 and int(ctx.get("currentSemester") or 1) == 2:
+            return {
+                "created": 0,
+                "reminders": [],
+                "skipped": True,
+                "reason": "400l_industrial_training",
+            }
 
     current_time = now or datetime.now(LAGOS_TZ)
     today = current_time.date().isoformat()
@@ -815,35 +864,58 @@ async def _dispatch_class_reminders_for_users(
             title = "Class starts in 30 minutes"
             message = f"{cls.get('courseCode', 'Class')} starts at {cls.get('startTime')} in {cls.get('venue', 'its venue')}."
 
-        for user_id in user_ids:
-            dedupe_key = f"{user_id}:{class_id}:{today}:{kind}"
-            dedupe_result = await db["timetableReminderLogs"].update_one(
-                {"key": dedupe_key},
-                {
-                    "$setOnInsert": {
-                        "key": dedupe_key,
-                        "userId": user_id,
-                        "classSessionId": class_id,
-                        "date": today,
-                        "kind": kind,
-                        "createdAt": datetime.now(timezone.utc),
-                    }
-                },
-                upsert=True,
-            )
-            if not getattr(dedupe_result, "upserted_id", None):
-                continue
+        # Batched dedupe check: 1 read instead of N sequential update_one calls
+        candidate_map = {f"{uid}:{class_id}:{today}:{kind}": uid for uid in user_ids}
+        candidate_keys = list(candidate_map.keys())
+        existing_docs = await db["timetableReminderLogs"].find(
+            {"key": {"$in": candidate_keys}},
+            {"key": 1},
+        ).to_list(length=len(candidate_keys))
+        existing_keys = {doc.get("key") for doc in existing_docs if doc.get("key")}
 
-            await create_notification(
-                user_id=user_id,
-                type="timetable_reminder",
-                title=title,
-                message=message,
-                link="/dashboard/timetable",
-                related_id=class_id,
-                category="timetable",
-            )
-            created += 1
+        new_entries = [(k, uid) for k, uid in candidate_map.items() if k not in existing_keys]
+        if not new_entries:
+            continue
+
+        now_utc = datetime.now(timezone.utc)
+        log_docs = [
+            {
+                "key": key,
+                "userId": uid,
+                "classSessionId": class_id,
+                "date": today,
+                "kind": kind,
+                "createdAt": now_utc,
+            }
+            for key, uid in new_entries
+        ]
+        claimed_user_ids = [uid for _, uid in new_entries]
+        try:
+            await db["timetableReminderLogs"].insert_many(log_docs, ordered=False)
+        except BulkWriteError as bwe:
+            # Exclude any keys that hit a duplicate-key race
+            dup_indices = {
+                err.get("index")
+                for err in (bwe.details or {}).get("writeErrors", [])
+                if err.get("code") == 11000
+            }
+            claimed_user_ids = [
+                uid for idx, (_, uid) in enumerate(new_entries) if idx not in dup_indices
+            ]
+
+        if not claimed_user_ids:
+            continue
+
+        inserted_count = await create_bulk_notifications(
+            user_ids=claimed_user_ids,
+            type="timetable_reminder",
+            title=title,
+            message=message,
+            link="/dashboard/timetable",
+            related_id=class_id,
+            category="timetable",
+        )
+        created += int(inserted_count)
 
         reminders.append(
             {
@@ -851,7 +923,7 @@ async def _dispatch_class_reminders_for_users(
                 "kind": kind,
                 "courseCode": cls.get("courseCode"),
                 "startTime": cls.get("startTime"),
-                "recipientCount": len(user_ids),
+                "recipientCount": len(claimed_user_ids),
             }
         )
 

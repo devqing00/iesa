@@ -7,9 +7,12 @@
  * This file lives in /public so it's served at the root scope.
  */
 
-const SHELL_CACHE = "iesa-shell-v6";
-const RUNTIME_CACHE = "iesa-runtime-v6";
+const SHELL_CACHE = "iesa-shell-v7";
+const RUNTIME_CACHE = "iesa-runtime-v7";
 const VALID_CACHES = [SHELL_CACHE, RUNTIME_CACHE];
+const IS_LOCAL_DEV =
+  self.location.hostname === "localhost" ||
+  self.location.hostname === "127.0.0.1";
 const SHELL_ASSETS = [
   "/",
   "/offline.html",
@@ -76,7 +79,7 @@ async function matchCache(request) {
 }
 
 self.addEventListener("install", (event) => {
-  if (HAS_CACHE_API) {
+  if (!IS_LOCAL_DEV && HAS_CACHE_API) {
     event.waitUntil(
       caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)).catch(() => undefined),
     );
@@ -90,7 +93,7 @@ self.addEventListener("activate", (event) => {
       const names = await caches.keys();
       await Promise.all(
         names
-          .filter((name) => !VALID_CACHES.includes(name))
+          .filter((name) => IS_LOCAL_DEV || !VALID_CACHES.includes(name))
           .map((name) => caches.delete(name)),
       );
     }
@@ -105,6 +108,7 @@ self.addEventListener("message", (event) => {
 });
 
 self.addEventListener("fetch", (event) => {
+  if (IS_LOCAL_DEV) return;
   const { request } = event;
   if (request.method !== "GET") return;
 

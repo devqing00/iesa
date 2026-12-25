@@ -1,29 +1,18 @@
+"use client";
+
+import { usePathname } from "next/navigation";
+import { EcosystemKind, EcosystemPreloaderView, getEcosystemFromPath } from "./EcosystemRouteTransition";
+
 type FullScreenLoaderProps = {
   size?: "sm" | "md";
   label?: string;
+  ecosystem?: EcosystemKind;
 };
 
-const sizeClasses: Record<NonNullable<FullScreenLoaderProps["size"]>, string> = {
-  sm: "h-10 w-10",
-  md: "h-12 w-12",
-};
+export default function FullScreenLoader({ label, ecosystem }: FullScreenLoaderProps) {
+  const pathname = usePathname();
+  const eco = ecosystem ?? getEcosystemFromPath(pathname);
+  const slug = label ? label.replace(/\.\.\.$/, "").trim().toUpperCase() : undefined;
 
-export default function FullScreenLoader({
-  size = "md",
-  label,
-}: FullScreenLoaderProps) {
-  return (
-    <div className="min-h-screen flex items-center justify-center bg-ghost">
-      <div className="space-y-4 text-center">
-        <div
-          className={`animate-spin rounded-full ${sizeClasses[size]} border-[3px] border-navy border-t-transparent mx-auto`}
-        />
-        {label ? (
-          <p className="text-body font-bold text-xs text-slate uppercase tracking-wider">
-            {label}
-          </p>
-        ) : null}
-      </div>
-    </div>
-  );
+  return <EcosystemPreloaderView ecosystem={eco} pct={68} targetSlug={slug} />;
 }

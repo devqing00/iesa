@@ -3,20 +3,57 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from collections import deque
+from datetime import datetime, timedelta, timezone
 from pymongo.errors import OperationFailure
+import asyncio
 import os
+import shutil
 import time
 from app.core.security import verify_token
 from app.core.permissions import require_permission as _require_permission
 from app.core.rate_limiting import setup_rate_limiting
 from app.core.error_handling import setup_exception_handlers, setup_logging
-from app.core.scheduler import start_scheduler, stop_scheduler
-from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, bachs, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth
+from app.core.monitoring import init_sentry
+from app.core.scheduler import start_scheduler, stop_scheduler, get_scheduler_health
+from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, bachs, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth, placements
 from app.db import connect_to_mongo, close_mongo_connection, get_database
 
 # Setup logging first
 setup_logging()
+
+APP_STARTED_AT = datetime.now(timezone.utc)
+APP_STARTED_MONO = time.monotonic()
+
+_telemetry_state: dict = {
+    "total_requests": 0,
+    "status_2xx": 0,
+    "status_4xx": 0,
+    "status_5xx": 0,
+    "latencies_ms": deque(maxlen=500),
+    "recent_5xx": deque(maxlen=25),
+    "route_stats": {},
+}
+
+
+def _get_memory_rss_mb() -> float | None:
+    """Best-effort process RSS memory in MB using stdlib only (no psutil required)."""
+    try:
+        # Linux / containers
+        if os.path.exists("/proc/self/status"):
+            with open("/proc/self/status", "r", encoding="utf-8") as fh:
+                for line in fh:
+                    if line.startswith("VmRSS:"):
+                        kb = float(line.split()[1])
+                        return round(kb / 1024, 1)
+    except Exception:
+        pass
+    try:
+        import resource  # Unix fallback
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        return round(rss / (1024 * 1024) if os.uname().sysname == "Darwin" else rss / 1024, 1)
+    except Exception:
+        return None
 
 
 @asynccontextmanager
@@ -155,13 +192,71 @@ async def lifespan(app: FastAPI):
     await db["drive_cache"].create_index("folderId", background=True)
     await db["drive_cache"].create_index("coverFolderId", background=True)
 
-    # Press / blog indexes
-    await db["press_articles"].create_index("status", background=True)
-    await db["press_articles"].create_index("authorId", background=True)
-    await db["press_articles"].create_index("slug", unique=True, sparse=True, background=True)
-    await db["press_articles"].create_index(
-        [("status", 1), ("publishedAt", -1)], background=True
+    # Audit log indexes for fast compliance queries and summaries
+    await db["audit_logs"].create_index([("timestamp", -1)], background=True)
+    await db["audit_logs"].create_index("action", background=True)
+    await db["audit_logs"].create_index("resource.type", background=True)
+    await db["audit_logs"].create_index("actor.email", background=True)
+    await db["audit_logs"].create_index("sessionId", background=True)
+
+    # Non-destructive performance indexes for high-volume collections
+    await db["notifications"].create_index(
+        [("userId", 1), ("createdAt", -1)], background=True
     )
+    await db["notifications"].create_index(
+        [("userId", 1), ("isRead", 1), ("createdAt", -1)], background=True
+    )
+    await db["notifications"].create_index(
+        [("userId", 1), ("scope", 1), ("isRead", 1), ("createdAt", -1)], background=True
+    )
+    await db["classSessions"].create_index(
+        [("sessionId", 1), ("day", 1), ("level", 1)], background=True
+    )
+    await db["timetableReminderLogs"].create_index(
+        [("date", 1), ("classSessionId", 1), ("kind", 1)], background=True
+    )
+    await db["drive_viewer_telemetry"].create_index(
+        [("userId", 1), ("createdAt", -1)], background=True
+    )
+    await db["drive_viewer_telemetry"].create_index(
+        [("fileId", 1), ("createdAt", -1)], background=True
+    )
+    await db["payments"].create_index(
+        [("sessionId", 1), ("category", 1)], background=True
+    )
+    await db["transactions"].create_index(
+        [("studentId", 1), ("sessionId", 1)], background=True
+    )
+    await db["bankTransfers"].create_index(
+        [("studentId", 1), ("paymentId", 1), ("status", 1)], background=True
+    )
+    await db["it_placements"].create_index(
+        [("status", 1), ("companyNormalized", 1)], background=True
+    )
+    await db["it_placements"].create_index(
+        [("status", 1), ("state", 1), ("specialization", 1), ("programType", 1)], background=True
+    )
+    await db["it_placements"].create_index(
+        [("submittedById", 1), ("createdAt", -1)], background=True
+    )
+
+    # Automatic TTL expiry indexes (user-approved retention: 30d reminder logs, 60d drive telemetry)
+    for coll_name, ttl_seconds in (
+        ("timetableReminderLogs", 30 * 86400),
+        ("drive_viewer_telemetry", 60 * 86400),
+    ):
+        try:
+            await db[coll_name].create_index(
+                "createdAt", expireAfterSeconds=ttl_seconds, background=True
+            )
+        except OperationFailure as _ttl_err:
+            if getattr(_ttl_err, "code", None) in (85, 86):
+                await db[coll_name].drop_index("createdAt_1")
+                await db[coll_name].create_index(
+                    "createdAt", expireAfterSeconds=ttl_seconds, background=True
+                )
+            else:
+                raise
 
     # ── Startup migration: backfill null-level enrollments ──────────────────
     # Enrollments created during Google sign-up have level=null because the
@@ -305,8 +400,60 @@ class SensitiveNoStoreMiddleware(BaseHTTPMiddleware):
         return response
 
 
+class TelemetryMiddleware(BaseHTTPMiddleware):
+    """Lightweight in-process HTTP latency and error-rate telemetry."""
+
+    async def dispatch(self, request: Request, call_next):
+        path = request.url.path
+        if path in ("/health", "/health/ready", "/health/detailed"):
+            return await call_next(request)
+        t0 = time.monotonic()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+            return response
+        finally:
+            dur_ms = round((time.monotonic() - t0) * 1000, 1)
+            _telemetry_state["total_requests"] += 1
+            _telemetry_state["latencies_ms"].append(dur_ms)
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", path)
+            route_key = f"{request.method} {route_path}"
+            route_stats: dict = _telemetry_state["route_stats"]
+            if route_key in route_stats or len(route_stats) < 120:
+                stat = route_stats.setdefault(
+                    route_key,
+                    {"count": 0, "total_ms": 0.0, "max_ms": 0.0, "errors_5xx": 0},
+                )
+                stat["count"] += 1
+                stat["total_ms"] += dur_ms
+                if dur_ms > stat["max_ms"]:
+                    stat["max_ms"] = dur_ms
+                if status_code >= 500:
+                    stat["errors_5xx"] += 1
+            if 200 <= status_code < 400:
+                _telemetry_state["status_2xx"] += 1
+            elif 400 <= status_code < 500:
+                _telemetry_state["status_4xx"] += 1
+            elif status_code >= 500:
+                _telemetry_state["status_5xx"] += 1
+                _telemetry_state["recent_5xx"].appendleft({
+                    "method": request.method,
+                    "path": path,
+                    "status": status_code,
+                    "duration_ms": dur_ms,
+                    "timestamp": datetime.now(timezone.utc).isoformat(),
+                })
+
+
 app.add_middleware(LimitRequestBodyMiddleware)
 app.add_middleware(SensitiveNoStoreMiddleware)
+app.add_middleware(TelemetryMiddleware)
+
+# Setup Sentry (if SENTRY_DSN configured)
+if os.getenv("SENTRY_DSN"):
+    init_sentry(app)
 
 # Setup rate limiting
 limiter = setup_rate_limiting(app)
@@ -323,7 +470,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition", "X-Request-Id"],
+    expose_headers=["Content-Disposition", "X-Request-Id", "X-Total-Count"],
     max_age=86400,  # 24h — browsers cache preflight so OPTIONS doesn't fly every request
 )
 
@@ -337,85 +484,390 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/health/ready")
+async def health_ready():
+    """Readiness probe verifying MongoDB reachability."""
+    try:
+        db = get_database()
+        await db.command("ping")
+        return {"status": "ready"}
+    except Exception as exc:
+        return JSONResponse(status_code=503, content={"status": "not_ready", "error": str(exc)[:120]})
+
+
 @app.get("/health/detailed")
 async def health_detailed(user: dict = Depends(_require_permission("system:health"))):
-    """Detailed system health — super admin only."""
-    import time
+    """Comprehensive system health, telemetry, queues, and diagnostics — super admin only."""
     import sys
 
-    checks: dict = {"timestamp": datetime.now(timezone.utc).isoformat(), "services": {}}
+    now = datetime.now(timezone.utc)
+    day_24h = now - timedelta(hours=24)
+    day_7d = now - timedelta(days=7)
 
-    # MongoDB check
+    checks: dict = {"timestamp": now.isoformat(), "services": {}}
+    db = None
+    all_collection_names: list[str] = []
+
+    # 1. MongoDB deep check
     try:
         db = get_database()
         t0 = time.monotonic()
         await db.command("ping")
         latency = round((time.monotonic() - t0) * 1000, 1)
-        collections = await db.list_collection_names()
+        all_collection_names = await db.list_collection_names()
+
+        db_stats: dict = {}
+        try:
+            raw_stats = await db.command("dbStats")
+            db_stats = {
+                "data_size_mb": round(float(raw_stats.get("dataSize", 0)) / (1024 * 1024), 2),
+                "storage_size_mb": round(float(raw_stats.get("storageSize", 0)) / (1024 * 1024), 2),
+                "index_size_mb": round(float(raw_stats.get("indexSize", 0)) / (1024 * 1024), 2),
+                "objects": int(raw_stats.get("objects", 0)),
+                "indexes": int(raw_stats.get("indexes", 0)),
+            }
+        except Exception:
+            pass
+
+        server_version = None
+        try:
+            info = await db.command("buildInfo")
+            server_version = info.get("version")
+        except Exception:
+            pass
+
         checks["services"]["mongodb"] = {
-            "status": "healthy",
+            "status": "healthy" if latency < 500 else "degraded",
             "latency_ms": latency,
-            "collections": len(collections),
+            "collections": len(all_collection_names),
+            "version": server_version,
+            **db_stats,
         }
     except Exception as e:
-        checks["services"]["mongodb"] = {"status": "unhealthy", "error": str(e)[:100]}
+        checks["services"]["mongodb"] = {"status": "unhealthy", "error": str(e)[:120]}
 
-    # Email SMTP check
+    # 2–8. Run independent service checks concurrently (huge latency win)
+    async def _check_email():
+        try:
+            from app.core.email import check_email_health
+            email_status = await check_email_health()
+            quota = (email_status or {}).get("quota") or {}
+            failed_t = int(quota.get("failedToday") or 0)
+            blocked_t = int(quota.get("blockedToday") or 0)
+            quota_disabled = bool(quota.get("disabled"))
+
+            if not email_status.get("healthy"):
+                svc_status = "degraded" if email_status.get("provider") == "console" else "unhealthy"
+            elif quota_disabled or failed_t >= 10:
+                svc_status = "degraded"
+            else:
+                svc_status = "healthy"
+
+            return (
+                {
+                    "status": svc_status,
+                    "provider": email_status.get("provider"),
+                    "details": email_status,
+                },
+                failed_t,
+                blocked_t,
+            )
+        except Exception as e:
+            return ({"status": "unhealthy", "error": str(e)[:120]}, 0, 0)
+
+    async def _check_cache():
+        try:
+            from app.core.cache import get_cache_health
+            cache_health = await get_cache_health()
+            return {
+                **cache_health,
+                "rate_limiter_backend": "redis" if os.getenv("REDIS_URL") else "memory",
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    async def _check_firebase():
+        try:
+            import firebase_admin
+            apps = firebase_admin._apps
+            fb_initialized = bool(apps)
+            project_id = None
+            if fb_initialized:
+                default_app = firebase_admin.get_app()
+                project_id = default_app.project_id
+            return {
+                "status": "healthy" if fb_initialized else "unhealthy",
+                "initialized": fb_initialized,
+                "project_id": project_id,
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    async def _check_cloudinary():
+        try:
+            cld_ok = bool(
+                os.getenv("CLOUDINARY_CLOUD_NAME")
+                and os.getenv("CLOUDINARY_API_KEY")
+                and os.getenv("CLOUDINARY_API_SECRET")
+            )
+            issues_24h = 0
+            issues_7d = 0
+            if db is not None and "receiptUploadIssues" in all_collection_names:
+                issues_24h, issues_7d = await asyncio.gather(
+                    db["receiptUploadIssues"].count_documents({"createdAt": {"$gte": day_24h}}),
+                    db["receiptUploadIssues"].count_documents({"createdAt": {"$gte": day_7d}}),
+                )
+            return {
+                "status": "unhealthy" if not cld_ok else ("degraded" if issues_24h >= 5 else "healthy"),
+                "configured": cld_ok,
+                "receipt_issues_24h": int(issues_24h),
+                "receipt_issues_7d": int(issues_7d),
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    async def _check_push():
+        try:
+            from app.routers.push_notifications import is_push_enabled, _VAPID_PRIVATE_SOURCE
+            push_enabled = is_push_enabled()
+            push_subs_total = 0
+            push_users_total = 0
+            if db is not None and "push_subscriptions" in all_collection_names:
+                push_subs_total = await db["push_subscriptions"].estimated_document_count()
+                distinct_uids = await db["push_subscriptions"].distinct("userId")
+                push_users_total = len([u for u in distinct_uids if u])
+            return {
+                "status": "healthy" if push_enabled else "unconfigured",
+                "enabled": push_enabled,
+                "key_source": _VAPID_PRIVATE_SOURCE,
+                "subscriptions": int(push_subs_total),
+                "unique_users": int(push_users_total),
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    async def _check_drive():
+        try:
+            drive_configured = bool(os.getenv("DRIVE_ROOT_FOLDER_ID"))
+            drive_cache_docs = 0
+            if db is not None and "drive_cache" in all_collection_names:
+                drive_cache_docs = await db["drive_cache"].estimated_document_count()
+            return {
+                "status": "healthy" if drive_configured else "unconfigured",
+                "configured": drive_configured,
+                "cache_entries": int(drive_cache_docs),
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    async def _check_payments():
+        try:
+            p_settings = (await db["platformSettings"].find_one({"_id": "global"})) if db is not None else {}
+            p_settings = p_settings or {}
+            active_gw = p_settings.get("activePaymentGateway", "bachs")
+            online_enabled = p_settings.get("onlinePaymentEnabled", True)
+            bachs_ready = bool(os.getenv("BACHS_API_KEY"))
+            paystack_ready = bool(os.getenv("PAYSTACK_SECRET_KEY"))
+            active_ready = bachs_ready if active_gw == "bachs" else paystack_ready
+            tx_failed_24h = 0
+            if db is not None and "transactions" in all_collection_names:
+                tx_failed_24h = await db["transactions"].count_documents({
+                    "status": "failed",
+                    "createdAt": {"$gte": day_24h},
+                })
+            return {
+                "status": "healthy" if (active_ready or not online_enabled) else "degraded",
+                "online_enabled": bool(online_enabled),
+                "active_gateway": active_gw,
+                "bachs_configured": bachs_ready,
+                "paystack_configured": paystack_ready,
+                "failed_tx_24h": int(tx_failed_24h),
+            }
+        except Exception as e:
+            return {"status": "degraded", "error": str(e)[:120]}
+
+    (
+        (email_check, email_failed_today, email_blocked_today),
+        cache_check,
+        firebase_check,
+        cloudinary_check,
+        push_check,
+        drive_check,
+        payments_check,
+    ) = await asyncio.gather(
+        _check_email(),
+        _check_cache(),
+        _check_firebase(),
+        _check_cloudinary(),
+        _check_push(),
+        _check_drive(),
+        _check_payments(),
+    )
+    checks["services"]["email"] = email_check
+    checks["services"]["cache"] = cache_check
+    checks["services"]["firebase"] = firebase_check
+    checks["services"]["cloudinary"] = cloudinary_check
+    checks["services"]["push"] = push_check
+    checks["services"]["drive"] = drive_check
+    checks["services"]["payments"] = payments_check
+
+    # 9. Background scheduler
     try:
-        from app.core.email import check_email_health
-        email_status = await check_email_health()
-        email_service_status = "healthy" if email_status.get("healthy") else (
-            "degraded" if email_status.get("provider") == "console" else "unhealthy"
-        )
-        checks["services"]["email"] = {
-            "status": email_service_status,
-            "details": email_status,
-        }
+        sched = get_scheduler_health()
+        checks["services"]["scheduler"] = sched
     except Exception as e:
-        checks["services"]["email"] = {"status": "unhealthy", "error": str(e)[:100]}
+        checks["services"]["scheduler"] = {"status": "degraded", "error": str(e)[:120]}
 
-    # Collection stats
-    try:
-        db = get_database()
-        stats_collections = ["users", "payments", "bachsTransactions", "paystackTransactions", "bankTransfers",
-                             "announcements", "events", "classSessions", "studyGroups",
-                             "resources", "enrollments", "notifications", "auditLogs"]
-        collection_stats = {}
-        for coll_name in stats_collections:
+    # Realtime WebSocket counts across all managers
+    def _safe_len(fn) -> int:
+        try:
+            return int(fn())
+        except Exception:
+            return 0
+
+    ws_notif = _safe_len(lambda: sse.get_ws_stats().get("connections", 0))
+    ws_dm = _safe_len(lambda: len(getattr(messages.dm_manager, "active", getattr(messages.dm_manager, "connections", {}))))
+    ws_sg = _safe_len(lambda: len(getattr(study_groups.chat_manager, "rooms", getattr(study_groups.chat_manager, "connections", {}))))
+    ws_live = _safe_len(lambda: len(getattr(iepod.live_ws_manager, "rooms", getattr(iepod.live_ws_manager, "connections", {}))))
+    checks["realtime"] = {
+        "notifications_ws": ws_notif,
+        "dm_ws": ws_dm,
+        "study_group_rooms": ws_sg,
+        "iepod_live_rooms": ws_live,
+        "total_active": ws_notif + ws_dm + ws_sg + ws_live,
+    }
+
+    # HTTP traffic & latency metrics
+    lat_list = sorted(_telemetry_state["latencies_ms"])
+    total_req = int(_telemetry_state["total_requests"])
+    s5 = int(_telemetry_state["status_5xx"])
+    avg_ms = round(sum(lat_list) / len(lat_list), 1) if lat_list else 0.0
+    p95_idx = int(len(lat_list) * 0.95) - 1 if lat_list else 0
+    p95_ms = lat_list[max(0, p95_idx)] if lat_list else 0.0
+    slowest_routes = sorted(
+        [
+            {
+                "route": r_key,
+                "count": int(s["count"]),
+                "avg_ms": round(s["total_ms"] / s["count"], 1) if s["count"] else 0.0,
+                "max_ms": round(s["max_ms"], 1),
+                "errors_5xx": int(s["errors_5xx"]),
+            }
+            for r_key, s in _telemetry_state["route_stats"].items()
+            if s["count"] > 0
+        ],
+        key=lambda item: item["avg_ms"],
+        reverse=True,
+    )[:8]
+
+    checks["traffic"] = {
+        "uptime_seconds": int(time.monotonic() - APP_STARTED_MONO),
+        "started_at": APP_STARTED_AT.isoformat(),
+        "total_requests": total_req,
+        "status_2xx": int(_telemetry_state["status_2xx"]),
+        "status_4xx": int(_telemetry_state["status_4xx"]),
+        "status_5xx": s5,
+        "error_rate_5xx_pct": round((s5 / total_req) * 100, 2) if total_req > 0 else 0.0,
+        "avg_latency_ms": avg_ms,
+        "p95_latency_ms": p95_ms,
+        "recent_5xx_errors": list(_telemetry_state["recent_5xx"]),
+        "slowest_routes": slowest_routes,
+    }
+
+    # Operational queue backlogs (actionable!)
+    if db is not None:
+        async def _safe_count(coll_name: str, query: dict) -> int:
+            if coll_name not in all_collection_names:
+                return 0
             try:
-                count = await db[coll_name].estimated_document_count()
-                collection_stats[coll_name] = count
+                return int(await db[coll_name].count_documents(query))
             except Exception:
-                collection_stats[coll_name] = -1
-        checks["collections"] = collection_stats
+                return 0
+
+        (
+            pending_transfers,
+            open_reports,
+            unread_contacts,
+            pending_alumni,
+            pending_resources,
+            pending_team_apps,
+            receipt_issues_24h,
+        ) = await asyncio.gather(
+            _safe_count("bankTransfers", {"status": "pending"}),
+            _safe_count("dm_reports", {"status": {"$ne": "reviewed"}}),
+            _safe_count("contact_messages", {"status": {"$in": ["unread", "new", None]}}),
+            _safe_count("users", {"currentLevel": {"$regex": "^alumni$", "$options": "i"}, "alumniVerificationStatus": "pending"}),
+            _safe_count("resources", {"isApproved": False}),
+            _safe_count("unit_applications", {"status": "pending"}),
+            _safe_count("receiptUploadIssues", {"createdAt": {"$gte": day_24h}}),
+        )
+        checks["queues"] = {
+            "pending_bank_transfers": pending_transfers,
+            "open_moderation_reports": open_reports,
+            "unread_contact_messages": unread_contacts,
+            "pending_alumni_verifications": pending_alumni,
+            "pending_resources": pending_resources,
+            "pending_team_applications": pending_team_apps,
+            "receipt_issues_24h": receipt_issues_24h,
+            "email_failed_today": email_failed_today,
+            "email_blocked_today": email_blocked_today,
+        }
+
+        # Cached, bounded-concurrency collection counts across all real collections
+        from app.core.cache import cache_get as _cache_get, cache_set as _cache_set
+        cached_collections = await _cache_get("health:collections")
+        if isinstance(cached_collections, dict):
+            checks["collections"] = cached_collections
+        else:
+            sem = asyncio.Semaphore(20)
+
+            async def _count_coll(coll_name: str) -> tuple[str, int]:
+                async with sem:
+                    try:
+                        return coll_name, int(await db[coll_name].estimated_document_count())
+                    except Exception:
+                        return coll_name, -1
+
+            pairs = await asyncio.gather(*(_count_coll(n) for n in sorted(all_collection_names)))
+            collection_stats = {k: v for k, v in pairs}
+            await _cache_set("health:collections", collection_stats, ttl=30)
+            checks["collections"] = collection_stats
+
+    # Host / runtime system info
+    disk_free_gb = None
+    disk_used_pct = None
+    try:
+        usage = shutil.disk_usage(os.getcwd())
+        disk_free_gb = round(usage.free / (1024 ** 3), 2)
+        disk_used_pct = round((usage.used / usage.total) * 100, 1) if usage.total else None
     except Exception:
         pass
 
-    # System info
     checks["system"] = {
         "python_version": sys.version.split()[0],
-        "environment": os.environ.get("ENVIRONMENT", "development"),
+        "environment": os.getenv("ENVIRONMENT", "development"),
+        "cpu_count": os.cpu_count(),
+        "memory_rss_mb": _get_memory_rss_mb(),
+        "disk_free_gb": disk_free_gb,
+        "disk_used_pct": disk_used_pct,
+        "sentry_enabled": bool(os.getenv("SENTRY_DSN")),
     }
 
-    # Overall status
-    statuses = [s.get("status") for s in checks["services"].values()]
-    if all(s == "healthy" for s in statuses):
-        checks["overall"] = "healthy"
-    elif any(s == "unhealthy" for s in statuses):
+    # Overall status (critical services failing = unhealthy; optional services degraded = degraded)
+    critical = ["mongodb", "firebase"]
+    if any(checks["services"].get(k, {}).get("status") == "unhealthy" for k in critical):
         checks["overall"] = "unhealthy"
-    else:
+    elif any(s.get("status") in ("unhealthy", "degraded") for s in checks["services"].values()):
         checks["overall"] = "degraded"
+    else:
+        checks["overall"] = "healthy"
 
     return checks
 
 
 @app.get("/health/email")
-async def email_health(user: dict = Depends(verify_token)):
-    """Email service diagnostic — admin only."""
-    role = user.get("role", "student")
-    if role not in ("admin",):
-        from fastapi import HTTPException as _H
-        raise _H(status_code=403, detail="Admin only")
+async def email_health(user: dict = Depends(_require_permission("system:health"))):
+    """Email service diagnostic — super admin only."""
     from app.core.email import check_email_health
     return await check_email_health()
 
@@ -465,6 +917,7 @@ app.include_router(team_head.router)               # Team Head Portal
 app.include_router(push_notifications.router)        # Web Push Notifications
 app.include_router(drive.router)                       # Google Drive Resource Browser
 app.include_router(alumni.router, prefix="/api/v1/alumni", tags=["alumni"])
+app.include_router(placements.router)                # IT & SIWES Placement Directory
 
 @app.get("/api/protected")
 async def protected_route(user_data: dict = Depends(verify_token)):

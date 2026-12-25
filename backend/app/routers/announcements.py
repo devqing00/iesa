@@ -5,7 +5,7 @@ CRITICAL: All announcements are session-scoped.
 Announcements are specific to an academic session and can be targeted to specific levels.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status, Query, UploadFile, File
+from fastapi import APIRouter, HTTPException, Depends, status, Query, Request, UploadFile, File
 from typing import List, Optional, Dict, Any
 from datetime import datetime, timezone
 from bson import ObjectId
@@ -1165,7 +1165,9 @@ async def update_announcement(
         actor_email=user.get("email", ""),
         resource_type="announcement",
         resource_id=announcement_id,
-        details={"updated_fields": list(update_data.keys()), "resent": resend_notification}
+        resource_label=updated_announcement.get("title"),
+        session_id=str(updated_announcement.get("sessionId") or ""),
+        details={"title": updated_announcement.get("title"), "updated_fields": [k for k in update_data.keys() if k != "updatedAt"], "resent": resend_notification},
     )
 
     # For already-published announcements: emit SSE, invalidate cache, sync notification content
@@ -1247,12 +1249,14 @@ async def resend_announcement(
         ))
 
     await AuditLogger.log(
-        action="announcement:resent",
+        action=AuditLogger.ANNOUNCEMENT_RESENT,
         actor_id=user["_id"],
         actor_email=user.get("email", ""),
         resource_type="announcement",
         resource_id=announcement_id,
-        details={"title": announcement.get("title", ""), "targetAudience": announcement.get("targetAudience", "all")}
+        resource_label=announcement.get("title"),
+        session_id=str(announcement.get("sessionId") or ""),
+        details={"title": announcement.get("title", ""), "targetAudience": announcement.get("targetAudience", "all")},
     )
 
     return {"success": True, "message": f"Broadcast for '{announcement.get('title', '')}' resent successfully."}
@@ -1260,6 +1264,7 @@ async def resend_announcement(
 
 @router.delete("/{announcement_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_announcement(
+    request: Request,
     announcement_id: str,
     user: dict = Depends(require_permission("announcement:delete"))
 ):
@@ -1276,6 +1281,7 @@ async def delete_announcement(
             detail="Invalid announcement ID format"
         )
     
+    existing = await announcements.find_one({"_id": ObjectId(announcement_id)}, {"title": 1, "sessionId": 1, "priority": 1})
     result = await announcements.delete_one({"_id": ObjectId(announcement_id)})
     
     if result.deleted_count == 0:
@@ -1287,12 +1293,15 @@ async def delete_announcement(
     # Cascade: remove all in-app notifications for this announcement
     await db["notifications"].delete_many({"type": "announcement", "relatedId": announcement_id})
 
-    await AuditLogger.log(
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
         action=AuditLogger.ANNOUNCEMENT_DELETED,
-        actor_id=user["_id"],
-        actor_email=user.get("email", ""),
         resource_type="announcement",
         resource_id=announcement_id,
+        resource_label=(existing or {}).get("title"),
+        session_id=str((existing or {}).get("sessionId") or "") or None,
+        details={"title": (existing or {}).get("title"), "priority": (existing or {}).get("priority")},
     )
     from app.routers.sse import publish
     from app.core.cache import cache_delete, cache_delete_pattern
@@ -1328,6 +1337,7 @@ async def get_my_read_announcements(
 
 @router.post("/publish-scheduled")
 async def publish_scheduled_announcements(
+    request: Request,
     user: dict = Depends(require_permission("announcement:create")),
 ):
     """
@@ -1378,11 +1388,19 @@ async def publish_scheduled_announcements(
         asyncio.ensure_future(_fire_announcement_notifications(ann, db))
 
     await cache_delete("admin_stats")
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.ANNOUNCEMENT_SCHEDULED_PUBLISHED,
+        resource_type="announcement",
+        details={"publishedCount": published_count},
+    )
     return {"published": published_count}
 
 
 @router.post("/backfill-notifications")
 async def backfill_announcement_notifications(
+    request: Request,
     user: dict = Depends(get_current_user),
 ):
     # Only admin / exco can run the backfill
@@ -1428,6 +1446,13 @@ async def backfill_announcement_notifications(
     logger.info(
         "[BACKFILL] Notification backfill complete: created for %d announcements, skipped %d (already sent)",
         len(created_for), len(skipped),
+    )
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.ANNOUNCEMENT_NOTIFICATIONS_BACKFILLED,
+        resource_type="announcement",
+        details={"createdCount": len(created_for), "skippedCount": len(skipped)},
     )
     return {
         "created_for": len(created_for),

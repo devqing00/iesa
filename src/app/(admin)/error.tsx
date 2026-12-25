@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { TACTILE_CRIMSON, TACTILE_SNOW } from "@/components/student/StudentPrimitives";
+
 export default function AdminError({
   error,
   reset,
@@ -8,35 +11,45 @@ export default function AdminError({
   reset: () => void;
 }) {
   return (
-    <div className="flex-1 flex items-center justify-center p-8">
-      <div className="max-w-md w-full space-y-6 text-center">
+    <div className="min-h-[420px] bg-[#121215] border border-white/[0.12] border-t-[3px] border-t-[#F02B42] text-white flex items-center justify-center px-6 py-16">
+      <div className="max-w-lg w-full space-y-6">
         <div className="space-y-2">
-          <span className="text-body font-bold text-xs text-slate uppercase tracking-wider flex items-center justify-center gap-2">
-            <svg aria-hidden="true" className="w-3.5 h-3.5 text-coral" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg> Admin Error
-          </span>
-          <h2 className="font-display font-black text-2xl md:text-3xl text-navy">Page Error</h2>
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-[#F02B42]">
+            Admin Console · Error Boundary
+          </p>
+          <h2 className="font-display !font-medium text-2xl sm:text-3xl tracking-[-0.03em] text-white">
+            Something interrupted this view
+          </h2>
+          <p className="text-sm text-white/60 leading-relaxed">
+            This admin page encountered an unexpected issue. You can retry loading it or return to the overview console.
+          </p>
         </div>
 
-        <p className="text-navy/60 text-body font-normal text-sm">
-          This admin page encountered an error. Please try again.
-        </p>
-
         {process.env.NODE_ENV === "development" && (
-          <div className="card p-4 text-left">
-            <p className="text-body font-bold text-xs uppercase tracking-wider text-coral mb-2">Error Details</p>
-            <p className="text-sm text-navy/60 font-mono break-all">
+          <div className="bg-[#09090B] border border-white/15 p-4">
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#F02B42] mb-1.5">
+              Diagnostic Message
+            </p>
+            <p className="text-xs font-mono text-white/80 break-all leading-relaxed">
               {error.message}
             </p>
           </div>
         )}
 
-        <div className="flex justify-center gap-4">
-          <button onClick={reset} className="px-6 py-2.5 bg-lime border-[3px] border-navy rounded-2xl text-body font-bold text-sm text-navy press-3 press-navy transition-all">
+        <div className="flex flex-wrap items-center">
+          <button
+            type="button"
+            onClick={reset}
+            className={`${TACTILE_CRIMSON} nd-tactile-join-left px-6 py-2.5 text-[11px] font-mono font-bold uppercase tracking-[0.12em] cursor-pointer`}
+          >
             Try Again
           </button>
-          <a href="/admin/dashboard" className="px-6 py-2.5 bg-transparent border-[3px] border-navy rounded-2xl text-body font-bold text-sm text-navy hover:bg-navy hover:text-lime hover:border-lime transition-all">
-            Admin Home
-          </a>
+          <Link
+            href="/admin/dashboard"
+            className={`${TACTILE_SNOW} nd-tactile-join-right px-6 py-2.5 text-[11px] font-mono font-bold uppercase tracking-[0.12em]`}
+          >
+            Admin Overview →
+          </Link>
         </div>
       </div>
     </div>

@@ -66,6 +66,27 @@ class BachsEventPaymentInitializeRequest(BaseModel):
     currency: Optional[str] = Field("NGN", description="Currency code (e.g. NGN, USD, GBP)")
 
 
+class BachsDonationInitializeRequest(BaseModel):
+    """Flexible support and general donation request powered by Bachs."""
+    amount: float = Field(..., ge=500, le=50000000, description="Donation amount")
+    fundTitle: str = Field(default="General Chapter Support", min_length=2, max_length=140)
+    fundId: Optional[str] = Field(None, max_length=80)
+    note: Optional[str] = Field(None, max_length=400)
+    currency: Optional[str] = Field("NGN", description="Currency code")
+    showOnDonorRoll: Optional[bool] = Field(None, description="Optional override for displaying name on Donor Roll")
+
+
+class BankTransferDonationClaimRequest(BaseModel):
+    """Direct bank transfer support claim recorded by an alumnus for treasury/admin confirmation."""
+    amount: float = Field(..., ge=500, le=50000000, description="Transferred amount")
+    fundTitle: str = Field(default="General Chapter Support", min_length=2, max_length=140)
+    fundId: Optional[str] = Field(None, max_length=80)
+    transferReference: Optional[str] = Field(None, max_length=100, description="Bank transfer session/teller reference")
+    note: Optional[str] = Field(None, max_length=400)
+    currency: Optional[str] = Field("NGN")
+    showOnDonorRoll: Optional[bool] = Field(None)
+
+
 class BachsPaymentResponse(BaseModel):
     """Payment transaction response returned to frontend"""
     transactionId: str
@@ -235,7 +256,16 @@ async def initialize_bachs_payment(
 
         # 8. Generate reference and build URLs
         reference = generate_bachs_reference(current_user["_id"])
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = (
+            os.getenv("BACHS_PUBLIC_URL")
+            or os.getenv("FRONTEND_URL")
+            or "http://localhost:3000"
+        ).rstrip("/")
+        if BACHS_BASE_URL == "https://api.bachs.io" and ("localhost" in frontend_url or "127.0.0.1" in frontend_url):
+            raise HTTPException(
+                status_code=400,
+                detail="Online checkout requires a public HTTPS redirect URL (live Bachs rejects localhost). Use Direct Bank Transfer locally, or set BACHS_PUBLIC_URL / BACHS_ENV=sandbox.",
+            )
         success_url = f"{frontend_url}/dashboard/payments?reference={reference}&gateway=bachs"
         cancel_url = f"{frontend_url}/dashboard/payments?status=cancelled&gateway=bachs"
 
@@ -245,6 +275,14 @@ async def initialize_bachs_payment(
         student_name = f"{first_name} {last_name}".strip() or current_user.get("displayName", "Student")
         student_email = current_user.get("email", "student@example.com")
         student_level = str(current_user.get("currentLevel") or current_user.get("level") or "N/A")
+
+        # Resolve the payment's own academic session (supports past-session Basic Dues)
+        academic_session_id = str(payment.get("sessionId") or "") or None
+        academic_session_name = None
+        if academic_session_id and ObjectId.is_valid(academic_session_id):
+            s_doc = await db.sessions.find_one({"_id": ObjectId(academic_session_id)}, {"name": 1})
+            if s_doc:
+                academic_session_name = s_doc.get("name")
 
         # 9. Format Bachs Payload (Amounts in decimal strings: "5000.00")
         bachs_payload = {
@@ -262,6 +300,8 @@ async def initialize_bachs_payment(
                 "reference": reference,
                 "paymentId": payment_request.paymentId,
                 "paymentTitle": payment.get("title", "IESA Payment"),
+                "academicSessionId": academic_session_id or "",
+                "academicSession": academic_session_name or "",
                 "studentId": current_user["_id"],
                 "studentName": student_name,
                 "studentEmail": student_email,
@@ -315,6 +355,8 @@ async def initialize_bachs_payment(
         transaction_record = {
             "provider": "bachs",
             "sessionId": session_id,
+            "academicSessionId": academic_session_id,
+            "sessionName": academic_session_name,
             "reference": reference,
             "paymentId": payment_request.paymentId,
             "studentId": current_user["_id"],
@@ -448,7 +490,16 @@ async def initialize_bachs_event_payment(
 
         # 8. Prepare Bachs Checkout
         reference = generate_bachs_reference(current_user["_id"], prefix="IESA-EVT-BCH")
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000")
+        frontend_url = (
+            os.getenv("BACHS_PUBLIC_URL")
+            or os.getenv("FRONTEND_URL")
+            or "http://localhost:3000"
+        ).rstrip("/")
+        if BACHS_BASE_URL == "https://api.bachs.io" and ("localhost" in frontend_url or "127.0.0.1" in frontend_url):
+            raise HTTPException(
+                status_code=400,
+                detail="Online checkout requires a public HTTPS redirect URL (live Bachs rejects localhost). Use Direct Bank Transfer locally, or set BACHS_PUBLIC_URL / BACHS_ENV=sandbox.",
+            )
         success_url = f"{frontend_url}/dashboard/events?payment_ref={reference}&gateway=bachs"
         cancel_url = f"{frontend_url}/dashboard/events?status=cancelled&gateway=bachs"
 
@@ -548,6 +599,493 @@ async def initialize_bachs_event_payment(
             status_code=500,
             detail=safe_detail("Failed to initialize event payment", e)
         )
+
+
+DEFAULT_SUPPORT_FUNDS = [
+    {
+        "id": "general-support",
+        "title": "General Chapter Support",
+        "description": "Flexible contribution supporting UI IPE student welfare, technical workshops, and annual initiatives.",
+        "suggestedAmounts": [5000, 10000, 25000, 50000],
+        "targetAmount": 500000,
+    },
+    {
+        "id": "lab-equipment",
+        "title": "Workshop & Lab Equipment",
+        "description": "Equip the departmental design and manufacturing space with software licenses, sensors, and hardware kits.",
+        "suggestedAmounts": [10000, 25000, 50000, 100000],
+        "targetAmount": 1500000,
+    },
+    {
+        "id": "student-support",
+        "title": "Student SIWES & Project Grant",
+        "description": "Back final-year hardware prototypes and help students transition cleanly into industry placements.",
+        "suggestedAmounts": [5000, 15000, 30000, 50000],
+        "targetAmount": 750000,
+    },
+]
+
+
+class SupportTargetUpdateRequest(BaseModel):
+    title: str = Field(..., min_length=2, max_length=140)
+    targetAmount: float = Field(..., ge=10000, le=100000000)
+
+
+@router.get("/support-funds")
+async def get_support_and_donation_funds(current_user: dict = Depends(get_current_user)):
+    """
+    Returns clean support & general donation options for alumni and supporters,
+    including raised progress toward each cause target and opt-in donor roll.
+    Excludes student basic dues, conference fees, and mandatory undergraduate levies.
+    """
+    from app.db import get_database
+    db = get_database()
+
+    active_session = await db.sessions.find_one({"isActive": True})
+    custom_funds = []
+    if active_session:
+        docs = await db.payments.find(
+            {
+                "sessionId": str(active_session["_id"]),
+                "mandatory": False,
+                "category": {"$regex": r"^(support|donation|donations|grant|sponsorship)$", "$options": "i"},
+            }
+        ).to_list(length=20)
+        for d in docs:
+            custom_funds.append(
+                {
+                    "id": str(d["_id"]),
+                    "title": d.get("title", "Chapter Support"),
+                    "description": d.get("description") or "Optional chapter support fund.",
+                    "suggestedAmounts": [int(d.get("amount") or 10000), 25000, 50000],
+                    "targetAmount": float(d.get("targetAmount") or 500000),
+                }
+            )
+
+    # Admin-configured cause target overrides in db.supportCauses
+    cause_targets: dict[str, float] = {}
+    async for ct in db.supportCauses.find({}):
+        if ct.get("causeId") and ct.get("targetAmount"):
+            cause_targets[str(ct["causeId"])] = float(ct["targetAmount"])
+
+    # Aggregate verified donations grouped by fundTitle and build donor roll
+    verified_donations = (
+        await db.bachsTransactions.find(
+            {"type": "alumni_donation", "status": "verified"},
+            {"_id": 1, "fundTitle": 1, "amount": 1, "studentName": 1, "studentGradYear": 1, "showOnDonorRoll": 1, "note": 1, "createdAt": 1},
+        )
+        .sort("createdAt", -1)
+        .limit(2000)
+        .to_list(length=2000)
+    )
+    raised_by_title: dict[str, float] = {}
+    count_by_title: dict[str, int] = {}
+    donor_roll = []
+    chapter_total_raised = 0.0
+    for vd in verified_donations:
+        ft = (vd.get("fundTitle") or "General Chapter Support").strip()
+        amt = float(vd.get("amount") or 0)
+        chapter_total_raised += amt
+        raised_by_title[ft] = raised_by_title.get(ft, 0.0) + amt
+        count_by_title[ft] = count_by_title.get(ft, 0) + 1
+        if len(donor_roll) < 12:
+            show_name = vd.get("showOnDonorRoll")
+            if show_name is None:
+                show_name = True
+            donor_roll.append(
+                {
+                    "id": str(vd["_id"]),
+                    "displayName": vd.get("studentName") if show_name else "Anonymous Alumnus",
+                    "gradYear": vd.get("studentGradYear"),
+                    "fundTitle": ft,
+                    "amount": amt,
+                    "note": vd.get("note") if show_name else None,
+                    "createdAt": vd.get("createdAt").isoformat() if vd.get("createdAt") else None,
+                }
+            )
+
+    all_funds = []
+    for f in custom_funds + DEFAULT_SUPPORT_FUNDS:
+        fid = str(f["id"])
+        ftitle = str(f["title"])
+        target_amt = cause_targets.get(fid, float(f.get("targetAmount") or 500000))
+        all_funds.append(
+            {
+                **f,
+                "targetAmount": target_amt,
+                "raisedAmount": raised_by_title.get(ftitle, 0.0),
+                "supportersCount": count_by_title.get(ftitle, 0),
+            }
+        )
+
+    uid = current_user.get("_id") or current_user.get("id")
+    my_docs = (
+        await db.bachsTransactions.find(
+            {"studentId": uid, "type": "alumni_donation"},
+            {
+                "_id": 1,
+                "reference": 1,
+                "amount": 1,
+                "currency": 1,
+                "fundTitle": 1,
+                "status": 1,
+                "paymentMethod": 1,
+                "provider": 1,
+                "note": 1,
+                "showOnDonorRoll": 1,
+                "verifiedAt": 1,
+                "createdAt": 1,
+            },
+        )
+        .sort("createdAt", -1)
+        .limit(200)
+        .to_list(length=200)
+    )
+    my_total_donated = 0.0
+    my_verified_count = 0
+    my_pending_amount = 0.0
+    my_pending_count = 0
+    for md in my_docs:
+        st = md.get("status", "pending")
+        amt = float(md.get("amount", 0))
+        if st == "verified":
+            my_total_donated += amt
+            my_verified_count += 1
+        elif st == "pending":
+            my_pending_amount += amt
+            my_pending_count += 1
+
+    my_donations = [
+        {
+            "id": str(r["_id"]),
+            "reference": r.get("reference"),
+            "amount": float(r.get("amount", 0)),
+            "currency": r.get("currency", "NGN"),
+            "fundTitle": r.get("fundTitle", "General Chapter Support"),
+            "status": r.get("status", "pending"),
+            "paymentMethod": r.get("paymentMethod") or ("bank_transfer" if r.get("provider") == "manual_transfer" else "online"),
+            "note": r.get("note"),
+            "showOnDonorRoll": r.get("showOnDonorRoll", True),
+            "verifiedAt": r.get("verifiedAt").isoformat() if r.get("verifiedAt") else None,
+            "createdAt": r.get("createdAt").isoformat() if r.get("createdAt") else None,
+        }
+        for r in my_docs[:50]
+    ]
+
+    bank_accounts = await db.bankAccounts.find({"isActive": True}).limit(3).to_list(length=3)
+    transfer_options = [
+        {
+            "bankName": b.get("bankName"),
+            "accountNumber": b.get("accountNumber"),
+            "accountName": b.get("accountName"),
+        }
+        for b in bank_accounts
+    ]
+
+    return {
+        "funds": all_funds,
+        "chapterTotalRaised": chapter_total_raised,
+        "chapterVerifiedGiftsCount": len(verified_donations),
+        "mySummary": {
+            "totalDonated": my_total_donated,
+            "verifiedCount": my_verified_count,
+            "pendingAmount": my_pending_amount,
+            "pendingCount": my_pending_count,
+        },
+        "myDonations": my_donations,
+        "donorRoll": donor_roll,
+        "transferOptions": transfer_options,
+        "onlineCheckoutReady": bool(BACHS_API_KEY),
+    }
+
+
+@router.patch("/support-causes/{cause_id}/target")
+async def update_support_cause_target(
+    request: Request,
+    cause_id: str,
+    payload: SupportTargetUpdateRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """Allow Admin / Exco / Finance to configure target goal amounts for alumni causes."""
+    if current_user.get("role") not in ("admin", "exco"):
+        raise HTTPException(status_code=403, detail="Only chapter admins or executives can update cause targets.")
+    from app.db import get_database
+    from app.core.audit import AuditLogger
+    db = get_database()
+    before_doc = await db.supportCauses.find_one({"causeId": cause_id})
+    now = datetime.now(timezone.utc)
+    new_target = float(payload.targetAmount)
+    await db.supportCauses.update_one(
+        {"causeId": cause_id},
+        {
+            "$set": {
+                "causeId": cause_id,
+                "title": payload.title.strip(),
+                "targetAmount": new_target,
+                "updatedBy": current_user.get("_id"),
+                "updatedAt": now,
+            }
+        },
+        upsert=True,
+    )
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.SUPPORT_CAUSE_TARGET_UPDATED,
+        resource_type="support_cause",
+        resource_id=cause_id,
+        resource_label=payload.title.strip(),
+        details={"title": payload.title.strip(), "targetAmount": new_target},
+        before={"targetAmount": (before_doc or {}).get("targetAmount")},
+        after={"targetAmount": new_target},
+    )
+    return {"ok": True, "causeId": cause_id, "targetAmount": new_target}
+
+
+@router.post("/donate/bank-transfer", status_code=status.HTTP_201_CREATED)
+@limiter.limit("10/minute")
+async def record_bank_transfer_donation_claim(
+    request: Request,
+    payload: BankTransferDonationClaimRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Record an alumnus's direct bank transfer contribution as pending so Admins /
+    Financial Officers can confirm receipt and reflect it in cause totals.
+    """
+    from app.db import get_database
+    from app.core.sanitization import sanitize_string, validate_no_scripts
+
+    fund_title = sanitize_string(payload.fundTitle.strip(), max_length=140)
+    note = sanitize_string(payload.note.strip(), max_length=400) if payload.note else None
+    bank_ref = sanitize_string(payload.transferReference.strip(), max_length=100) if payload.transferReference else None
+    for txt in (fund_title, note or "", bank_ref or ""):
+        if not validate_no_scripts(txt):
+            raise HTTPException(status_code=400, detail="Invalid input detected")
+
+    db = get_database()
+    uid = current_user.get("_id") or current_user.get("id")
+    first_name = current_user.get("firstName", "")
+    last_name = current_user.get("lastName", "")
+    donor_name = f"{first_name} {last_name}".strip() or "IESA Supporter"
+    donor_email = current_user.get("email", "")
+    donor_level = str(current_user.get("currentLevel") or "Alumni")
+    now = datetime.now(timezone.utc)
+    reference = generate_bachs_reference(str(uid), prefix="IESA-DON-TRF")
+    show_roll = (
+        payload.showOnDonorRoll
+        if payload.showOnDonorRoll is not None
+        else bool(current_user.get("showOnDonorRoll", True))
+    )
+
+    txn_doc = {
+        "provider": "manual_transfer",
+        "paymentMethod": "bank_transfer",
+        "reference": reference,
+        "bankTransferReference": bank_ref,
+        "studentId": uid,
+        "studentName": donor_name,
+        "studentLevel": donor_level,
+        "studentGradYear": current_user.get("graduationYear"),
+        "studentEmail": donor_email,
+        "showOnDonorRoll": show_roll,
+        "fundId": payload.fundId,
+        "fundTitle": fund_title,
+        "note": note,
+        "amount": float(payload.amount),
+        "currency": (payload.currency or "NGN").upper(),
+        "status": "pending",
+        "type": "alumni_donation",
+        "createdAt": now,
+        "updatedAt": now,
+    }
+    res = await db.bachsTransactions.insert_one(txn_doc)
+
+    # Notify admins / finance / alumni relations leads
+    try:
+        from app.routers.notifications import create_bulk_notifications
+        target_ids: list[str] = []
+        admins = await db.users.find({"role": {"$in": ["admin", "exco"]}, "isActive": {"$ne": False}}, {"_id": 1}).to_list(length=30)
+        target_ids.extend(str(a["_id"]) for a in admins)
+        active_session = await db.sessions.find_one({"isActive": True})
+        if active_session:
+            roles_cur = db.roles.find({
+                "sessionId": str(active_session["_id"]),
+                "isActive": True,
+                "position": {"$in": ["financial_secretary", "treasurer", "team_head_alumni_relations", "team_alumni_relations_member"]},
+            }, {"userId": 1})
+            async for r in roles_cur:
+                if r.get("userId"):
+                    target_ids.append(str(r["userId"]))
+        uniq_ids = list(dict.fromkeys(target_ids))
+        if uniq_ids:
+            await create_bulk_notifications(
+                user_ids=uniq_ids,
+                type="admin_donation",
+                title="Alumni Bank Transfer Claim",
+                message=f"{donor_name} logged a ₦{float(payload.amount):,.0f} bank transfer for {fund_title}.",
+                link="/admin/alumni",
+                related_id=str(res.inserted_id),
+                scope="admin",
+            )
+    except Exception:
+        pass
+
+    return {
+        "id": str(res.inserted_id),
+        "reference": reference,
+        "status": "pending",
+        "amount": float(payload.amount),
+        "fundTitle": fund_title,
+    }
+
+
+@router.post("/donate", response_model=BachsPaymentResponse)
+@limiter.limit("10/minute")
+async def initialize_bachs_donation(
+    request: Request,
+    payload: BachsDonationInitializeRequest,
+    current_user: dict = Depends(get_current_user),
+):
+    """
+    Initialize an online support or general donation via Bachs.
+    Allows custom amounts and never restricts donors to student dues or conference levies.
+    """
+    try:
+        from app.db import get_database
+        from app.core.sanitization import sanitize_string, validate_no_scripts
+        db = get_database()
+
+        if not BACHS_API_KEY:
+            raise HTTPException(
+                status_code=503,
+                detail="Online donation checkout is temporarily unavailable. Please use direct bank transfer."
+            )
+
+        fund_title = sanitize_string(payload.fundTitle.strip(), max_length=140)
+        note = sanitize_string(payload.note.strip(), max_length=400) if payload.note else None
+        if not validate_no_scripts(fund_title) or (note and not validate_no_scripts(note)):
+            raise HTTPException(status_code=400, detail="Invalid input detected")
+
+        uid = current_user.get("_id") or current_user.get("id")
+        first_name = current_user.get("firstName", "")
+        last_name = current_user.get("lastName", "")
+        donor_name = f"{first_name} {last_name}".strip() or "IESA Supporter"
+        donor_email = current_user.get("email", "supporter@example.com")
+        donor_level = str(current_user.get("currentLevel") or "Alumni")
+        currency = (payload.currency or "NGN").upper()
+        amount = float(payload.amount)
+
+        reference = generate_bachs_reference(str(uid), prefix="IESA-DON-BCH")
+        frontend_url = (
+            os.getenv("BACHS_PUBLIC_URL")
+            or os.getenv("FRONTEND_URL")
+            or "http://localhost:3000"
+        ).rstrip("/")
+        if BACHS_BASE_URL == "https://api.bachs.io" and ("localhost" in frontend_url or "127.0.0.1" in frontend_url):
+            raise HTTPException(
+                status_code=400,
+                detail="Online checkout requires a public HTTPS redirect URL (live Bachs rejects localhost). Use Direct Bank Transfer locally, or set BACHS_PUBLIC_URL / BACHS_ENV=sandbox.",
+            )
+        success_url = f"{frontend_url}/alumni/dashboard?reference={reference}&donation=done"
+        cancel_url = f"{frontend_url}/alumni/dashboard?status=cancelled"
+
+        bachs_payload = {
+            "pricing": {
+                "currency": currency,
+                "amount": f"{amount:.2f}",
+            },
+            "customer": {
+                "email": donor_email,
+                "name": donor_name,
+            },
+            "success_url": success_url,
+            "cancel_url": cancel_url,
+            "metadata": {
+                "reference": reference,
+                "fundTitle": fund_title,
+                "fundId": payload.fundId,
+                "studentId": uid,
+                "studentName": donor_name,
+                "studentEmail": donor_email,
+                "studentLevel": donor_level,
+                "type": "alumni_donation",
+            },
+        }
+
+        headers = {
+            "Authorization": f"Bearer {BACHS_API_KEY}",
+            "Content-Type": "application/json",
+        }
+
+        async with httpx.AsyncClient(timeout=15.0) as client:
+            response = await client.post(
+                f"{BACHS_BASE_URL}/v1/checkout-sessions",
+                json=bachs_payload,
+                headers=headers,
+            )
+            if not response.is_success:
+                try:
+                    err_data = response.json()
+                    err_msg = err_data.get("detail") or err_data.get("message") or err_data.get("error") or response.text
+                except Exception:
+                    err_msg = response.text
+                raise HTTPException(
+                    status_code=response.status_code if response.status_code < 500 else 502,
+                    detail=f"Checkout initialization failed: {err_msg}",
+                )
+            data = response.json()
+
+        session_id = data.get("id") or data.get("session_id") or reference
+        checkout_url = data.get("checkout_url") or data.get("url") or data.get("authorization_url")
+        if not checkout_url:
+            raise HTTPException(status_code=502, detail="Checkout provider did not return a payment link")
+
+        now = datetime.now(timezone.utc)
+        show_roll = (
+            payload.showOnDonorRoll
+            if payload.showOnDonorRoll is not None
+            else bool(current_user.get("showOnDonorRoll", True))
+        )
+        txn_doc = {
+            "provider": "bachs",
+            "sessionId": session_id,
+            "reference": reference,
+            "studentId": uid,
+            "studentName": donor_name,
+            "studentLevel": donor_level,
+            "studentGradYear": current_user.get("graduationYear"),
+            "studentEmail": donor_email,
+            "showOnDonorRoll": show_roll,
+            "fundId": payload.fundId,
+            "fundTitle": fund_title,
+            "note": note,
+            "amount": amount,
+            "currency": currency,
+            "status": "pending",
+            "type": "alumni_donation",
+            "bachsData": {
+                "sessionId": session_id,
+                "checkoutUrl": checkout_url,
+            },
+            "createdAt": now,
+            "updatedAt": now,
+        }
+        result = await db.bachsTransactions.insert_one(txn_doc)
+
+        return BachsPaymentResponse(
+            transactionId=str(result.inserted_id),
+            sessionId=session_id,
+            reference=reference,
+            authorizationUrl=checkout_url,
+            amount=amount,
+            currency=currency,
+            status="pending",
+        )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=safe_detail("Failed to start donation checkout", e))
 
 
 @router.get("/verify/{reference}", response_model=BachsPaymentVerifyResponse)
@@ -839,12 +1377,21 @@ async def _process_verified_bachs_transaction(
                 {"$addToSet": {"registrations": student_id}}
             )
 
+        due_sid = str(pay_doc.get("sessionId") or "") if pay_doc else (transaction.get("academicSessionId") or None)
+        due_sname = transaction.get("sessionName")
+        if due_sid and not due_sname and ObjectId.is_valid(str(due_sid)):
+            s_doc = await db.sessions.find_one({"_id": ObjectId(str(due_sid))}, {"name": 1})
+            if s_doc:
+                due_sname = s_doc.get("name")
+
         # Upsert unified ledger record
         await db.transactions.update_one(
             {"reference": reference},
             {
                 "$setOnInsert": {
                     "paymentId": payment_id,
+                    "sessionId": due_sid,
+                    "sessionName": due_sname,
                     "studentId": student_id,
                     "amount": amount,
                     "method": "bachs",
@@ -881,18 +1428,46 @@ async def _process_verified_bachs_transaction(
             upsert=True
         )
 
+    # 3b. Record flexible alumni support / general donation
+    if transaction.get("type") == "alumni_donation":
+        await db.transactions.update_one(
+            {"reference": reference},
+            {
+                "$setOnInsert": {
+                    "studentId": student_id,
+                    "amount": amount,
+                    "method": "bachs",
+                    "type": "donation",
+                    "fundTitle": transaction.get("fundTitle", "General Chapter Support"),
+                    "reference": reference,
+                    "status": "verified",
+                    "createdAt": datetime.now(timezone.utc),
+                }
+            },
+            upsert=True,
+        )
+
     # 4. Dispatch receipt email asynchronously
     try:
         payment = None
         if payment_id and ObjectId.is_valid(payment_id):
             payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
 
-        student = await db.users.find_one({"_id": student_id}) if ObjectId.is_valid(student_id) else await db.users.find_one({"uid": student_id})
+        due_sid = str(payment.get("sessionId") or "") if payment else (transaction.get("academicSessionId") or None)
+        due_sname = transaction.get("sessionName")
+        if due_sid and not due_sname and ObjectId.is_valid(str(due_sid)):
+            s_doc = await db.sessions.find_one({"_id": ObjectId(str(due_sid))}, {"name": 1})
+            if s_doc:
+                due_sname = s_doc.get("name")
+
+        student = await db.users.find_one({"_id": ObjectId(student_id)}) if ObjectId.is_valid(str(student_id)) else await db.users.find_one({"uid": student_id})
         student_matric = student.get("matricNumber") if student else None
 
         payment_title = "IESA Payment"
         if payment:
             payment_title = payment.get("title", "IESA Payment")
+        elif transaction.get("type") == "alumni_donation":
+            payment_title = transaction.get("fundTitle", "General Chapter Support")
         elif event_id and ObjectId.is_valid(event_id):
             event = await db.events.find_one({"_id": ObjectId(event_id)})
             payment_title = f"Event: {event.get('title', 'IESA Event')}" if event else "IESA Event"
@@ -905,9 +1480,10 @@ async def _process_verified_bachs_transaction(
             reference=reference,
             date=paid_at.strftime("%Y-%m-%d %H:%M:%S"),
             student_email=transaction.get("studentEmail", "student@example.com"),
-            student_level=transaction.get("studentLevel", "N/A"),
+            student_level="Alumni" if transaction.get("type") == "alumni_donation" else transaction.get("studentLevel", "N/A"),
             transaction_id=str(transaction.get("_id", reference)),
-            student_matric=student_matric
+            student_matric=student_matric,
+            session_name=due_sname,
         )
     except Exception as ex:
         # Non-fatal: Email failure should never rollback verified transaction
@@ -1010,18 +1586,24 @@ async def get_bachs_transactions(
 
 @router.post("/transactions/{transaction_id}/reverse")
 async def reverse_bachs_transaction_local(
+    request: Request,
     transaction_id: str,
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Locally reverse a Bachs transaction (admin only).
+    Locally reverse a Bachs transaction (admin or payment:edit).
     Pulls student from paidBy and event registrations.
     """
     from app.db import get_database
+    from app.core.audit import AuditLogger
+    from app.core.permissions import get_user_permissions
     db = get_database()
 
-    if current_user.get("role") not in ["admin", "superadmin"]:
-        raise HTTPException(status_code=403, detail="Admin permissions required")
+    uid = str(current_user.get("_id") or current_user.get("id") or "")
+    if current_user.get("role") not in ("admin", "super_admin"):
+        perms = await get_user_permissions(uid)
+        if "payment:edit" not in perms:
+            raise HTTPException(status_code=403, detail="Admin permissions required")
 
     if not ObjectId.is_valid(transaction_id):
         raise HTTPException(status_code=400, detail="Invalid transaction ID")
@@ -1034,6 +1616,7 @@ async def reverse_bachs_transaction_local(
     payment_id = txn.get("paymentId")
     event_id = txn.get("eventId")
     reference = txn.get("reference")
+    prev_status = txn.get("status")
 
     await db.bachsTransactions.update_one(
         {"_id": txn["_id"]},
@@ -1055,23 +1638,41 @@ async def reverse_bachs_transaction_local(
             {"$pull": {"registrations": student_id}}
         )
 
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.TRANSACTION_REVERSED,
+        resource_type="transaction",
+        resource_id=transaction_id,
+        resource_label=reference,
+        details={"provider": "bachs", "reference": reference, "amount": txn.get("amount"), "studentId": student_id, "paymentId": payment_id},
+        before={"status": prev_status},
+        after={"status": "reversed"},
+    )
+
     return {"message": "Transaction reversed successfully"}
 
 
 @router.post("/transactions/{transaction_id}/refund")
 async def refund_bachs_transaction(
+    request: Request,
     transaction_id: str,
     reason: Optional[str] = Query("Customer request"),
     current_user: dict = Depends(get_current_user)
 ):
     """
-    Trigger refund via Bachs API and reverse state locally (admin only).
+    Trigger refund via Bachs API and reverse state locally (admin or payment:edit).
     """
     from app.db import get_database
+    from app.core.audit import AuditLogger
+    from app.core.permissions import get_user_permissions
     db = get_database()
 
-    if current_user.get("role") not in ["admin", "superadmin"]:
-        raise HTTPException(status_code=403, detail="Admin permissions required")
+    uid = str(current_user.get("_id") or current_user.get("id") or "")
+    if current_user.get("role") not in ("admin", "super_admin"):
+        perms = await get_user_permissions(uid)
+        if "payment:edit" not in perms:
+            raise HTTPException(status_code=403, detail="Admin permissions required")
 
     if not ObjectId.is_valid(transaction_id):
         raise HTTPException(status_code=400, detail="Invalid transaction ID")
@@ -1084,6 +1685,7 @@ async def refund_bachs_transaction(
         raise HTTPException(status_code=400, detail="Only verified transactions can be refunded")
 
     session_id = txn.get("sessionId") or txn.get("reference")
+    prev_status = txn.get("status")
 
     if not BACHS_API_KEY:
         raise HTTPException(status_code=503, detail="Bachs API key not configured")
@@ -1132,6 +1734,18 @@ async def refund_bachs_transaction(
     if event_id and ObjectId.is_valid(event_id):
         await db.events.update_one({"_id": ObjectId(event_id)}, {"$pull": {"registrations": student_id}})
 
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.TRANSACTION_REFUNDED,
+        resource_type="transaction",
+        resource_id=transaction_id,
+        resource_label=reference,
+        details={"provider": "bachs", "reference": reference, "amount": txn.get("amount"), "studentId": student_id, "reason": reason},
+        before={"status": prev_status},
+        after={"status": "refunded"},
+    )
+
     return {"message": "Transaction refunded via Bachs and reversed locally"}
 
 
@@ -1166,9 +1780,15 @@ async def download_bachs_receipt_pdf(
         if not transaction:
             raise HTTPException(status_code=404, detail="Transaction not found")
 
-        # Ownership check
+        # Ownership or authorized finance/admin staff check
         user_id = current_user.get("_id") or current_user.get("id")
-        if transaction["studentId"] != user_id and current_user.get("role") != "admin":
+        is_owner = str(transaction.get("studentId")) == str(user_id)
+        is_privileged = current_user.get("role") in ("admin", "exco")
+        if not is_owner and not is_privileged:
+            from app.core.permissions import get_user_permissions
+            perms = await get_user_permissions(str(user_id))
+            is_privileged = "payment:view_all" in perms or "bank_transfer:review" in perms
+        if not is_owner and not is_privileged:
             raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
 
         if transaction.get("status") not in ["verified", "success"]:
@@ -1176,20 +1796,31 @@ async def download_bachs_receipt_pdf(
 
         payment_title = "IESA Payment"
         payment_category = "Departmental Dues"
+        payment = None
 
         payment_id = transaction.get("paymentId")
         if payment_id and ObjectId.is_valid(str(payment_id)):
-            payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+            payment = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
             if payment:
                 payment_title = payment.get("title", "IESA Payment")
                 payment_category = payment.get("category", "Departmental Dues")
+        elif transaction.get("type") == "alumni_donation":
+            payment_title = transaction.get("fundTitle", "General Chapter Support")
+            payment_category = "Alumni Support & Donation"
         else:
             event_id = transaction.get("eventId")
             if event_id and ObjectId.is_valid(str(event_id)):
-                event = await db.events.find_one({"_id": ObjectId(event_id)})
+                event = await db.events.find_one({"_id": ObjectId(str(event_id))})
                 if event:
                     payment_title = f"Event: {event.get('title', 'IESA Event')}"
                     payment_category = "Event Registration"
+
+        due_sid = str(payment.get("sessionId") or "") if payment else (transaction.get("academicSessionId") or None)
+        due_sname = transaction.get("sessionName")
+        if due_sid and not due_sname and ObjectId.is_valid(str(due_sid)):
+            s_doc = await db.sessions.find_one({"_id": ObjectId(str(due_sid))}, {"name": 1})
+            if s_doc:
+                due_sname = s_doc.get("name")
 
         first = current_user.get("firstName", "")
         last = current_user.get("lastName", "")
@@ -1209,7 +1840,10 @@ async def download_bachs_receipt_pdf(
             paid_at=paid_at,
             channel=transaction.get("channel", channel_name),
             payment_type=payment_category,
-            student_matric=current_user.get("matricNumber")
+            student_matric=current_user.get("matricNumber"),
+            session_name=due_sname,
+            student_department=current_user.get("department") or "Industrial Engineering",
+            status_label="SUCCESSFUL",
         )
 
         return StreamingResponse(
@@ -1254,11 +1888,19 @@ async def resend_bachs_receipt_email(
         raise HTTPException(status_code=400, detail="Receipt only available for successful payments")
 
     payment_title = "IESA Payment"
+    p = None
     payment_id = txn.get("paymentId")
     if payment_id and ObjectId.is_valid(str(payment_id)):
-        p = await db.payments.find_one({"_id": ObjectId(payment_id)})
+        p = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
         if p:
             payment_title = p.get("title", "IESA Payment")
+
+    due_sid = str(p.get("sessionId") or "") if p else (txn.get("academicSessionId") or None)
+    due_sname = txn.get("sessionName")
+    if due_sid and not due_sname and ObjectId.is_valid(str(due_sid)):
+        s_doc = await db.sessions.find_one({"_id": ObjectId(str(due_sid))}, {"name": 1})
+        if s_doc:
+            due_sname = s_doc.get("name")
 
     first = current_user.get("firstName", "")
     last = current_user.get("lastName", "")
@@ -1278,7 +1920,8 @@ async def resend_bachs_receipt_email(
             student_email=student_email,
             student_level=student_level,
             transaction_id=str(txn.get("_id", reference)),
-            student_matric=current_user.get("matricNumber")
+            student_matric=current_user.get("matricNumber"),
+            session_name=due_sname,
         )
         return {"message": "Receipt email resent successfully"}
     except Exception as e:

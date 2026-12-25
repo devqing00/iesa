@@ -281,6 +281,8 @@ export type {
 // TIMP Mentoring
 export {
   applyAsMentor,
+  updateMyTimpApplication,
+  withdrawMyTimpApplication,
   getMyApplication,
   listMentorApplications,
   reviewMentorApplication,

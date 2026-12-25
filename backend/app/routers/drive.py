@@ -819,3 +819,199 @@ async def delete_bookmark(
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Bookmark not found")
     return {"ok": True}
+
+
+# ── Cross-Device Annotations Sync (Highlights, Shared OCR, Community Errata) ──
+
+class HighlightStroke(BaseModel):
+    id: str
+    page: int = Field(ge=1)
+    color: str = Field(default="#E0B434", max_length=20)
+    points: List[Dict[str, float]] = Field(default_factory=list)
+    strokeWidth: float = Field(default=0.022, ge=0.004, le=0.1)
+    createdAt: Optional[str] = None
+
+
+class HighlightsSyncPayload(BaseModel):
+    highlights: List[HighlightStroke] = Field(default_factory=list, max_length=800)
+
+
+class OcrPagePayload(BaseModel):
+    page: int = Field(ge=1)
+    text: str = Field(default="", max_length=40000)
+
+
+class ErrataCreatePayload(BaseModel):
+    page: int = Field(ge=1)
+    text: str = Field(min_length=2, max_length=2000)
+    kind: str = Field(default="errata", pattern="^(tip|errata|formula)$")
+
+
+@router.get("/annotations/{file_id}")
+async def get_file_annotations(
+    file_id: str,
+    user: dict = Depends(require_ipe_student),
+):
+    """Fetch user's highlights, shared department OCR text, and community errata/tips for a file."""
+    db = get_database()
+    user_id = user.get("_id") if isinstance(user.get("_id"), str) else str(user.get("_id", ""))
+
+    user_doc = await db["drive_user_annotations"].find_one(
+        {"userId": user_id, "fileId": file_id},
+        {"_id": 0, "highlights": 1},
+    )
+    highlights = (user_doc or {}).get("highlights", [])
+
+    ocr_docs = await db["drive_file_ocr"].find(
+        {"fileId": file_id},
+        {"_id": 0, "page": 1, "text": 1},
+    ).to_list(length=500)
+    ocr_pages = {str(d["page"]): d.get("text", "") for d in ocr_docs if d.get("text")}
+
+    errata_docs = await db["drive_errata"].find(
+        {"fileId": file_id}
+    ).sort("createdAt", -1).to_list(length=200)
+    errata = [
+        {
+            "id": str(d["_id"]),
+            "page": int(d.get("page", 1)),
+            "authorName": d.get("authorName", "Student"),
+            "text": d.get("text", ""),
+            "kind": d.get("kind", "tip"),
+            "createdAt": d["createdAt"].isoformat() if isinstance(d.get("createdAt"), datetime) else str(d.get("createdAt", "")),
+            "upvotes": len(d.get("upvoterIds", [])),
+            "hasUpvoted": user_id in d.get("upvoterIds", []),
+        }
+        for d in errata_docs
+    ]
+
+    return {
+        "highlights": highlights,
+        "ocrPages": ocr_pages,
+        "errata": errata,
+    }
+
+
+@router.put("/annotations/{file_id}/highlights")
+async def save_file_highlights(
+    file_id: str,
+    body: HighlightsSyncPayload,
+    user: dict = Depends(require_ipe_student),
+):
+    """Persist user's freehand PDF highlights for cross-device sync."""
+    db = get_database()
+    user_id = user.get("_id") if isinstance(user.get("_id"), str) else str(user.get("_id", ""))
+    now = datetime.now(timezone.utc)
+    await db["drive_user_annotations"].update_one(
+        {"userId": user_id, "fileId": file_id},
+        {
+            "$set": {
+                "userId": user_id,
+                "fileId": file_id,
+                "highlights": [h.model_dump() for h in body.highlights],
+                "updatedAt": now,
+            }
+        },
+        upsert=True,
+    )
+    return {"ok": True, "count": len(body.highlights)}
+
+
+@router.put("/annotations/{file_id}/ocr")
+async def save_shared_ocr_page(
+    file_id: str,
+    body: OcrPagePayload,
+    user: dict = Depends(require_ipe_student),
+):
+    """Store extracted OCR text for a scanned PDF page (shared across classmates)."""
+    db = get_database()
+    user_id = user.get("_id") if isinstance(user.get("_id"), str) else str(user.get("_id", ""))
+    clean = body.text.strip()
+    if not clean:
+        return {"ok": False, "detail": "Empty OCR text"}
+    now = datetime.now(timezone.utc)
+    await db["drive_file_ocr"].update_one(
+        {"fileId": file_id, "page": body.page},
+        {
+            "$set": {
+                "fileId": file_id,
+                "page": body.page,
+                "text": clean,
+                "contributedBy": user_id,
+                "updatedAt": now,
+            }
+        },
+        upsert=True,
+    )
+    return {"ok": True, "page": body.page}
+
+
+@router.post("/annotations/{file_id}/errata")
+async def create_errata_note(
+    file_id: str,
+    body: ErrataCreatePayload,
+    user: dict = Depends(require_ipe_student),
+):
+    """Post a community tip, errata correction, or formula note pinned to a PDF page."""
+    db = get_database()
+    user_id = user.get("_id") if isinstance(user.get("_id"), str) else str(user.get("_id", ""))
+    first = str(user.get("firstName") or "").strip()
+    last = str(user.get("lastName") or "").strip()
+    author_name = f"{first} {last[0]}." if first and last else (first or "Student")
+    now = datetime.now(timezone.utc)
+
+    doc = {
+        "fileId": file_id,
+        "page": body.page,
+        "userId": user_id,
+        "authorName": author_name,
+        "text": body.text.strip(),
+        "kind": body.kind,
+        "upvoterIds": [],
+        "createdAt": now,
+    }
+    res = await db["drive_errata"].insert_one(doc)
+    return {
+        "ok": True,
+        "item": {
+            "id": str(res.inserted_id),
+            "page": doc["page"],
+            "authorName": author_name,
+            "text": doc["text"],
+            "kind": doc["kind"],
+            "createdAt": now.isoformat(),
+            "upvotes": 0,
+            "hasUpvoted": False,
+        },
+    }
+
+
+@router.post("/annotations/{file_id}/errata/{errata_id}/upvote")
+async def toggle_errata_upvote(
+    file_id: str,
+    errata_id: str,
+    user: dict = Depends(require_ipe_student),
+):
+    """Toggle upvote on a community tip/errata note."""
+    db = get_database()
+    user_id = user.get("_id") if isinstance(user.get("_id"), str) else str(user.get("_id", ""))
+    try:
+        oid = ObjectId(errata_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid errata id")
+
+    existing = await db["drive_errata"].find_one({"_id": oid, "fileId": file_id})
+    if not existing:
+        raise HTTPException(status_code=404, detail="Note not found")
+
+    upvoters: list = existing.get("upvoterIds", [])
+    if user_id in upvoters:
+        await db["drive_errata"].update_one({"_id": oid}, {"$pull": {"upvoterIds": user_id}})
+        has_upvoted = False
+        new_count = max(0, len(upvoters) - 1)
+    else:
+        await db["drive_errata"].update_one({"_id": oid}, {"$addToSet": {"upvoterIds": user_id}})
+        has_upvoted = True
+        new_count = len(upvoters) + 1
+
+    return {"ok": True, "upvotes": new_count, "hasUpvoted": has_upvoted}

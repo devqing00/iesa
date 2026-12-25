@@ -1,13 +1,34 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import {
+  ArrowRight,
+  CheckCircle2,
+  HelpCircle,
+  ShieldAlert,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { withAuth } from "@/lib/withAuth";
-import { toast } from "sonner";
-import { ConfirmModal } from "@/components/ui/Modal";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { throwApiError, getErrorMessage } from "@/lib/adminApiError";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  AdminConfirmModal,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 
 /* ── Types ──────────────────────────────── */
 
@@ -49,23 +70,17 @@ function ModerationPage() {
   const [mutedUsers, setMutedUsers] = useState<MutedUser[]>([]);
   const [loading, setLoading] = useState(true);
 
-  /* Modal state */
-  const [reviewModal, setReviewModal] = useState<{
-    open: boolean;
-    report: Report | null;
-  }>({ open: false, report: null });
+  // Review modal
+  const [reviewReport, setReviewReport] = useState<Report | null>(null);
   const [reviewAction, setReviewAction] = useState<"mute" | "dismiss">("mute");
   const [muteDays, setMuteDays] = useState(7);
   const [adminNote, setAdminNote] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
-  const [unmuteModal, setUnmuteModal] = useState<{
-    open: boolean;
-    userId: string;
-    name: string;
-  }>({ open: false, userId: "", name: "" });
+  // Unmute confirm
+  const [unmuteTarget, setUnmuteTarget] = useState<MutedUser | null>(null);
+  const [unmuting, setUnmuting] = useState(false);
 
-  /* ── API helper ── */
   const apiFetch = useCallback(
     async (path: string, opts?: RequestInit) => {
       const token = await getAccessToken();
@@ -78,48 +93,39 @@ function ModerationPage() {
         },
       });
     },
-    [getAccessToken]
+    [getAccessToken],
   );
 
-  /* ── Fetch data ── */
-  const fetchReports = useCallback(async () => {
+  const fetchAll = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await apiFetch("/api/v1/admin/messages/reports");
-      if (!res.ok) await throwApiError(res, "load flagged content");
-      setReports(await res.json());
+      const [reportsRes, mutedRes] = await Promise.all([
+        apiFetch("/api/v1/admin/messages/reports"),
+        apiFetch("/api/v1/admin/messages/muted-users"),
+      ]);
+      if (reportsRes.ok) {
+        setReports((await reportsRes.json()) as Report[]);
+      }
+      if (mutedRes.ok) {
+        setMutedUsers((await mutedRes.json()) as MutedUser[]);
+      }
     } catch {
-      /* silent */
-    } finally {
-      setLoading(false);
-    }
-  }, [apiFetch]);
-
-  const fetchMutedUsers = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await apiFetch("/api/v1/admin/messages/muted-users");
-      if (!res.ok) await throwApiError(res, "load flagged content");
-      setMutedUsers(await res.json());
-    } catch {
-      /* silent */
+      // silent
     } finally {
       setLoading(false);
     }
   }, [apiFetch]);
 
   useEffect(() => {
-    if (tab === "reports") fetchReports();
-    else fetchMutedUsers();
-  }, [tab, fetchReports, fetchMutedUsers]);
+    void fetchAll();
+  }, [fetchAll]);
 
-  /* ── Review report ── */
   const handleReview = async () => {
-    if (!reviewModal.report) return;
+    if (!reviewReport) return;
     setSubmitting(true);
     try {
       const res = await apiFetch(
-        `/api/v1/admin/messages/reports/${reviewModal.report.id}/review`,
+        `/api/v1/admin/messages/reports/${reviewReport.id}/review`,
         {
           method: "POST",
           body: JSON.stringify({
@@ -127,19 +133,18 @@ function ModerationPage() {
             muteDays: reviewAction === "mute" ? muteDays : undefined,
             adminNote: adminNote.trim() || undefined,
           }),
-        }
+        },
       );
       if (!res.ok) await throwApiError(res, "update moderation status");
       toast.success(
         reviewAction === "mute"
           ? `User muted for ${muteDays} days`
-          : "Report dismissed"
+          : "Report dismissed",
       );
-      setReviewModal({ open: false, report: null });
+      setReviewReport(null);
       setAdminNote("");
       setMuteDays(7);
-      fetchReports();
-      fetchMutedUsers();
+      await fetchAll();
     } catch (err) {
       toast.error(getErrorMessage(err, "Action failed"));
     } finally {
@@ -147,359 +152,376 @@ function ModerationPage() {
     }
   };
 
-  /* ── Unmute user ── */
   const handleUnmute = async () => {
-    if (!unmuteModal.userId) return;
+    if (!unmuteTarget) return;
+    setUnmuting(true);
     try {
       const res = await apiFetch(
-        `/api/v1/admin/messages/muted-users/${unmuteModal.userId}`,
-        { method: "DELETE" }
+        `/api/v1/admin/messages/muted-users/${unmuteTarget.userId}`,
+        { method: "DELETE" },
       );
-      if (!res.ok) await throwApiError(res, "update moderation status");
-      toast.success(`${unmuteModal.name} has been unmuted`);
-      setUnmuteModal({ open: false, userId: "", name: "" });
-      fetchMutedUsers();
+      if (!res.ok) await throwApiError(res, "unmute user");
+      toast.success(`${unmuteTarget.userName} has been unmuted`);
+      setUnmuteTarget(null);
+      await fetchAll();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to unmute user"));
+    } finally {
+      setUnmuting(false);
     }
   };
 
   const pendingCount = reports.filter((r) => r.status === "pending").length;
+  const resolvedCount = reports.filter((r) => r.status !== "pending").length;
 
-  /* ═══ Render ═══ */
   return (
-    <main id="main-content" className="min-h-screen bg-ghost">
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <ToolHelpModal toolId="admin-moderation" isOpen={showHelp} onClose={closeHelp} />
-        <div className="flex justify-end mb-3">
-          <HelpButton onClick={openHelp} />
-        </div>
-        {/* Header */}
-        <div className="mb-6">
-          <h1 className="font-display font-black text-display-md text-navy">
-            Chat Moderation
-          </h1>
-          <p className="text-slate text-sm mt-1">
-            Review reports and manage muted students
-          </p>
-        </div>
+    <div className="space-y-6">
+      <ToolHelpModal toolId="admin-moderation" isOpen={showHelp} onClose={closeHelp} />
 
-        {/* Tabs */}
-        <div className="flex gap-2 mb-6">
+      <AdminPageHeader
+        kicker="IESAUI® · SAFETY & TRUST"
+        title="Chat Moderation."
+        subtitle="Review flagged conversations, issue temporary chat mutes, and restore access."
+        action={
           <button
-            onClick={() => setTab("reports")}
-            className={`px-5 py-2.5 rounded-xl text-sm font-bold border-2 transition-colors ${
-              tab === "reports"
-                ? "bg-lime border-navy text-navy press-3 press-navy"
-                : "bg-snow border-cloud text-slate hover:border-navy hover:text-navy"
-            }`}
+            type="button"
+            onClick={openHelp}
+            className={`${TACTILE_GHOST} inline-flex items-center gap-1.5 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
           >
-            Reports
-            {pendingCount > 0 && (
-              <span className="ml-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-coral text-snow text-[10px] font-bold">
-                {pendingCount}
-              </span>
-            )}
+            <HelpCircle className="h-3.5 w-3.5" />
+            <span>Guide</span>
           </button>
-          <button
-            onClick={() => setTab("muted")}
-            className={`px-5 py-2.5 rounded-xl text-sm font-bold border-2 transition-colors ${
-              tab === "muted"
-                ? "bg-lime border-navy text-navy press-3 press-navy"
-                : "bg-snow border-cloud text-slate hover:border-navy hover:text-navy"
-            }`}
-          >
-            Muted Users
-            {mutedUsers.length > 0 && (
-              <span className="ml-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-sunny text-navy text-[10px] font-bold">
-                {mutedUsers.length}
-              </span>
-            )}
-          </button>
-        </div>
+        }
+        metrics={[
+          {
+            label: "Pending Reports",
+            value: String(pendingCount),
+            sublabel: "Require admin review",
+            accentColor: "#F02B42",
+          },
+          {
+            label: "Total Reports",
+            value: String(reports.length),
+            sublabel: "All recorded flags",
+            accentColor: "#E0B434",
+          },
+          {
+            label: "Muted Users",
+            value: String(mutedUsers.length),
+            sublabel: "Currently restricted",
+            accentColor: "#8E74D1",
+          },
+          {
+            label: "Resolved",
+            value: String(resolvedCount),
+            sublabel: "Reviewed or dismissed",
+            accentColor: "#3EA898",
+          },
+        ]}
+      />
 
-        {/* Content */}
-        {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <div className="w-10 h-10 border-4 border-lime border-t-transparent rounded-full animate-spin" />
-          </div>
-        ) : tab === "reports" ? (
-          /* ═══ Reports ═══ */
-          reports.length === 0 ? (
-            <div className="bg-snow border-[3px] border-navy rounded-2xl shadow-[6px_6px_0_0_#000] p-12 text-center">
-              <div className="w-16 h-16 rounded-2xl bg-teal-light flex items-center justify-center mx-auto mb-4">
-                <svg aria-hidden="true" className="w-8 h-8 text-teal" viewBox="0 0 24 24" fill="currentColor">
-                  <path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm13.36-1.814a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" />
-                </svg>
-              </div>
-              <p className="font-bold text-navy">No reports to review</p>
-              <p className="text-slate text-sm mt-1">All clear!</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {reports.map((report) => (
-                <div
-                  key={report.id}
-                  className={`bg-snow border-[3px] rounded-2xl p-5 ${
-                    report.status === "pending"
-                      ? "border-coral shadow-[6px_6px_0_0_#000]"
-                      : "border-cloud"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex-1 min-w-0">
-                      {/* Status badge */}
-                      <div className="flex items-center gap-2 mb-2">
-                        <span
-                          className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-lg ${
-                            report.status === "pending"
-                              ? "bg-coral-light text-coral"
-                              : report.status === "reviewed"
-                                ? "bg-teal-light text-teal"
-                                : "bg-cloud text-slate"
-                          }`}
-                        >
-                          {report.status}
-                        </span>
-                        <span className="text-[10px] text-slate">
-                          {new Date(report.createdAt).toLocaleDateString("en-NG", {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                            hour: "2-digit",
-                            minute: "2-digit",
-                          })}
-                        </span>
-                      </div>
-
-                      {/* Reporter → Reported */}
-                      <div className="flex items-center gap-2 mb-2 flex-wrap">
-                        <span className="text-xs font-bold text-navy">
-                          {report.reporterName}
-                        </span>
-                        <svg aria-hidden="true" className="w-3.5 h-3.5 text-slate" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                          <path d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-                        </svg>
-                        <span className="text-xs font-bold text-coral">
-                          {report.reportedUserName}
-                        </span>
-                        <span className="text-[10px] text-slate">
-                          ({report.reportedUserEmail})
-                        </span>
-                      </div>
-
-                      {/* Reason */}
-                      <p className="text-sm text-navy bg-ghost rounded-xl px-3 py-2">
-                        {report.reason}
-                      </p>
-
-                      {report.adminNote && (
-                        <p className="mt-2 text-xs text-slate italic">
-                          Admin note: {report.adminNote}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Action button */}
-                    {report.status === "pending" && (
-                      <button
-                        onClick={() => {
-                          setReviewModal({ open: true, report });
-                          setReviewAction("mute");
-                          setAdminNote("");
-                          setMuteDays(7);
-                        }}
-                        className="text-xs font-bold bg-lime text-navy px-4 py-2 rounded-xl border-2 border-navy press-3 press-navy shrink-0"
-                      >
-                        Review
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )
-        ) : (
-          /* ═══ Muted Users ═══ */
-          mutedUsers.length === 0 ? (
-            <div className="bg-snow border-[3px] border-navy rounded-2xl shadow-[6px_6px_0_0_#000] p-12 text-center">
-              <p className="font-bold text-navy">No muted users</p>
-              <p className="text-slate text-sm mt-1">Nobody is currently muted</p>
-            </div>
-          ) : (
-            <div className="space-y-3">
-              {mutedUsers.map((user) => (
-                <div
-                  key={user.userId}
-                  className="bg-snow border-[3px] border-navy rounded-2xl shadow-[4px_4px_0_0_#000] p-5 flex items-center gap-4"
-                >
-                  <div className="w-10 h-10 rounded-full bg-coral-light border-2 border-navy flex items-center justify-center shrink-0">
-                    <span className="font-display font-black text-xs text-navy">
-                      {user.userName
-                        .split(" ")
-                        .map((n) => n[0])
-                        .join("")
-                        .slice(0, 2)
-                        .toUpperCase()}
-                    </span>
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <div className="font-bold text-sm text-navy">{user.userName}</div>
-                    <div className="text-xs text-slate">{user.userEmail}</div>
-                    <div className="text-[10px] text-navy-muted mt-0.5">
-                      Muted until{" "}
-                      {new Date(user.mutedUntil).toLocaleDateString("en-NG", {
-                        month: "long",
-                        day: "numeric",
-                        year: "numeric",
-                      })}
-                      {user.reason && ` — ${user.reason}`}
-                    </div>
-                  </div>
-                  <button
-                    onClick={() =>
-                      setUnmuteModal({
-                        open: true,
-                        userId: user.userId,
-                        name: user.userName,
-                      })
-                    }
-                    className="text-xs font-bold bg-teal text-navy px-4 py-2 rounded-xl border-2 border-navy press-3 press-navy shrink-0"
-                  >
-                    Unmute
-                  </button>
-                </div>
-              ))}
-            </div>
-          )
-        )}
+      {/* Sharp Tab Switcher */}
+      <div className="inline-flex border border-white/15 bg-[#121215] p-1 gap-1">
+        <button
+          type="button"
+          onClick={() => setTab("reports")}
+          className={`inline-flex items-center gap-2 px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+            tab === "reports"
+              ? "bg-white text-[#070707]"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          <ShieldAlert className="h-3.5 w-3.5" />
+          <span>Reports</span>
+          {pendingCount > 0 && (
+            <span className="px-1.5 py-0.5 bg-[#F02B42] text-white text-[9.5px] tabular-nums">
+              {pendingCount}
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("muted")}
+          className={`inline-flex items-center gap-2 px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+            tab === "muted"
+              ? "bg-white text-[#070707]"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          <VolumeX className="h-3.5 w-3.5" />
+          <span>Muted Users</span>
+          {mutedUsers.length > 0 && (
+            <span className="px-1.5 py-0.5 bg-[#E0B434] text-[#070707] text-[9.5px] tabular-nums">
+              {mutedUsers.length}
+            </span>
+          )}
+        </button>
       </div>
 
-      {/* ═══ Review Modal ═══ */}
-      {reviewModal.open && reviewModal.report && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-navy/40 backdrop-blur-sm px-4"
-          onClick={() => !submitting && setReviewModal({ open: false, report: null })}
-        >
-          <div
-            className="bg-snow border-[3px] border-navy rounded-2xl shadow-[8px_8px_0_0_#000] w-full max-w-lg p-6"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="font-display font-black text-lg text-navy mb-1">
-              Review Report
-            </h3>
-            <p className="text-slate text-sm mb-4">
-              Report against{" "}
-              <span className="font-bold text-coral">
-                {reviewModal.report.reportedUserName}
-              </span>{" "}
-              by {reviewModal.report.reporterName}
-            </p>
+      {/* Content */}
+      {loading ? (
+        <div className={`${ADMIN_PANEL} py-20 flex flex-col items-center justify-center gap-3`}>
+          <GearSpinner size={32} tone="light" label="Loading moderation data" />
+          <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/50">
+            Loading moderation queue...
+          </p>
+        </div>
+      ) : tab === "reports" ? (
+        reports.length === 0 ? (
+          <div className={`${ADMIN_PANEL} py-16 text-center space-y-2`}>
+            <CheckCircle2 className="h-9 w-9 text-[#3EA898] mx-auto" />
+            <p className="font-display font-medium text-lg text-white">No reports to review</p>
+            <p className="text-sm text-white/45">Everything looks clear.</p>
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {reports.map((report) => (
+              <article
+                key={report.id}
+                className="bg-[#121215] border border-white/[0.1] p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4"
+                style={
+                  report.status === "pending"
+                    ? { borderLeftWidth: 3, borderLeftColor: "#F02B42" }
+                    : undefined
+                }
+              >
+                <div className="flex-1 min-w-0 space-y-2.5">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span
+                      className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] ${
+                        report.status === "pending"
+                          ? "border-[#F02B42]/50 bg-[#F02B42]/15 text-[#FF8A96]"
+                          : report.status === "reviewed"
+                            ? "border-[#3EA898]/45 bg-[#3EA898]/15 text-[#7DE2D1]"
+                            : "border-white/15 bg-white/[0.06] text-white/55"
+                      }`}
+                    >
+                      {report.status}
+                    </span>
+                    <span className="font-mono text-[10px] text-white/45">
+                      {new Date(report.createdAt).toLocaleDateString("en-NG", {
+                        month: "short",
+                        day: "numeric",
+                        year: "numeric",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  </div>
 
-            {/* Reason */}
-            <div className="bg-ghost rounded-xl px-3 py-2 mb-4">
-              <p className="text-label text-slate mb-1">Reason</p>
-              <p className="text-sm text-navy">{reviewModal.report.reason}</p>
+                  <div className="flex items-center gap-2 flex-wrap text-xs">
+                    <span className="font-medium text-white">{report.reporterName}</span>
+                    <ArrowRight className="h-3.5 w-3.5 text-white/35" />
+                    <span className="font-medium text-[#FF8A96]">
+                      {report.reportedUserName}
+                    </span>
+                    <span className="font-mono text-[10px] text-white/40">
+                      ({report.reportedUserEmail})
+                    </span>
+                  </div>
+
+                  <div className="p-3 bg-[#0B0B0E] border border-white/10 text-sm text-white/80 leading-relaxed">
+                    {report.reason}
+                  </div>
+
+                  {report.adminNote && (
+                    <p className="font-mono text-[10.5px] text-white/50 italic">
+                      Note: {report.adminNote}
+                    </p>
+                  )}
+                </div>
+
+                {report.status === "pending" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setReviewReport(report);
+                      setReviewAction("mute");
+                      setAdminNote("");
+                      setMuteDays(7);
+                    }}
+                    className={`${TACTILE_CRIMSON} px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] shrink-0 cursor-pointer`}
+                  >
+                    Review
+                  </button>
+                )}
+              </article>
+            ))}
+          </div>
+        )
+      ) : mutedUsers.length === 0 ? (
+        <div className={`${ADMIN_PANEL} py-16 text-center space-y-2`}>
+          <Volume2 className="h-9 w-9 text-white/25 mx-auto" />
+          <p className="font-display font-medium text-lg text-white">No muted users</p>
+          <p className="text-sm text-white/45">All students currently have messaging access.</p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+          {mutedUsers.map((user) => (
+            <article
+              key={user.userId}
+              className="bg-[#121215] border border-white/[0.1] p-5 flex items-center gap-4"
+            >
+              <div className="h-10 w-10 bg-[#F02B42]/15 border border-[#F02B42]/45 flex items-center justify-center shrink-0 font-mono text-xs font-bold text-[#FF8A96]">
+                {user.userName
+                  .split(" ")
+                  .map((n) => n[0])
+                  .join("")
+                  .slice(0, 2)
+                  .toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0">
+                <p className="font-medium text-sm text-white truncate">{user.userName}</p>
+                <p className="font-mono text-[10px] text-white/45 truncate">
+                  {user.userEmail}
+                </p>
+                <p className="text-xs text-white/55 mt-1">
+                  Muted until{" "}
+                  {new Date(user.mutedUntil).toLocaleDateString("en-NG", {
+                    month: "short",
+                    day: "numeric",
+                    year: "numeric",
+                  })}
+                  {user.reason ? ` — ${user.reason}` : ""}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setUnmuteTarget(user)}
+                className={`${TACTILE_SNOW} px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] shrink-0 cursor-pointer`}
+              >
+                Unmute
+              </button>
+            </article>
+          ))}
+        </div>
+      )}
+
+      {/* Review Report Modal */}
+      <AdminModal
+        isOpen={Boolean(reviewReport)}
+        onClose={() => !submitting && setReviewReport(null)}
+        title="Review Report"
+        description={
+          reviewReport
+            ? `Report against ${reviewReport.reportedUserName} by ${reviewReport.reporterName}`
+            : ""
+        }
+        kicker="MODERATION ACTION"
+        accentColor={reviewAction === "mute" ? "#F02B42" : "#3EA898"}
+        size="md"
+        closeOnOverlayClick={!submitting}
+        closeOnEscape={!submitting}
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => setReviewReport(null)}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={submitting}
+              onClick={() => void handleReview()}
+              className={`${
+                reviewAction === "mute" ? TACTILE_CRIMSON : TACTILE_SNOW
+              } nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+            >
+              {submitting && (
+                <GearSpinner
+                  size={13}
+                  tone={reviewAction === "mute" ? "light" : "dark"}
+                  label="Processing"
+                />
+              )}
+              <span>
+                {submitting
+                  ? "Processing..."
+                  : reviewAction === "mute"
+                    ? `Mute ${muteDays} Days`
+                    : "Dismiss Report"}
+              </span>
+            </button>
+          </>
+        }
+      >
+        {reviewReport && (
+          <div className="space-y-4">
+            <div className="p-3.5 bg-[#0B0B0E] border border-white/12">
+              <p className={ADMIN_LABEL + " !mb-1"}>Flagged Reason</p>
+              <p className="text-sm text-white/85 leading-relaxed">{reviewReport.reason}</p>
             </div>
 
-            {/* Action selection */}
-            <div className="flex gap-2 mb-4">
+            <div className="grid grid-cols-2 gap-2">
               <button
+                type="button"
                 onClick={() => setReviewAction("mute")}
-                className={`flex-1 py-2 rounded-xl text-sm font-bold border-2 transition-colors ${
+                className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
                   reviewAction === "mute"
-                    ? "bg-coral text-snow border-navy"
-                    : "bg-ghost text-navy border-cloud"
+                    ? "bg-[#F02B42] text-white border-[#F02B42]"
+                    : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40"
                 }`}
               >
                 Mute User
               </button>
               <button
+                type="button"
                 onClick={() => setReviewAction("dismiss")}
-                className={`flex-1 py-2 rounded-xl text-sm font-bold border-2 transition-colors ${
+                className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
                   reviewAction === "dismiss"
-                    ? "bg-teal text-navy border-navy"
-                    : "bg-ghost text-navy border-cloud"
+                    ? "bg-[#3EA898] text-[#070707] border-[#3EA898]"
+                    : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40"
                 }`}
               >
                 Dismiss
               </button>
             </div>
 
-            {/* Mute duration */}
             {reviewAction === "mute" && (
-              <div className="mb-4">
-                <label className="text-label text-slate mb-1 block">
-                  Mute duration (days)
-                </label>
+              <div>
+                <label className={ADMIN_LABEL}>Mute Duration (days)</label>
                 <input
                   type="number"
                   min={1}
                   max={365}
                   value={muteDays}
-                  onChange={(e) => setMuteDays(Number(e.target.value))}
-                  placeholder="7"
-                  title="Mute duration in days"
-                  className="w-full px-3 py-2 bg-ghost border-2 border-cloud rounded-xl text-sm text-navy focus:border-navy focus:outline-none"
+                  onChange={(e) => setMuteDays(Math.max(1, Number(e.target.value) || 1))}
+                  className={ADMIN_INPUT}
                 />
               </div>
             )}
 
-            {/* Admin note */}
-            <div className="mb-4">
-              <label className="text-label text-slate mb-1 block">
-                Admin note (optional)
-              </label>
+            <div>
+              <label className={ADMIN_LABEL}>Admin Note (optional)</label>
               <textarea
                 value={adminNote}
                 onChange={(e) => setAdminNote(e.target.value)}
-                placeholder="Internal note about this action..."
+                placeholder="Internal note about this decision..."
                 rows={2}
-                className="w-full px-3 py-2 bg-ghost border-2 border-cloud rounded-xl text-sm text-navy placeholder:text-slate focus:border-navy focus:outline-none resize-none"
+                className={`${ADMIN_INPUT} resize-none`}
               />
             </div>
-
-            {/* Actions */}
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setReviewModal({ open: false, report: null })}
-                disabled={submitting}
-                className="px-4 py-2 text-sm font-bold text-navy bg-ghost rounded-xl border-2 border-cloud hover:border-navy transition-colors"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleReview}
-                disabled={submitting}
-                className={`px-4 py-2 text-sm font-bold rounded-xl border-2 border-navy press-3 press-navy disabled:opacity-50 transition-all ${
-                  reviewAction === "mute"
-                    ? "bg-coral text-snow"
-                    : "bg-teal text-navy"
-                }`}
-              >
-                {submitting
-                  ? "Processing..."
-                  : reviewAction === "mute"
-                    ? `Mute for ${muteDays} days`
-                    : "Dismiss Report"}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
-      {/* ═══ Unmute Confirm ═══ */}
-      <ConfirmModal
-        isOpen={unmuteModal.open}
-        onClose={() => setUnmuteModal({ open: false, userId: "", name: "" })}
+      <AdminConfirmModal
+        isOpen={Boolean(unmuteTarget)}
+        onClose={() => !unmuting && setUnmuteTarget(null)}
         onConfirm={handleUnmute}
         title="Unmute User"
-        message={`Are you sure you want to unmute ${unmuteModal.name}? They will be able to send messages again.`}
+        message={`Restore messaging access for ${unmuteTarget?.userName || "this user"}?`}
         confirmLabel="Unmute"
         variant="default"
+        isLoading={unmuting}
       />
-    </main>
+    </div>
   );
 }
 
-export default withAuth(ModerationPage, { anyPermission: ["messages:manage", "message:moderate"] });
+export default withAuth(ModerationPage, {
+  anyPermission: ["messages:manage", "message:moderate"],
+});

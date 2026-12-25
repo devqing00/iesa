@@ -1,5 +1,8 @@
 "use client";
 
+import Link from "next/link";
+import { TACTILE_CRIMSON, TACTILE_LIGHT } from "@/components/student/StudentPrimitives";
+
 export default function DashboardError({
   error,
   reset,
@@ -8,36 +11,38 @@ export default function DashboardError({
   reset: () => void;
 }) {
   return (
-    <div className="flex-1 flex items-center justify-center p-8">
-      <div className="max-w-md w-full space-y-6 text-center">
-        <div className="space-y-2">
-          <span className="text-body font-bold text-xs text-slate uppercase tracking-wider flex items-center justify-center gap-2">
-            <svg aria-hidden="true" className="w-3 h-3 text-coral" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z"/></svg> Dashboard Error
+    <div className="min-h-[60vh] bg-[#F2F2F2] flex items-center justify-center p-6">
+      <div className="max-w-md w-full bg-white border-2 border-[#070707] border-t-4 border-t-[#F02B42] p-8 space-y-5">
+        <div className="space-y-1.5">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#F02B42]">
+            Student Portal · Page Error
           </span>
-          <h2 className="font-display font-black text-2xl text-navy">Page Error</h2>
+          <h2 className="font-display font-bold text-2xl text-[#070707] tracking-[-0.03em]">
+            Unable to load this page
+          </h2>
         </div>
 
-        <p className="text-body font-normal text-sm text-navy/60">
-          This page encountered an error. Your other dashboard features should
-          still work.
+        <p className="text-sm text-black/65 leading-relaxed">
+          Something interrupted this view. Your other dashboard pages are still available.
         </p>
 
         {process.env.NODE_ENV === "development" && (
-          <div className="bg-snow border-[3px] border-navy rounded-2xl p-4 text-left shadow-[3px_3px_0_0_#000]">
-            <p className="text-body font-bold text-xs text-coral uppercase tracking-wider mb-2">Error Details</p>
-            <p className="text-sm text-navy/60 font-mono break-all">
-              {error.message}
-            </p>
+          <div className="bg-[#070707] text-white/80 p-3.5 border-l-4 border-l-[#F02B42]">
+            <p className="font-mono text-xs break-all">{error.message}</p>
           </div>
         )}
 
-        <div className="flex justify-center gap-4">
-          <button onClick={reset} className="bg-transparent border-[3px] border-navy px-5 py-2.5 rounded-xl font-display font-black text-sm text-navy hover:bg-navy hover:text-lime hover:border-lime transition-all">
+        <div className="flex flex-wrap gap-2.5">
+          <button
+            type="button"
+            onClick={reset}
+            className={`${TACTILE_CRIMSON} px-5 py-2.5 text-xs font-bold`}
+          >
             Try Again
           </button>
-          <a href="/dashboard" className="bg-transparent border-[3px] border-navy px-5 py-2.5 rounded-xl font-display font-black text-sm text-navy hover:bg-navy hover:text-lime hover:border-lime transition-all">
+          <Link href="/dashboard" className={`${TACTILE_LIGHT} px-5 py-2.5 text-xs font-bold`}>
             Back to Dashboard
-          </a>
+          </Link>
         </div>
       </div>
     </div>

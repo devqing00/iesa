@@ -8,6 +8,8 @@ import { PermissionsProvider } from "@/context/PermissionsContext";
 import { ToastProvider } from "@/components/ui";
 import ServiceWorkerManager from "@/components/layout/ServiceWorkerManager";
 import { RateLimitOverlay } from "@/components/ui/RateLimitOverlay";
+import EcosystemRouteTransition from "@/components/ui/EcosystemRouteTransition";
+import CommandPalette from "@/components/ui/CommandPalette";
 import { Toaster } from "sonner";
 import * as React from "react";
 
@@ -30,18 +32,20 @@ export function Providers({ children }: { children: React.ReactNode }) {
           <SessionProvider>
             <PermissionsProvider>
               <ServiceWorkerManager />
+              <EcosystemRouteTransition />
+              <CommandPalette />
               <ToastProvider>{children}</ToastProvider>
               <Toaster
                 position="top-right"
                 toastOptions={{
                   classNames: {
-                    toast: "font-display font-bold text-sm border-[3px] border-navy shadow-[3px_3px_0_0_#000] rounded-2xl",
-                    title: "font-display font-black",
+                    toast: "font-sans font-medium text-sm border-2 border-[#070707] shadow-[4px_4px_0_0_rgba(0,0,0,0.28)] rounded-none",
+                    title: "font-display font-semibold",
                     description: "font-normal",
-                    success: "bg-teal text-snow border-navy",
-                    error: "bg-coral text-snow border-navy",
-                    warning: "bg-sunny text-navy border-navy",
-                    info: "bg-lavender text-snow border-navy",
+                    success: "bg-[#3EA898] text-white border-[#070707]",
+                    error: "bg-[#F02B42] text-white border-[#070707]",
+                    warning: "bg-[#E0B434] text-[#070707] border-[#070707]",
+                    info: "bg-[#8E74D1] text-white border-[#070707]",
                   },
                 }}
               />

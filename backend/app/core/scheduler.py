@@ -582,11 +582,12 @@ async def planner_deadline_alerts() -> None:
 # JOB 5 — Timetable Class Reminders (30m/15m/ongoing)
 # ─────────────────────────────────────────────────────────────────────────────
 
-async def timetable_class_reminders() -> None:
+async def timetable_class_reminders() -> dict:
     """Dispatch timetable reminders for students automatically every minute."""
     try:
         from zoneinfo import ZoneInfo
         from app.db import get_database
+        from app.core.academic_context import get_academic_context
         from app.routers.timetable import _dispatch_class_reminders_for_users
 
         lagos_tz = ZoneInfo("Africa/Lagos")
@@ -594,24 +595,34 @@ async def timetable_class_reminders() -> None:
         weekday = now_lagos.strftime("%A")
         db = get_database()
 
-        session = await db["sessions"].find_one({"isActive": True}, {"_id": 1})
+        session = await db["sessions"].find_one({"isActive": True})
         if not session:
-            return
+            return {"skipped": True, "reason": "No active session"}
 
+        # Skip class reminders during holidays, breaks, exam periods, or non-lecture windows
+        ctx = await get_academic_context(db, session)
+        if not ctx.get("isLecturePeriod") or ctx.get("isHoliday") or ctx.get("isExamPeriod"):
+            return {"skipped": True, "reason": "Outside lecture period (academic calendar)"}
+
+        current_semester = int(ctx.get("currentSemester") or 1)
         session_id = str(session["_id"])
         classes = await db["classSessions"].find(
             {"sessionId": session_id, "day": weekday},
             {"level": 1},
         ).to_list(length=500)
         if not classes:
-            return
+            return {"skipped": True, "reason": "No classes scheduled today"}
 
         levels = sorted({int(cls.get("level", 0)) for cls in classes if cls.get("level")})
         if not levels:
-            return
+            return {"skipped": True, "reason": "No classes scheduled today"}
 
         total_created = 0
         for level in levels:
+            # 400L students are on full 6-month Industrial Training in Semester 2
+            if level == 400 and current_semester == 2:
+                continue
+
             users_cursor = db["users"].find(
                 {
                     "role": "student",
@@ -631,13 +642,16 @@ async def timetable_class_reminders() -> None:
                 level=level,
                 user_ids=user_ids,
                 now=now_lagos,
+                academic_context=ctx,
             )
             total_created += int(outcome.get("created", 0))
 
         if total_created:
             logger.info("[Scheduler] timetable_class_reminders: created %d reminder notification(s)", total_created)
+        return {"skipped": False, "created": total_created}
     except Exception as exc:
         logger.error("[Scheduler] timetable_class_reminders job crashed: %s", exc, exc_info=True)
+        return {"skipped": False, "error": str(exc)[:200]}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -660,7 +674,7 @@ async def gmail_onboarding_reminders() -> None:
                 "hasCompletedOnboarding": {"$ne": True},
                 "email": {"$regex": "@gmail\\.com$", "$options": "i"},
             },
-            {"_id": 1, "email": 1, "firstName": 1, "lastName": 1},
+            {"_id": 1, "email": 1, "firstName": 1, "lastName": 1, "currentLevel": 1},
         ).to_list(length=2000)
 
         if not users:
@@ -672,9 +686,10 @@ async def gmail_onboarding_reminders() -> None:
             to_email = str(user.get("email") or "").strip()
             if not to_email:
                 continue
-            name = f"{user.get('firstName', '')} {user.get('lastName', '')}".strip() or "Student"
+            eco = "alumni" if str(user.get("currentLevel") or "").strip().lower() == "alumni" else "student"
+            name = f"{user.get('firstName', '')} {user.get('lastName', '')}".strip() or ("Graduate" if eco == "alumni" else "Student")
             try:
-                ok = await send_onboarding_reminder_email(to=to_email, name=name)
+                ok = await send_onboarding_reminder_email(to=to_email, name=name, ecosystem=eco)
                 if ok:
                     sent += 1
             except Exception as e:
@@ -708,7 +723,6 @@ async def process_automated_campaigns() -> None:
     logger.info("[Job: Automated Campaigns] Starting run...")
     try:
         from app.db import get_database
-        from app.core.notification import send_notification
         
         db = get_database()
         now = datetime.now(timezone.utc)
@@ -775,23 +789,56 @@ async def process_automated_campaigns() -> None:
             # Send notifications
             sent_count = 0
             if target_user_ids:
+                from app.routers.notifications import create_notification
+                from app.core.email import get_email_service
+                oids = [ObjectId(uid) for uid in target_user_ids if ObjectId.is_valid(uid)]
+                user_docs = await db["users"].find(
+                    {"_id": {"$in": oids}},
+                    {"firstName": 1, "email": 1},
+                ).to_list(length=5000)
+                user_map = {str(u["_id"]): u for u in user_docs}
+                email_service = get_email_service() if action_type in ("email", "both") else None
+
                 for uid in target_user_ids:
-                    # Very simple template replacement
-                    msg = message_template.replace("{{name}}", "Student")
-                    
-                    if action_type == "in_app" or action_type == "push":
-                        await send_notification(
-                            db=db,
-                            user_id=uid,
-                            title=campaign.get("name", "Notification"),
-                            message=msg,
-                            type="campaign",
-                            link="/dashboard"
-                        )
-                    elif action_type == "email":
-                        # Simulate email sending for now
-                        pass
-                        
+                    u_doc = user_map.get(uid) or {}
+                    first_name = (u_doc.get("firstName") or "Student").strip() or "Student"
+                    msg = (message_template or "").replace("{{name}}", first_name)
+
+                    if action_type in ("in_app", "push", "both"):
+                        try:
+                            await create_notification(
+                                user_id=uid,
+                                title=campaign.get("name", "Notification"),
+                                message=msg,
+                                type="campaign",
+                                link="/dashboard",
+                            )
+                        except Exception as ne:
+                            logger.warning("[Job: Automated Campaigns] In-app notify failed for %s: %s", uid, ne)
+
+                    if action_type in ("email", "both") and email_service and u_doc.get("email"):
+                        try:
+                            from html import escape as _html_escape
+                            camp_title = str(campaign.get("name") or "iesaui® Notice")
+                            safe_fn = _html_escape(first_name)
+                            safe_msg = _html_escape(msg).replace("\n", "<br>")
+                            camp_html = email_service.render_custom_email(
+                                ecosystem="student",
+                                kicker="STUDENT REMINDER",
+                                headline=camp_title,
+                                preheader=msg[:120],
+                                body_html=f"<p style='margin:0 0 14px;'>Hello <strong>{safe_fn}</strong>,</p><p style='margin:0;'>{safe_msg}</p>",
+                                cta_label="Open Student Portal",
+                                cta_href=f"{os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')}/dashboard",
+                            )
+                            await email_service.send_email(
+                                to=u_doc["email"],
+                                subject=f"{camp_title} — iesaui®",
+                                html_content=camp_html,
+                            )
+                        except Exception as ee:
+                            logger.warning("[Job: Automated Campaigns] Email failed for %s: %s", uid, ee)
+
                     sent_count += 1
             
             # Update last run
@@ -804,6 +851,147 @@ async def process_automated_campaigns() -> None:
             
     except Exception as e:
         logger.exception(f"[Job: Automated Campaigns] Unhandled error: {e}")
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# JOB 8 — Daily Database Housekeeping
+# ─────────────────────────────────────────────────────────────────────────────
+
+async def database_housekeeping() -> None:
+    """
+    Prune ephemeral high-volume logs & notifications automatically every day at 03:30 UTC:
+      - birthday_celebration broadcasts older than 2 days (personal birthday wishes kept)
+      - timetable_reminder & payment_reminder notifications older than 30 days
+      - timetableReminderLogs older than 30 days
+      - drive_viewer_telemetry older than 60 days
+
+    Never touches payments, announcements, events, DMs, role logs, or audit logs.
+    """
+    try:
+        from app.db import get_database
+
+        db = get_database()
+        now = datetime.now(timezone.utc)
+        cutoff_2d = now - timedelta(days=2)
+        cutoff_30d = now - timedelta(days=30)
+        cutoff_60d = now - timedelta(days=60)
+
+        bc_res = await db["notifications"].delete_many({
+            "type": "birthday_celebration",
+            "createdAt": {"$lt": cutoff_2d},
+        })
+        notif_res = await db["notifications"].delete_many({
+            "type": {"$in": ["timetable_reminder", "payment_reminder"]},
+            "createdAt": {"$lt": cutoff_30d},
+        })
+        rem_res = await db["timetableReminderLogs"].delete_many({
+            "createdAt": {"$lt": cutoff_30d},
+        })
+        dvt_res = await db["drive_viewer_telemetry"].delete_many({
+            "createdAt": {"$lt": cutoff_60d},
+        })
+
+        logger.info(
+            "[Scheduler] database_housekeeping: deleted %d birthday broadcast(s), "
+            "%d expired reminder notification(s), %d reminder log(s), %d drive telemetry row(s).",
+            bc_res.deleted_count,
+            notif_res.deleted_count,
+            rem_res.deleted_count,
+            dvt_res.deleted_count,
+        )
+    except Exception as exc:
+        logger.error("[Scheduler] database_housekeeping job crashed: %s", exc, exc_info=True)
+
+
+_job_metrics: dict[str, dict] = {}
+
+
+def _tracked_job(job_id: str, fn):
+    """Wrap a scheduled coroutine to capture last run status, duration, and error count."""
+    import time
+
+    async def _runner():
+        t0 = time.monotonic()
+        now_iso = datetime.now(timezone.utc).isoformat()
+        entry = _job_metrics.setdefault(
+            job_id,
+            {
+                "last_run_at": None,
+                "last_duration_ms": None,
+                "last_status": "idle",
+                "last_note": None,
+                "last_error": None,
+                "run_count": 0,
+                "error_count": 0,
+            },
+        )
+        entry["last_run_at"] = now_iso
+        entry["run_count"] += 1
+        try:
+            result = await fn()
+            if isinstance(result, dict) and result.get("skipped") is True:
+                entry["last_status"] = "skipped"
+                entry["last_note"] = str(result.get("reason") or "Skipped")[:160]
+                entry["last_error"] = None
+            elif isinstance(result, dict) and result.get("error"):
+                entry["last_status"] = "error"
+                entry["last_note"] = None
+                entry["last_error"] = str(result["error"])[:200]
+                entry["error_count"] += 1
+            else:
+                entry["last_status"] = "ok"
+                entry["last_note"] = None
+                entry["last_error"] = None
+        except Exception as exc:
+            entry["last_status"] = "error"
+            entry["last_note"] = None
+            entry["last_error"] = str(exc)[:200]
+            entry["error_count"] += 1
+            logger.error("[Scheduler] Job %s failed: %s", job_id, exc, exc_info=True)
+        finally:
+            entry["last_duration_ms"] = round((time.monotonic() - t0) * 1000, 1)
+
+    _runner.__name__ = fn.__name__
+    return _runner
+
+
+def get_scheduler_health() -> dict:
+    """Return scheduler running state, job list, next run times, and run telemetry."""
+    if not _HAS_APSCHEDULER:
+        return {
+            "status": "degraded",
+            "available": False,
+            "running": False,
+            "jobs": [],
+        }
+
+    running = bool(_scheduler and _scheduler.running)
+    jobs_out = []
+    if _scheduler:
+        for job in _scheduler.get_jobs():
+            metrics = _job_metrics.get(job.id, {})
+            jobs_out.append({
+                "id": job.id,
+                "name": job.name,
+                "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None,
+                "last_run_at": metrics.get("last_run_at"),
+                "last_duration_ms": metrics.get("last_duration_ms"),
+                "last_status": metrics.get("last_status", "idle"),
+                "last_note": metrics.get("last_note"),
+                "last_error": metrics.get("last_error"),
+                "run_count": metrics.get("run_count", 0),
+                "error_count": metrics.get("error_count", 0),
+            })
+
+    has_recent_error = any(j.get("last_status") == "error" for j in jobs_out)
+    status_str = "unhealthy" if not running else ("degraded" if has_recent_error else "healthy")
+    return {
+        "status": status_str,
+        "available": True,
+        "running": running,
+        "job_count": len(jobs_out),
+        "jobs": jobs_out,
+    }
 
 
 def start_scheduler() -> None:
@@ -825,17 +1013,17 @@ def start_scheduler() -> None:
 
     # Job 1: Birthday wishes — 08:00 UTC daily
     _scheduler.add_job(
-        birthday_wishes,
+        _tracked_job("birthday_wishes", birthday_wishes),
         CronTrigger(hour=8, minute=0, timezone="UTC"),
         id="birthday_wishes",
         name="Daily Birthday Wishes",
         replace_existing=True,
-        misfire_grace_time=3600,  # 1 hour grace — runs even if missed by up to 1h
+        misfire_grace_time=3600,
     )
 
     # Job 2: Event reminders — 08:00 UTC daily
     _scheduler.add_job(
-        event_reminders,
+        _tracked_job("event_reminders", event_reminders),
         CronTrigger(hour=8, minute=0, timezone="UTC"),
         id="event_reminders",
         name="Daily Event Reminders",
@@ -845,7 +1033,7 @@ def start_scheduler() -> None:
 
     # Job 3: Payment deadline reminders — 08:05 UTC daily
     _scheduler.add_job(
-        payment_deadline_reminders,
+        _tracked_job("payment_deadline_reminders", payment_deadline_reminders),
         CronTrigger(hour=8, minute=5, timezone="UTC"),
         id="payment_deadline_reminders",
         name="Daily Payment Deadline Reminders",
@@ -855,7 +1043,7 @@ def start_scheduler() -> None:
 
     # Job 4: Planner deadline alerts — 07:00 UTC daily
     _scheduler.add_job(
-        planner_deadline_alerts,
+        _tracked_job("planner_deadline_alerts", planner_deadline_alerts),
         CronTrigger(hour=7, minute=0, timezone="UTC"),
         id="planner_deadline_alerts",
         name="Daily Planner Deadline Alerts",
@@ -865,7 +1053,7 @@ def start_scheduler() -> None:
 
     # Job 5: Timetable reminders — every minute
     _scheduler.add_job(
-        timetable_class_reminders,
+        _tracked_job("timetable_class_reminders", timetable_class_reminders),
         IntervalTrigger(minutes=1, timezone="UTC"),
         id="timetable_class_reminders",
         name="Timetable Class Reminders",
@@ -877,7 +1065,7 @@ def start_scheduler() -> None:
 
     # Job 6: Gmail onboarding reminders — every 3 days
     _scheduler.add_job(
-        gmail_onboarding_reminders,
+        _tracked_job("gmail_onboarding_reminders", gmail_onboarding_reminders),
         IntervalTrigger(days=3, timezone="UTC"),
         id="gmail_onboarding_reminders",
         name="Gmail Onboarding Reminders",
@@ -887,7 +1075,7 @@ def start_scheduler() -> None:
 
     # Job 7: Automated Drip Campaigns — 09:00 UTC daily
     _scheduler.add_job(
-        process_automated_campaigns,
+        _tracked_job("process_automated_campaigns", process_automated_campaigns),
         CronTrigger(hour=9, minute=0, timezone="UTC"),
         id="process_automated_campaigns",
         name="Process Automated Campaigns",
@@ -895,12 +1083,23 @@ def start_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # Job 8: Daily Database Housekeeping — 03:30 UTC daily
+    _scheduler.add_job(
+        _tracked_job("database_housekeeping", database_housekeeping),
+        CronTrigger(hour=3, minute=30, timezone="UTC"),
+        id="database_housekeeping",
+        name="Daily Database Housekeeping",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
     _scheduler.start()
     logger.info(
-        "[Scheduler] Started — 6 jobs registered: "
+        "[Scheduler] Started — 8 jobs registered: "
         "birthday_wishes@08:00, event_reminders@08:00, "
         "payment_deadline_reminders@08:05, planner_deadline_alerts@07:00, "
-        "timetable_class_reminders@every-1m, gmail_onboarding_reminders@day*/3-09:00 (all UTC)"
+        "timetable_class_reminders@every-1m, gmail_onboarding_reminders@day*/3-09:00, "
+        "process_automated_campaigns@09:00, database_housekeeping@03:30 (all UTC)"
     )
 
 

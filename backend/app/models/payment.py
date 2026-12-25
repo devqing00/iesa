@@ -29,6 +29,7 @@ class PaymentBase(BaseModel):
     deadline: datetime
     description: Optional[str] = Field(None, max_length=1000)
     category: Optional[str] = Field(None, description="e.g., 'Dues', 'Event', 'Merchandise'")
+    isBasicDues: Optional[bool] = Field(default=False, description="True for annual Basic Departmental Dues")
     ticketConfig: Optional[TicketConfig] = Field(None, description="Configuration for batch generating event tickets")
 
     @field_validator("sessionId", mode="before")
@@ -86,6 +87,7 @@ class PaymentWithStatus(Payment):
     """Payment with user's payment status"""
     hasPaid: bool = Field(default=False)
     transactionId: Optional[str] = None
+    sessionName: Optional[str] = None
 
 
 # Transaction tracking

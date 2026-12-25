@@ -1,8 +1,13 @@
 "use client";
 
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { ConfirmModal } from "@/components/ui/Modal";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import { TACTILE_CRIMSON, TACTILE_DARK } from "@/components/student/StudentPrimitives";
 import Link from "next/link";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "next/navigation";
@@ -307,7 +312,6 @@ function GroupChatPanel({ groupId, userId, getAccessToken, initialOnlineUserIds 
 /* ─── Page ──────────────────────────────────────────────────────── */
 
 export default function StudyGroupFinderPage() {
-  const { showHelp, openHelp, closeHelp } = useToolHelp("study-groups");
   const { user, getAccessToken } = useAuth();
   const searchParams = useSearchParams();
   const [view, setView] = useState<ViewMode>("browse");
@@ -1990,9 +1994,7 @@ export default function StudyGroupFinderPage() {
   /* ─── Main Render ───────────────────────────────────────── */
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader />
-      <ToolHelpModal toolId="study-groups" isOpen={showHelp} onClose={closeHelp} />
+    <div className="min-h-screen bg-[#F2F2F2] text-[#070707]">
       <ConfirmModal
         isOpen={Boolean(deleteTargetGroupId)}
         onClose={() => setDeleteTargetGroupId(null)}
@@ -2023,110 +2025,115 @@ export default function StudyGroupFinderPage() {
         variant="warning"
         isLoading={actionLoading}
       />
-      <main id="main-content" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        {/* Toast */}
-        {toast && (
-          <div className="fixed top-6 right-6 z-50 bg-navy text-snow px-5 py-3 rounded-2xl border-[3px] border-ghost/20 font-display text-sm animate-bounce">
-            {toast}
-          </div>
-        )}
 
-        {/* Back to Growth Hub + Help */}
-        <div className="flex items-center justify-between mb-6">
-          <Link
-            href="/dashboard/growth"
-            className="inline-flex items-center gap-2 text-navy/70 font-bold hover:text-navy transition-colors"
-          >
-            <svg aria-hidden="true" className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-              <path strokeLinecap="round" strokeLinejoin="round" d="M15 19l-7-7 7-7" />
-            </svg>
-            Growth Hub
-          </Link>
-          <HelpButton onClick={openHelp} />
+      {/* Toast */}
+      {toast && (
+        <div className="fixed top-6 right-6 z-50 bg-[#0B0B0B] text-white px-5 py-3 border-2 border-[#070707] border-l-4 border-l-[#84CC3D] font-mono text-xs font-bold">
+          {toast}
         </div>
+      )}
 
-        {/* Title + nav */}
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 mb-8">
-          <div>
-            <h1 className="font-display font-black text-navy text-3xl sm:text-4xl">
-              Study Group <span className="brush-highlight">Finder</span>
-            </h1>
-            <p className="text-slate mt-1">Find study partners, form groups, ace together</p>
+      {/* Dark Architectural Hero */}
+      <section className="relative bg-[#070707] text-white border-b border-white/[0.12] overflow-x-clip">
+        <HeroToroidalVortexCanvas variant="hero" />
+        <FilmGrainOverlay opacity={0.48} />
+        <LinedGrid dark withTicks />
+
+        <div className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-8 lg:px-10 py-10 sm:py-12">
+          <div className="flex flex-col items-center text-center space-y-3">
+            <Link
+              href="/dashboard/growth"
+              className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/50 hover:text-white transition-colors"
+            >
+              ← Growth Hub
+            </Link>
+            <TextReveal
+              as="h1"
+              trigger="onAppear"
+              duration={140}
+              pause={0}
+              delay={0}
+              text="Study Groups."
+              revealColor="#E0B434"
+              revealColor2="#FFFFFF"
+              beforeColor="rgba(255,255,255,0.14)"
+              afterColor="#FFFFFF"
+              className="font-display font-normal tracking-[-0.035em] text-4xl sm:text-5xl leading-[1.02] text-white"
+            />
+            <p className="text-sm text-white/65 max-w-md">
+              Find course partners, share notes, schedule revision sessions, and chat live.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
+              {view !== "create" && view !== "detail" && (
+                <div className="inline-flex border border-white/25 bg-white/[0.04] p-0.5" role="tablist">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === "browse"}
+                    onClick={() => setView("browse")}
+                    className={`px-3.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                      view === "browse" ? "bg-[#E0B434] text-[#070707]" : "text-white/75 hover:text-white"
+                    }`}
+                  >
+                    Browse ({groups.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={view === "my-groups"}
+                    onClick={() => setView("my-groups")}
+                    className={`px-3.5 py-1.5 font-mono text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                      view === "my-groups" ? "bg-[#3EA898] text-[#070707]" : "text-white/75 hover:text-white"
+                    }`}
+                  >
+                    My Groups ({myGroups.length})
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  resetForm();
+                  setView("create");
+                }}
+                className={`${TACTILE_CRIMSON} px-5 py-2 text-xs font-bold`}
+              >
+                + New Group
+              </button>
+            </div>
           </div>
-          <button
-            onClick={() => {
-              resetForm();
-              setView("create");
-            }}
-            className="bg-lime border-[3px] border-navy press-3 press-navy px-6 py-3 rounded-2xl font-display text-base text-navy transition-all"
-          >
-            + New Group
-          </button>
         </div>
+      </section>
 
-        {/* Stats Cards */}
-        {view !== "create" && view !== "detail" && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-            <div className="bg-teal-light border-[3px] border-navy/10 rounded-2xl p-5">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-navy/40 mb-1">Total Groups</p>
-              <p className="font-display font-black text-navy text-3xl">{groups.length}</p>
-              <p className="text-xs text-slate mt-0.5">{groups.filter((g) => g.isOpen && getGroupVisibility(g) === "public").length} open public</p>
+      {/* Signal Strip */}
+      {view !== "create" && view !== "detail" && (
+        <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[#070707]">
+          {[
+            { label: "Total Groups", value: String(groups.length), bg: "#3EA898", ink: "#070707" },
+            { label: "Open Public", value: String(groups.filter((g) => g.isOpen && getGroupVisibility(g) === "public").length), bg: "#84CC3D", ink: "#070707" },
+            { label: "My Groups", value: String(myGroups.length), bg: "#8E74D1", ink: "#FFFFFF" },
+            {
+              label: "Created By You",
+              value: String(myGroups.filter((g) => g.createdBy === userId).length),
+              bg: "#E0B434",
+              ink: "#070707",
+            },
+          ].map((tile) => (
+            <div
+              key={tile.label}
+              className="px-4 sm:px-7 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 border-black/15 border-r [&:nth-child(2n)]:border-r-0 lg:[&:nth-child(2n)]:border-r lg:last:border-r-0 border-b lg:border-b-0 [&:nth-last-child(-n+2)]:border-b-0 min-w-0"
+              style={{ backgroundColor: tile.bg, color: tile.ink }}
+            >
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">{tile.label}</span>
+              <span className="font-display font-bold text-lg sm:text-2xl leading-none truncate">{tile.value}</span>
             </div>
-            <div className="bg-lavender-light border-[3px] border-navy/10 rounded-2xl p-5">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-navy/40 mb-1">My Groups</p>
-              <p className="font-display font-black text-navy text-3xl">{myGroups.length}</p>
-              <p className="text-xs text-slate mt-0.5">{myGroups.filter((g) => g.createdBy === userId).length} created by you</p>
-            </div>
-            <div className="bg-sunny-light border-[3px] border-navy/10 rounded-2xl p-5">
-              <p className="text-[10px] font-bold uppercase tracking-widest text-navy/40 mb-1">Next Session</p>
-              {(() => {
-                const allSessions = myGroups.flatMap((g) => (g.sessions || []).map((s) => ({ ...s, groupName: g.name })));
-                const upcoming = allSessions
-                  .filter((s) => new Date(s.date) >= new Date(new Date().toDateString()))
-                  .sort((a, b) => a.date.localeCompare(b.date));
-                if (upcoming.length > 0) {
-                  const next = upcoming[0];
-                  return (
-                    <>
-                      <p className="font-display font-black text-navy text-lg truncate">{next.title}</p>
-                      <p className="text-xs text-slate mt-0.5">
-                        {new Date(next.date).toLocaleDateString("en-NG", { weekday: "short", month: "short", day: "numeric" })}
-                        {next.time ? ` at ${next.time}` : ""}
-                      </p>
-                    </>
-                  );
-                }
-                return <p className="font-display font-bold text-navy/30 text-lg">None scheduled</p>;
-              })()}
-            </div>
-          </div>
-        )}
+          ))}
+        </div>
+      )}
 
-        {/* Tab navigation */}
-        {view !== "create" && view !== "detail" && (
-          <div className="flex gap-2 mb-6">
-            <button
-              onClick={() => setView("browse")}
-              className={`px-5 py-2.5 rounded-xl font-display text-sm border-[3px] transition-all ${
-                view === "browse"
-                  ? "bg-navy text-snow border-lime"
-                  : "bg-snow text-navy border-navy/20 hover:border-navy"
-              }`}
-            >
-              Browse All
-            </button>
-            <button
-              onClick={() => setView("my-groups")}
-              className={`px-5 py-2.5 rounded-xl font-display text-sm border-[3px] transition-all ${
-                view === "my-groups"
-                  ? "bg-navy text-snow border-lime"
-                  : "bg-snow text-navy border-navy/20 hover:border-navy"
-              }`}
-            >
-              My Groups ({myGroups.length})
-            </button>
-          </div>
-        )}
+      <main id="main-content" className="relative overflow-x-clip">
+        <LinedGrid withTicks />
+        <div className="relative z-10 max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-8 sm:py-10">
 
         {/* ─── BROWSE VIEW ──── */}
         {view === "browse" && (
@@ -2135,7 +2142,7 @@ export default function StudyGroupFinderPage() {
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="flex-1 relative">
                 <svg
-                  className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate"
+                  className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-black/45"
                   fill="none"
                   viewBox="0 0 24 24"
                   stroke="currentColor"
@@ -2146,15 +2153,15 @@ export default function StudyGroupFinderPage() {
                 <input
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Search groups by name, topic, or tags..."
-                  className="w-full pl-12 pr-4 py-3 border-[3px] border-navy/20 rounded-xl text-navy focus:border-coral focus:outline-none transition-colors"
+                  placeholder="Search groups by name, topic, or tags…"
+                  className="w-full pl-11 pr-4 py-2.5 bg-white border-2 border-[#070707] text-sm text-[#070707] placeholder:text-black/40 focus:outline-none"
                 />
               </div>
               <select
                 value={filterLevel}
                 onChange={(e) => setFilterLevel(e.target.value)}
                 title="Filter by level"
-                className="px-4 py-3 border-[3px] border-navy/20 rounded-xl text-navy focus:border-coral focus:outline-none transition-colors bg-snow min-w-[140px]"
+                className="px-4 py-2.5 bg-white border-2 border-[#070707] font-mono text-xs font-bold uppercase text-[#070707] focus:outline-none min-w-[150px]"
               >
                 <option value="">All levels</option>
                 {LEVELS.map((l) => (
@@ -2166,24 +2173,23 @@ export default function StudyGroupFinderPage() {
             {/* Results */}
             {loading ? (
               <div className="text-center py-16">
-                <div className="w-10 h-10 border-4 border-navy/20 border-t-lime rounded-full animate-spin mx-auto mb-4" />
-                <p className="text-slate">Loading groups...</p>
+                <div className="w-8 h-8 border-2 border-black/15 border-t-[#070707] animate-spin mx-auto mb-4" />
+                <p className="font-mono text-xs text-black/50 uppercase">Loading groups…</p>
               </div>
             ) : groups.length === 0 ? (
-              <div className="bg-snow border-[3px] border-navy/10 rounded-3xl p-12 text-center">
-                <svg aria-hidden="true" className="w-16 h-16 mx-auto text-cloud mb-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M18 18.72a9.094 9.094 0 003.741-.479 3 3 0 00-4.682-2.72m.94 3.198l.001.031c0 .225-.012.447-.037.666A11.944 11.944 0 0112 21c-2.17 0-4.207-.576-5.963-1.584A6.062 6.062 0 016 18.719m12 0a5.971 5.971 0 00-.941-3.197m0 0A5.995 5.995 0 0012 12.75a5.995 5.995 0 00-5.058 2.772m0 0a3 3 0 00-4.681 2.72 8.986 8.986 0 003.74.477m.94-3.197a5.971 5.971 0 00-.94 3.197M15 6.75a3 3 0 11-6 0 3 3 0 016 0zm6 3a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0zm-13.5 0a2.25 2.25 0 11-4.5 0 2.25 2.25 0 014.5 0z" />
-                </svg>
-                <p className="text-navy font-display font-bold text-lg mb-2">No study groups found</p>
-                <p className="text-slate mb-4">
-                  {searchQuery || filterLevel ? "Try adjusting your filters" : "Be the first to create one!"}
+              <div className="bg-[#0B0B0B] text-white border-2 border-[#070707] p-10 text-center space-y-3">
+                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E0B434]">No Groups</span>
+                <p className="font-display font-bold text-xl">No study groups found</p>
+                <p className="text-sm text-white/60">
+                  {searchQuery || filterLevel ? "Try adjusting your search or level filter." : "Be the first to start one for your course."}
                 </p>
                 <button
+                  type="button"
                   onClick={() => {
                     resetForm();
                     setView("create");
                   }}
-                  className="bg-lime border-[3px] border-navy press-3 press-navy px-6 py-3 rounded-2xl font-display text-navy transition-all"
+                  className={`${TACTILE_CRIMSON} px-5 py-2.5 text-xs font-bold mt-2`}
                 >
                   + Create Study Group
                 </button>
@@ -2202,12 +2208,14 @@ export default function StudyGroupFinderPage() {
         {view === "my-groups" && (
           <div className="space-y-6">
             {myGroups.length === 0 ? (
-              <div className="bg-snow border-[3px] border-navy/10 rounded-3xl p-12 text-center">
-                <p className="text-navy font-display font-bold text-lg mb-2">You haven&apos;t joined any groups yet</p>
-                <p className="text-slate mb-4">Browse available groups or create your own!</p>
+              <div className="bg-[#0B0B0B] text-white border-2 border-[#070707] p-10 text-center space-y-3">
+                <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#8E74D1]">My Groups</span>
+                <p className="font-display font-bold text-xl">You haven&apos;t joined any groups yet</p>
+                <p className="text-sm text-white/60">Browse open groups or create your own.</p>
                 <button
+                  type="button"
                   onClick={() => setView("browse")}
-                  className="bg-transparent border-[3px] border-navy px-6 py-3 rounded-xl font-display text-navy hover:bg-navy hover:text-lime hover:border-lime transition-all"
+                  className={`${TACTILE_DARK} px-5 py-2.5 text-xs font-bold mt-2 border border-white/25`}
                 >
                   Browse Groups
                 </button>
@@ -2228,11 +2236,10 @@ export default function StudyGroupFinderPage() {
         {/* ─── CREATE VIEW ──── */}
         {view === "create" && renderCreateForm()}
 
-        {/* Privacy/info note */}
-        <div className="mt-12 bg-ghost border-[3px] border-navy/10 rounded-2xl p-4 text-center text-xs text-slate">
-          Public study groups are visible to all logged-in students. Private groups are hidden and invite-only.
-          Your name and matric number are shared with group members.
-          Data refreshes every 30 seconds.
+        {/* Privacy note */}
+        <div className="mt-10 bg-white border border-black/15 p-3.5 text-center font-mono text-[10px] text-black/50 uppercase tracking-wider">
+          Public groups are visible to all students · Private groups are invite-only · Refreshes every 30s
+        </div>
         </div>
       </main>
     </div>

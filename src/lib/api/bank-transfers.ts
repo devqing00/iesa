@@ -28,6 +28,7 @@ export interface BankTransfer {
   paymentId: string;
   paymentTitle: string;
   sessionId: string;
+  sessionName?: string;
   bankAccountId: string;
   bankAccountName: string;
   bankAccountBank: string;
@@ -153,9 +154,9 @@ export async function checkTransactionReference(reference: string): Promise<{ ex
 // ─── Transfer Status Helpers ───────────────────────────────────
 
 export const TRANSFER_STATUS_STYLES = {
-  pending: { bg: 'bg-sunny-light', text: 'text-navy', dot: 'bg-sunny', label: 'Pending Review' },
-  approved: { bg: 'bg-teal-light', text: 'text-navy', dot: 'bg-teal', label: 'Approved' },
-  rejected: { bg: 'bg-coral-light', text: 'text-navy', dot: 'bg-coral', label: 'Rejected' },
+  pending: { bg: 'bg-[#FBF6E6] border border-[#E0B434]', text: 'text-[#6E5409]', dot: 'bg-[#E0B434]', label: 'Pending Review' },
+  approved: { bg: 'bg-[#ECF6F4] border border-[#3EA898]', text: 'text-[#15574D]', dot: 'bg-[#3EA898]', label: 'Approved' },
+  rejected: { bg: 'bg-[#FFF1F2] border border-[#F02B42]', text: 'text-[#B81D30]', dot: 'bg-[#F02B42]', label: 'Rejected' },
 } as const;
 
 /** Nigerian banks for the sender bank dropdown */

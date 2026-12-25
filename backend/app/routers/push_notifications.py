@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlparse
 
 from bson import ObjectId
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
 
 from app.core.security import get_current_user
@@ -306,8 +306,8 @@ async def get_vapid_public_key():
     """Return the VAPID public key so the frontend can subscribe."""
     _load_vapid()
     if not _VAPID_PUBLIC_KEY:
-        raise HTTPException(status_code=503, detail="Push notifications are not configured")
-    return {"publicKey": _VAPID_PUBLIC_KEY}
+        return {"enabled": False, "publicKey": None}
+    return {"enabled": True, "publicKey": _VAPID_PUBLIC_KEY}
 
 
 @router.get("/vapid-status")
@@ -408,10 +408,12 @@ async def list_subscriptions(
 
 @router.post("/test/send-by-email")
 async def send_push_test_by_email(
+    request: Request,
     payload: PushTestByEmailRequest,
-    _: dict = Depends(require_permission("announcement:create")),
+    admin: dict = Depends(require_permission("announcement:create")),
 ):
     """Admin utility: send a test push notification to a user resolved by email."""
+    from app.core.audit import AuditLogger
     db = get_database()
 
     email = payload.email.strip().lower()
@@ -439,6 +441,16 @@ async def send_push_test_by_email(
         body=payload.body,
         url=payload.url,
         tag=payload.tag,
+    )
+
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=admin,
+        action=AuditLogger.PUSH_TEST_SENT,
+        resource_type="push",
+        resource_id=user_id,
+        resource_label=email,
+        details={"targetEmail": email, "attempted": stats.get("attempted", 0), "sent": stats.get("sent", 0), "failed": stats.get("failed", 0)},
     )
 
     return {

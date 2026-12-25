@@ -1,32 +1,19 @@
 """
-PDF Report Generator for Paid Students
+PDF Report Generator for Paid Students — Swiss-Brutalist Landscape A4
 
-Generates a tabular PDF report listing all students who have paid a specific due,
-with payment details, method, and reference.
-
-NOTE: Heavy imports (reportlab) are lazy-loaded.
+Uses bundled static TTF fonts via pdf_theme (Bricolage Grotesque, DM Sans, JetBrains Mono,
+Noto Sans native ₦ glyph) and sharp white-boxed logo badge on Obsidian #070707 masthead.
 """
 
 from io import BytesIO
 from datetime import datetime
 from typing import List, Optional
-import os
 
-
-_LOGO_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-    "public", "assets", "images", "logo.png"
-)
+from . import pdf_theme as T
 
 
 class PaidStudentsReportGenerator:
-    """Generate PDF report of paid students"""
-
-    NAVY = "#0F0F2D"
-    LIME = "#C8F31D"
-    TEAL = "#4CA868"
-    GHOST = "#F8F8FC"
-    CORAL = "#E06050"
+    """Generate pixel-perfect Swiss-Brutalist paid students roster PDF."""
 
     def __init__(self):
         from reportlab.lib.pagesizes import A4, landscape
@@ -40,138 +27,169 @@ class PaidStudentsReportGenerator:
         payment_category: str,
         rows: List[dict],
         generated_at: Optional[datetime] = None,
+        session_name: Optional[str] = None,
     ) -> BytesIO:
-        """Generate a PDF report with a table of paid students."""
         from reportlab.lib.units import inch
         from reportlab.lib import colors
         from reportlab.pdfgen import canvas
-        from reportlab.lib.utils import ImageReader
+
+        T.ensure_fonts()
+        disp_bold = T.font_name(T.DISPLAY_BOLD)
+        body_reg = T.font_name(T.BODY_REG)
+        body_bold = T.font_name(T.BODY_BOLD)
+        mono_reg = T.font_name(T.MONO_REG)
+        mono_bold = T.font_name(T.MONO_BOLD)
+        naira_bold = T.font_name(T.NAIRA_BOLD)
 
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=self.pagesize)
-        pdf.setTitle(f"Paid Students - {payment_title}")
+        T.set_pdf_metadata(
+            pdf,
+            title=f"IESAUI Paid Roster - {payment_title}",
+            subject=(
+                f"Paid Students Roster | {payment_title}"
+                + (f" | Session {session_name}" if session_name else "")
+                + f" | {len(rows)} Paid"
+            ),
+            keywords=", ".join(filter(None, [
+                "IESAUI", "University of Ibadan", "IPE", "Treasury", "Paid Roster",
+                str(payment_category or "Dues"), str(session_name or ""), str(payment_title),
+            ])),
+        )
 
-        W = self.width
-        H = self.height
-        margin = 0.6 * inch
+        W, H = self.width, self.height
+        margin = 0.48 * inch
         gen_time = generated_at or datetime.now()
+        total_collected = float(payment_amount or 0) * len(rows)
 
-        def draw_header(page_num: int = 1):
-            """Draw page header."""
-            # Background
-            pdf.setFillColor(colors.HexColor(self.GHOST))
+        def draw_header(page_num: int = 1) -> float:
+            pdf.setFillColor(colors.HexColor(T.PAPER))
             pdf.rect(0, 0, W, H, fill=True, stroke=False)
 
-            # Header band
-            header_h = 55
-            pdf.setFillColor(colors.HexColor(self.NAVY))
-            pdf.roundRect(margin, H - margin - header_h, W - 2 * margin, header_h, 10, fill=True, stroke=False)
+            bar_h = 6
+            T.draw_signal_bar(pdf, 0, H - bar_h, W, bar_h)
 
-            # Logo
-            try:
-                if os.path.exists(_LOGO_PATH):
-                    logo = ImageReader(_LOGO_PATH)
-                    pdf.drawImage(logo, margin + 10, H - margin - header_h + 8, width=38, height=38, mask="auto")
-            except Exception:
-                pass
+            header_h = 68
+            hb = H - bar_h - header_h
+            pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+            pdf.rect(0, hb, W, header_h, fill=True, stroke=False)
+            pdf.setFillColor(colors.HexColor(T.LIME))
+            pdf.rect(0, hb, W, 2.2, fill=True, stroke=False)
 
-            # Title
+            logo_size = 42
+            T.draw_logo_badge(pdf, margin, hb + (header_h - logo_size) / 2.0 + 1, logo_size, pad=4, border_color=T.WHITE, border_width=1.4)
+            tx = margin + logo_size + 14
+
             pdf.setFillColor(colors.white)
-            pdf.setFont("Helvetica-Bold", 16)
-            pdf.drawString(margin + 55, H - margin - 25, f"PAYMENT REPORT: {payment_title}")
+            T.draw_tracked_text(pdf, tx, hb + 35, f"Paid Roster: {str(payment_title)[:40]}", disp_bold, 19, char_space=-0.5)
 
-            pdf.setFont("Helvetica", 9)
-            amount_str = f"₦{payment_amount:,.2f}" if payment_amount else ""
-            sub = f"{payment_category}  •  {amount_str}  •  {len(rows)} student{'s' if len(rows) != 1 else ''} paid"
-            pdf.drawString(margin + 55, H - margin - 42, sub)
+            parts = [str(payment_category or "Dues").upper()]
+            if session_name:
+                parts.append(f"SESSION {session_name}")
+            parts.append(T.fmt_currency_body(payment_amount or 0, 2))
+            parts.append(f"{len(rows)} PAID")
+            if total_collected > 0:
+                parts.append(f"TOTAL {T.fmt_currency_body(total_collected, 2)}")
+            pdf.setFillColor(colors.HexColor("#A1A1AA"))
+            sub_str = "  ·  ".join(parts)
+            sub_font = naira_bold if "₦" in sub_str else mono_bold
+            pdf.setFont(sub_font, 7.2)
+            pdf.drawString(tx, hb + 17, sub_str)
 
-            # Date + page
-            pdf.drawRightString(W - margin - 10, H - margin - 25, f"Generated: {gen_time.strftime('%B %d, %Y')}")
-            pdf.drawRightString(W - margin - 10, H - margin - 42, f"Page {page_num}")
+            # Right stamp
+            pdf.setFillColor(colors.HexColor(T.LIME))
+            T.draw_tracked_text(pdf, W - margin, hb + 37, f"PAGE {page_num}", mono_bold, 8.0, char_space=0.9, align="right")
+            pdf.setFillColor(colors.HexColor("#A1A1AA"))
+            T.draw_tracked_text(pdf, W - margin, hb + 20, f"GENERATED {gen_time.strftime('%d %b %Y').upper()}", mono_reg, 6.6, char_space=0.55, align="right")
+            return hb - 16
 
-            return H - margin - header_h - 20
-
-        # ── TABLE ──
         columns = [
-            ("S/N", 30),
-            ("Name", 140),
-            ("Matric No.", 90),
-            ("Level", 45),
-            ("Method", 80),
-            ("Reference", 120),
-            ("Paid At", 120),
+            ("S/N", 34),
+            ("STUDENT NAME", 156),
+            ("MATRIC NO.", 88),
+            ("LEVEL", 46),
+            ("METHOD", 86),
+            ("REFERENCE", 136),
+            ("PAID AT", 110),
         ]
-        total_col_w = sum(c[1] for c in columns)
-        # Scale columns to fill available width
         available_w = W - 2 * margin
-        scale = available_w / total_col_w
-        columns = [(name, int(w * scale)) for name, w in columns]
+        scale = available_w / sum(c[1] for c in columns)
+        columns = [(name, w * scale) for name, w in columns]
 
-        row_h = 18
-        header_row_h = 22
+        row_h = 20
+        header_row_h = 24
 
         def draw_table_header(y: float) -> float:
-            """Draw the table header row."""
             x = margin
-            pdf.setFillColor(colors.HexColor(self.LIME))
-            pdf.roundRect(margin, y - header_row_h, available_w, header_row_h, 4, fill=True, stroke=False)
-            pdf.setFillColor(colors.HexColor(self.NAVY))
-            pdf.setFont("Helvetica-Bold", 8)
+            pdf.setFillColor(colors.HexColor(T.CHARCOAL))
+            pdf.rect(margin, y - header_row_h, available_w, header_row_h, fill=True, stroke=False)
+            pdf.setFillColor(colors.HexColor(T.LIME))
+            pdf.rect(margin, y - header_row_h, available_w, 1.8, fill=True, stroke=False)
+            pdf.setFillColor(colors.white)
             for col_name, col_w in columns:
-                pdf.drawString(x + 4, y - header_row_h + 7, col_name)
+                T.draw_tracked_text(pdf, x + 6, y - header_row_h + 8.5, col_name, mono_bold, 6.8, char_space=0.65)
                 x += col_w
             return y - header_row_h
 
+        def draw_footer():
+            pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+            pdf.setLineWidth(1.0)
+            pdf.line(margin, margin - 1, W - margin, margin - 1)
+            pdf.setFillColor(colors.HexColor(T.MUTED))
+            T.draw_tracked_text(pdf, margin, margin - 12, "iesaui® · INDUSTRIAL & PRODUCTION ENGINEERING · UNIVERSITY OF IBADAN", mono_reg, 6.2, char_space=0.5)
+            T.draw_tracked_text(pdf, W - margin, margin - 12, "CONFIDENTIAL · ADMIN TREASURY COPY", mono_bold, 6.2, char_space=0.5, align="right")
+
+        def draw_page_watermark():
+            # Low-opacity seal centered behind the roster rows on every page
+            T.draw_watermark_logo(pdf, W / 2.0, (margin + H - 74) / 2.0, size=230, angle=0)
+
         page_num = 1
-        table_top = draw_header(page_num)
-        y = draw_table_header(table_top)
+        y = draw_table_header(draw_header(page_num))
+        table_top_y = y + header_row_h
 
         for i, row in enumerate(rows):
-            if y - row_h < margin + 20:
-                # New page
+            if y - row_h < margin + 14:
+                draw_page_watermark()
+                pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+                pdf.setLineWidth(1.2)
+                pdf.rect(margin, y, available_w, table_top_y - y, fill=False, stroke=True)
+                draw_footer()
                 pdf.showPage()
                 page_num += 1
-                table_top = draw_header(page_num)
-                y = draw_table_header(table_top)
+                y = draw_table_header(draw_header(page_num))
+                table_top_y = y + header_row_h
 
-            # Alternating row colors
-            if i % 2 == 0:
-                pdf.setFillColor(colors.white)
-            else:
-                pdf.setFillColor(colors.HexColor("#F0F0F8"))
+            pdf.setFillColor(colors.white if i % 2 == 0 else colors.HexColor("#F5F5F5"))
             pdf.rect(margin, y - row_h, available_w, row_h, fill=True, stroke=False)
+            pdf.setStrokeColor(colors.HexColor(T.SOFT_LINE))
+            pdf.setLineWidth(0.5)
+            pdf.line(margin, y - row_h, margin + available_w, y - row_h)
 
-            # Cell content
-            pdf.setFillColor(colors.HexColor(self.NAVY))
-            pdf.setFont("Helvetica", 7.5)
             x = margin
-
             cells = [
-                str(i + 1),
-                row.get("name") or "N/A",
-                row.get("matricNumber") or "N/A",
-                row.get("level") or "N/A",
-                row.get("method") or "",
-                (row.get("reference") or "")[:20],
-                self._format_date(row.get("paidAt")),
+                (str(i + 1), mono_reg),
+                (row.get("name") or "N/A", body_bold),
+                (row.get("matricNumber") or "N/A", mono_reg),
+                (row.get("level") or "N/A", mono_bold),
+                (row.get("method") or "", body_reg),
+                ((row.get("reference") or "")[:24], mono_reg),
+                (self._format_date(row.get("paidAt")), mono_reg),
             ]
-
-            for (_, col_w), cell_text in zip(columns, cells):
-                cell_text = str(cell_text) if cell_text is not None else ""
-                # Truncate if too wide
-                max_chars = int(col_w / 4.5)
-                display = cell_text[:max_chars] + "…" if len(cell_text) > max_chars else cell_text
-                pdf.drawString(x + 4, y - row_h + 5, display)
+            pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+            for (_, col_w), (cell_text, cf) in zip(columns, cells):
+                text = str(cell_text or "")
+                max_chars = max(int(col_w / 4.4), 6)
+                display = (text[:max_chars] + "...") if len(text) > max_chars else text
+                pdf.setFont(cf, 7.2)
+                pdf.drawString(x + 6, y - row_h + 6.5, display)
                 x += col_w
-
             y -= row_h
 
-        # ── FOOTER ──
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.setFont("Helvetica", 7)
-        pdf.drawString(margin, margin - 5, "Industrial Engineering Students' Association (IESA) • University of Ibadan")
-        pdf.drawRightString(W - margin, margin - 5, "Confidential — For Admin Use Only")
-
+        draw_page_watermark()
+        pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+        pdf.setLineWidth(1.2)
+        pdf.rect(margin, y, available_w, table_top_y - y, fill=False, stroke=True)
+        draw_footer()
         pdf.save()
         buffer.seek(0)
         return buffer
@@ -186,7 +204,7 @@ class PaidStudentsReportGenerator:
             except Exception:
                 return dt[:19]
         if hasattr(dt, "strftime"):
-            return dt.strftime("%b %d, %Y %H:%M")
+            return dt.strftime("%d %b %Y %H:%M")
         return str(dt)[:19]
 
 
@@ -198,15 +216,12 @@ def generate_paid_students_pdf(
     payment_amount: float,
     payment_category: str,
     rows: List[dict],
+    session_name: Optional[str] = None,
 ) -> BytesIO:
-    """Generate a paid students PDF report (lazy singleton)."""
     global _generator
     if _generator is None:
         _generator = PaidStudentsReportGenerator()
-
     return _generator.generate_report(
-        payment_title=payment_title,
-        payment_amount=payment_amount,
-        payment_category=payment_category,
-        rows=rows,
+        payment_title=payment_title, payment_amount=payment_amount,
+        payment_category=payment_category, rows=rows, session_name=session_name,
     )

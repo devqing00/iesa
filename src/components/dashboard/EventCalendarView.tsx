@@ -13,6 +13,7 @@ import { Calendar, dateFnsLocalizer, View } from "react-big-calendar";
 import { format, parse, startOfWeek, getDay, addMonths, addWeeks, subMonths, subWeeks } from "date-fns";
 import { enUS } from "date-fns/locale";
 import "react-big-calendar/lib/css/react-big-calendar.css";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 
 /* ─── Types ─────────────────────────────────── */
 
@@ -269,7 +270,7 @@ export default function EventCalendarView() {
 
           {loading ? (
             <div className="flex items-center justify-center h-[520px]">
-              <div className="w-10 h-10 border-[3px] border-navy border-t-lime rounded-full animate-spin" />
+              <GearSpinner size={34} className="text-navy" label="Loading calendar" />
             </div>
           ) : (
             <div className="p-4 calendar-wrapper">

@@ -11,12 +11,12 @@ All primary auth (login, register, password reset, email verification) is
 handled client-side via the Firebase SDK.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status, Request, Query
+from fastapi import APIRouter, HTTPException, Depends, status, Request, Query, Body
 from datetime import datetime, timezone
 from bson import ObjectId
 import os
 import logging
-from typing import Optional
+from typing import Optional, Literal
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from jose import JWTError, ExpiredSignatureError
@@ -26,6 +26,7 @@ from app.core.auth import (
     create_verification_token,
     decode_verification_token,
     RegisterProfileRequest,
+    fb_auth,
 )
 from app.core.security import get_current_user
 from app.core.email import send_verification_email, send_welcome_email
@@ -192,7 +193,8 @@ async def register_profile(request: Request, data: RegisterProfileRequest):
     # 1. Verify token
     try:
         decoded = await verify_firebase_token(data.firebaseIdToken)
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"[AUTH] register-profile token verification failed: {exc}")
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Firebase ID token")
 
     firebase_uid = decoded.get("uid") or decoded.get("user_id")
@@ -249,6 +251,21 @@ async def register_profile(request: Request, data: RegisterProfileRequest):
             raise HTTPException(status_code=400, detail="Invalid date of birth format. Use YYYY-MM-DD.")
 
     auth_provider = decoded.get("firebase", {}).get("sign_in_provider")
+    is_alumni_track = str(data.level or "").strip().lower() == "alumni"
+
+    if is_alumni_track and not data.graduationYear:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Graduation year is required for UI IPE Alumni accounts.",
+        )
+
+    def _clean_url(val: Optional[str]) -> Optional[str]:
+        if not val or not val.strip():
+            return None
+        cleaned = val.strip()
+        if not cleaned.startswith(("https://", "http://")):
+            cleaned = f"https://{cleaned}"
+        return cleaned
 
     user_doc = {
         "firebaseUid": firebase_uid,
@@ -257,8 +274,18 @@ async def register_profile(request: Request, data: RegisterProfileRequest):
         "lastName": data.lastName,
         "matricNumber": data.matricNumber,
         "phone": data.phone,
-        "currentLevel": data.level,
+        "currentLevel": "Alumni" if is_alumni_track else data.level,
         "admissionYear": data.admissionYear,
+        "graduationYear": data.graduationYear if is_alumni_track else None,
+        "currentCompany": data.currentCompany.strip() if data.currentCompany else None,
+        "currentRole": data.currentRole.strip() if data.currentRole else None,
+        "industry": data.industry.strip() if data.industry else None,
+        "location": data.location.strip() if data.location else None,
+        "linkedinUrl": _clean_url(data.linkedinUrl),
+        "alumniVerificationStatus": "pending" if is_alumni_track else None,
+        "showEmailInDirectory": False,
+        "monthlyMentorshipCap": 4,
+        "showOnDonorRoll": True,
         "department": data.department or "Industrial Engineering",
         "gender": data.gender,
         "isExternalStudent": (data.department or "Industrial Engineering") != "Industrial Engineering",
@@ -275,7 +302,10 @@ async def register_profile(request: Request, data: RegisterProfileRequest):
         "notificationChannelPreference": "both",
         "emailVerified": decoded.get("email_verified", False),
         "authProvider": auth_provider,
-        "hasCompletedOnboarding": False,
+        "hasCompletedOnboarding": bool(data.currentRole and data.currentCompany) if is_alumni_track else False,
+        "primaryVerificationLastSentAt": now if auth_provider == "password" else None,
+        "primaryVerificationWindowStartAt": now if auth_provider == "password" else None,
+        "primaryVerificationWindowCount": 1 if auth_provider == "password" else 0,
         "isActive": True,
         "createdAt": now,
         "updatedAt": now,
@@ -284,21 +314,58 @@ async def register_profile(request: Request, data: RegisterProfileRequest):
     result = await users.insert_one(user_doc)
     user_id = str(result.inserted_id)
 
-    # Auto-enroll in active session
-    await _auto_enroll(db, user_id, data.level)
+    # Auto-enroll undergraduates in active session (skip for returning Alumni)
+    if not is_alumni_track:
+        await _auto_enroll(db, user_id, data.level)
+    else:
+        # Notify Alumni Relations / Admin leads of new graduate awaiting verification
+        try:
+            from app.routers.notifications import create_bulk_notifications
+            active_session = await db.sessions.find_one({"isActive": True})
+            reviewer_ids: list[str] = []
+            admins = await users.find(
+                {"role": "admin", "isActive": {"$ne": False}}, {"_id": 1}
+            ).to_list(length=50)
+            reviewer_ids.extend(str(a["_id"]) for a in admins)
+            if active_session:
+                roles_cursor = db.roles.find({
+                    "sessionId": str(active_session["_id"]),
+                    "position": {"$in": ["team_head_alumni_relations", "team_alumni_relations_member"]},
+                    "isActive": True,
+                }, {"userId": 1})
+                async for r in roles_cursor:
+                    if r.get("userId"):
+                        reviewer_ids.append(str(r["userId"]))
+            unique_reviewers = list(dict.fromkeys(reviewer_ids))
+            if unique_reviewers:
+                await create_bulk_notifications(
+                    user_ids=unique_reviewers,
+                    type="admin_alumni",
+                    title=f"New Alumni Verification Request · Class of {data.graduationYear}",
+                    message=f"{data.firstName} {data.lastName} registered as UI IPE Alumni and is awaiting verification.",
+                    link="/admin/alumni",
+                    related_id=user_id,
+                    scope="admin",
+                )
+        except Exception:
+            logger.warning("Failed to notify Alumni Relations of pending signup", exc_info=True)
 
-    # Send welcome email asynchronously (non-blocking)
+    # Send ecosystem-aware welcome email asynchronously (non-blocking)
     frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-    dashboard_url = f"{frontend_url}/dashboard"
-    student_name = f"{data.firstName} {data.lastName}".strip() or "Student"
+    dashboard_url = f"{frontend_url}/alumni/dashboard" if is_alumni_track else f"{frontend_url}/dashboard"
+    member_name = f"{data.firstName} {data.lastName}".strip() or ("Graduate" if is_alumni_track else "Student")
     fire_and_forget(
         send_welcome_email(
             to=email,
-            name=student_name,
+            name=member_name,
             dashboard_url=dashboard_url,
             student_level=str(data.level) if data.level is not None else None,
             matric_number=data.matricNumber,
             department=data.department or "Industrial Engineering",
+            ecosystem="alumni" if is_alumni_track else "student",
+            graduation_year=data.graduationYear if is_alumni_track else None,
+            current_role=data.currentRole.strip() if data.currentRole else None,
+            current_company=data.currentCompany.strip() if data.currentCompany else None,
         )
     )
 
@@ -361,13 +428,184 @@ async def verify_secondary_email(token: str):
 
 
 # ──────────────────────────────────────────────
-# RESEND VERIFICATION (secondary email only)
+# EMAIL VERIFICATION (PRIMARY & SECONDARY)
 # ──────────────────────────────────────────────
+
+@router.get("/verify-email")
+async def verify_primary_email(token: str):
+    """
+    Verify user's primary email address via signed token and sync both
+    MongoDB (`emailVerified=True`) and Firebase Auth (`email_verified=True`).
+    """
+    db = get_database()
+    users = db["users"]
+
+    try:
+        payload = decode_verification_token(token, expected_type="primary_email_verification")
+        user_id = payload.get("sub")
+        email = payload.get("email")
+
+        if not user_id or not email or not ObjectId.is_valid(user_id):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid verification token")
+
+        user_doc = await users.find_one({"_id": ObjectId(user_id)})
+        if not user_doc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+
+        if str(user_doc.get("email") or "").lower() != str(email).lower():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Primary email has changed since this link was generated.",
+            )
+
+        already = bool(user_doc.get("emailVerified"))
+        if not already:
+            await users.update_one(
+                {"_id": ObjectId(user_id)},
+                {"$set": {"emailVerified": True, "updatedAt": datetime.now(timezone.utc)}},
+            )
+
+        if user_doc.get("firebaseUid"):
+            try:
+                import asyncio
+                loop = asyncio.get_running_loop()
+                await loop.run_in_executor(
+                    None,
+                    lambda: fb_auth.update_user(user_doc["firebaseUid"], email_verified=True),
+                )
+            except Exception as fb_err:
+                logger.warning(f"Non-fatal Firebase email_verified sync failed: {fb_err}")
+
+        is_alumni_user = str(user_doc.get("currentLevel") or "").strip().lower() == "alumni"
+        return {
+            "message": "Primary email verified successfully" if not already else "Primary email is already verified",
+            "alreadyVerified": already,
+            "ecosystem": "alumni" if is_alumni_user else "student",
+        }
+    except ExpiredSignatureError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Verification link expired.")
+    except JWTError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=safe_detail("Invalid token", e))
+
+
+@router.post("/sync-email-verified")
+async def sync_email_verified_status(user: dict = Depends(get_current_user)):
+    """Check Firebase Auth live status and sync `emailVerified` into MongoDB."""
+    db = get_database()
+    users = db["users"]
+    user_doc = await users.find_one({"_id": ObjectId(user["_id"])})
+    if not user_doc:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    verified = bool(user_doc.get("emailVerified"))
+    fb_uid = user_doc.get("firebaseUid")
+    if fb_uid and not verified:
+        try:
+            import asyncio
+            loop = asyncio.get_running_loop()
+            fb_record = await loop.run_in_executor(None, lambda: fb_auth.get_user(fb_uid))
+            if getattr(fb_record, "email_verified", False):
+                verified = True
+                await users.update_one(
+                    {"_id": user_doc["_id"]},
+                    {"$set": {"emailVerified": True, "updatedAt": datetime.now(timezone.utc)}},
+                )
+        except Exception as err:
+            logger.warning(f"Failed live Firebase verification check: {err}")
+
+    return {"emailVerified": verified}
+
+
+RESEND_DAILY_CAP = 6
+
+
+def _as_utc_dt(value: object) -> Optional[datetime]:
+    if not isinstance(value, datetime):
+        return None
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+
+
+def _cooldown_for_attempt(attempt_count: int) -> int:
+    """Progressive resend cooldown in seconds: 60s -> 120s -> 300s."""
+    if attempt_count <= 1:
+        return 60
+    if attempt_count == 2:
+        return 120
+    return 300
+
+
+def check_verification_resend_allowed(user_doc: dict, target: Literal["primary", "secondary"]) -> int:
+    """
+    Validate per-user minimum resend interval & 24-hour cap for primary or secondary
+    email verification dispatches. Returns the cooldown seconds to apply after this send.
+    """
+    prefix = "primaryVerification" if target == "primary" else "secondaryVerification"
+    now = datetime.now(timezone.utc)
+
+    window_start = _as_utc_dt(user_doc.get(f"{prefix}WindowStartAt"))
+    window_count = int(user_doc.get(f"{prefix}WindowCount") or 0)
+    if not window_start or (now - window_start).total_seconds() >= 86400:
+        window_count = 0
+
+    if window_count >= RESEND_DAILY_CAP:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Daily verification email limit reached (6 per 24 hours). Please try again tomorrow.",
+            headers={"Retry-After": "3600"},
+        )
+
+    last_sent = _as_utc_dt(user_doc.get(f"{prefix}LastSentAt"))
+    if last_sent:
+        required_wait = _cooldown_for_attempt(max(1, window_count))
+        elapsed = (now - last_sent).total_seconds()
+        if elapsed < required_wait:
+            remaining = max(1, int(round(required_wait - elapsed)))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=f"Please wait {remaining}s before requesting another verification email.",
+                headers={"Retry-After": str(remaining)},
+            )
+
+    return _cooldown_for_attempt(window_count + 1)
+
+
+async def record_verification_resend(users_col, user_id: str, user_doc: dict, target: Literal["primary", "secondary"]) -> int:
+    """Persist resend timestamp + rolling 24-hour count and return next cooldown in seconds."""
+    prefix = "primaryVerification" if target == "primary" else "secondaryVerification"
+    now = datetime.now(timezone.utc)
+    window_start = _as_utc_dt(user_doc.get(f"{prefix}WindowStartAt"))
+    if not window_start or (now - window_start).total_seconds() >= 86400:
+        new_start = now
+        new_count = 1
+    else:
+        new_start = window_start
+        new_count = int(user_doc.get(f"{prefix}WindowCount") or 0) + 1
+
+    await users_col.update_one(
+        {"_id": ObjectId(user_id)},
+        {
+            "$set": {
+                f"{prefix}LastSentAt": now,
+                f"{prefix}WindowStartAt": new_start,
+                f"{prefix}WindowCount": new_count,
+                "updatedAt": now,
+            }
+        },
+    )
+    return _cooldown_for_attempt(new_count)
+
 
 @router.post("/resend-verification")
 @limiter.limit("3/minute")
-async def resend_verification(request: Request, user: dict = Depends(get_current_user)):
-    """Resend secondary email verification for the current user."""
+async def resend_verification(
+    request: Request,
+    target: Optional[Literal["primary", "secondary"]] = Body(None, embed=True),
+    user: dict = Depends(get_current_user),
+):
+    """
+    Resend primary (default when unverified or requested) or secondary email
+    verification dispatch with per-user interval cooldowns and daily anti-abuse caps.
+    """
     db = get_database()
     users = db["users"]
 
@@ -375,31 +613,82 @@ async def resend_verification(request: Request, user: dict = Depends(get_current
     if not user_doc:
         raise HTTPException(status_code=404, detail="User not found")
 
+    user_id = str(user_doc["_id"])
+    eco = "alumni" if str(user_doc.get("currentLevel") or "").strip().lower() == "alumni" else "student"
+    name = f"{user_doc.get('firstName', '')} {user_doc.get('lastName', '')}".strip() or ("Graduate" if eco == "alumni" else "Student")
+    frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
+
+    # Decide primary vs secondary cleanly
+    resolved_target = target
+    if not resolved_target:
+        resolved_target = "primary" if not user_doc.get("emailVerified") else "secondary"
+
+    if resolved_target == "primary":
+        primary_email = user_doc.get("email")
+        if not primary_email:
+            raise HTTPException(status_code=400, detail="No primary email set")
+        if user_doc.get("emailVerified"):
+            return {"message": "Primary email is already verified.", "emailVerified": True}
+        check_verification_resend_allowed(user_doc, "primary")
+        token, _ = create_verification_token(user_id, primary_email, "primary_email_verification")
+        url = f"{frontend_url}/verify-email?token={token}"
+        email_sent = await send_verification_email(
+            to=primary_email,
+            name=name,
+            verification_url=url,
+            ecosystem=eco,
+            is_secondary=False,
+        )
+        cooldown = await record_verification_resend(users, user_id, user_doc, "primary")
+        if not email_sent:
+            logger.warning(f"Primary email delivery failed for {primary_email}. URL: {url}")
+            return {
+                "message": "Verification email queued.",
+                "cooldownSeconds": cooldown,
+                "retryAfterSeconds": cooldown,
+            }
+        return {
+            "message": f"Verification email sent to {primary_email}. Check your inbox.",
+            "cooldownSeconds": cooldown,
+            "retryAfterSeconds": cooldown,
+        }
+
     secondary = user_doc.get("secondaryEmail")
     if not secondary:
         raise HTTPException(status_code=400, detail="No secondary email set")
-
     if user_doc.get("secondaryEmailVerified"):
         return {"message": "Secondary email is already verified"}
 
-    user_id = str(user_doc["_id"])
-    name = f"{user_doc.get('firstName', '')} {user_doc.get('lastName', '')}".strip() or "Student"
-
+    check_verification_resend_allowed(user_doc, "secondary")
     try:
-        frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
         token, _ = create_verification_token(user_id, secondary, "secondary_email_verification")
         url = f"{frontend_url}/verify-secondary-email?token={token}"
-        email_sent = await send_verification_email(to=secondary, name=name, verification_url=url)
+        email_sent = await send_verification_email(
+            to=secondary,
+            name=name,
+            verification_url=url,
+            ecosystem=eco,
+            is_secondary=True,
+        )
+        cooldown = await record_verification_resend(users, user_id, user_doc, "secondary")
         if not email_sent:
             logger.warning(f"Email delivery failed for {secondary}. URL: {url}")
-            return {"message": "Verification email queued."}
+            return {
+                "message": "Verification email queued.",
+                "cooldownSeconds": cooldown,
+                "retryAfterSeconds": cooldown,
+            }
     except HTTPException:
         raise
     except Exception as e:
         logger.error(f"Failed to resend verification: {e}")
         raise HTTPException(status_code=500, detail="Failed to send verification email.")
 
-    return {"message": "Verification email sent. Check your inbox."}
+    return {
+        "message": "Verification email sent. Check your inbox.",
+        "cooldownSeconds": cooldown,
+        "retryAfterSeconds": cooldown,
+    }
 
 
 # ──────────────────────────────────────────────

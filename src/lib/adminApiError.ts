@@ -24,7 +24,16 @@ export async function throwApiError(
 
   try {
     const body = await res.json();
-    detail = typeof body?.detail === "string" ? body.detail : "";
+    const nestedMsg =
+      body?.error && typeof body.error === "object" && typeof body.error.message === "string"
+        ? body.error.message
+        : typeof body?.error === "string"
+          ? body.error
+          : "";
+    detail =
+      nestedMsg ||
+      (typeof body?.detail === "string" ? body.detail : "") ||
+      (typeof body?.message === "string" ? body.message : "");
   } catch {
     // body wasn't JSON — ignore
   }

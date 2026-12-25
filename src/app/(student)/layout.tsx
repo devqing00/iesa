@@ -1,13 +1,12 @@
 "use client";
 
-import Sidebar from "@/components/dashboard/Sidebar";
-import MobileNav from "@/components/dashboard/MobileNav";
+import StudentShell from "@/components/student/StudentShell";
 import AutoPushEnrollment from "@/components/dashboard/AutoPushEnrollment";
 import { ContextPopup } from "@/components/dashboard/ContextPopup";
 import FloatingToolPopup from "@/components/ui/FloatingToolPopup";
 import FullScreenLoader from "@/components/ui/FullScreenLoader";
 import { useAuth } from "@/context/AuthContext";
-import { SidebarProvider, useSidebar } from "@/context/SidebarContext";
+import { SidebarProvider } from "@/context/SidebarContext";
 import { DMProvider } from "@/context/DMContext";
 import { FloatingToolProvider } from "@/context/FloatingToolContext";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
@@ -17,27 +16,15 @@ import { isExternalStudent, isRouteAllowedForExternal, isAlumni } from "@/lib/st
 import { buildAuthRedirect, pathWithQuery } from "@/lib/authRedirect";
 
 function DashboardContent({ children }: { children: React.ReactNode }) {
-  const { isExpanded } = useSidebar();
   useSSE();
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <Sidebar />
-      <main
-        id="main-content"
-        className={`min-h-screen relative pb-20 md:pb-0 transition-all duration-300 md:ml-[72px] ${
-          isExpanded ? "lg:ml-[260px]" : ""
-        }`}
-      >
-        {/* Subtle dot pattern */}
-        <div className="absolute inset-0 -z-10 bg-dots opacity-30 pointer-events-none" />
-        <AutoPushEnrollment />
-        <ContextPopup />
-        {children}
-      </main>
-      <MobileNav />
+    <StudentShell>
+      <AutoPushEnrollment />
+      <ContextPopup />
+      {children}
       <FloatingToolPopup />
-    </div>
+    </StudentShell>
   );
 }
 
@@ -74,11 +61,21 @@ function DashboardLayoutInner({
     }
   }, [loading, user, userProfile, pathname, router]);
 
-  if (loading) {
-    return <FullScreenLoader size="sm" label="Loading..." />;
+  if (loading || !user || !userProfile) {
+    return <FullScreenLoader size="sm" ecosystem="student" label="Student Hub" />;
   }
 
-  if (!user) return null;
+  // Prevent any split-second student UI render before redirect completes
+  if (isAlumni(userProfile.currentLevel)) {
+    return <FullScreenLoader size="sm" ecosystem="alumni" label="Alumni Desk" />;
+  }
+
+  if (
+    isExternalStudent(userProfile.department, userProfile.isExternalStudent) &&
+    !isRouteAllowedForExternal(pathname)
+  ) {
+    return <FullScreenLoader size="sm" ecosystem="student" label="Student Overview" />;
+  }
 
   return (
     <SidebarProvider>

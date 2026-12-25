@@ -1,15 +1,32 @@
 "use client";
 
 import { useState, useEffect, useCallback, useRef } from "react";
+import Link from "next/link";
+import {
+  AlertTriangle,
+  Clock,
+  Eye,
+  HelpCircle,
+  Megaphone,
+  Paperclip,
+  Pencil,
+  Pin,
+  Plus,
+  Search,
+  Send,
+  Sparkles,
+  Trash2,
+} from "lucide-react";
 import { mutate } from "swr";
+import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { useSession } from "@/context/SessionContext";
 import { getApiUrl } from "@/lib/api";
-import { toast } from "sonner";
 import Pagination from "@/components/ui/Pagination";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 import { AnnouncementSchema, flattenZodErrors } from "@/lib/schemas";
 import { withAuth, PermissionGate } from "@/lib/withAuth";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { throwApiError, getErrorMessage } from "@/lib/adminApiError";
 import RichTitleEditor from "@/components/admin/RichTitleEditor";
 import RichTextEditor from "@/components/ui/RichTextEditor";
@@ -17,6 +34,20 @@ import AnnouncementAIDraftModal from "@/components/admin/AnnouncementAIDraftModa
 import AnnouncementAttachments from "@/components/admin/AnnouncementAttachments";
 import AnnouncementPreviewModal from "@/components/admin/AnnouncementPreviewModal";
 import { CustomEmailListManager } from "@/components/admin/CustomEmailListManager";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  ADMIN_SELECT,
+  AdminConfirmModal,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 import type { AnnouncementAttachment } from "@/lib/api/types";
 
 /* ─── Types ──────────────────────────────── */
@@ -116,23 +147,24 @@ const AUDIENCE_OPTIONS: { value: TargetAudience; label: string; desc: string }[]
   { value: "team_leads_only", label: "Team Leads Only", desc: "Send only to team leads" },
   { value: "class_rep_and_assistant", label: "Class Reps + Assistants", desc: "Send to class reps and assistant class reps" },
   { value: "specific_students", label: "Specific Students", desc: "Send only to selected students" },
-  { value: "custom_emails", label: "Custom Email List", desc: "Send to a custom list of emails (paste, format & deduplicate)" },
+  { value: "custom_emails", label: "Custom Email List", desc: "Paste, format & deduplicate external/custom emails" },
 ];
 
 const LEVEL_OPTIONS = ["100L", "200L", "300L", "400L", "500L"];
+const ITEMS_PER_PAGE = 8;
 
 /* ─── Helpers ────────────────────────────── */
 
-function priorityPill(priority: string) {
+function priorityStyle(priority: string): string {
   switch (priority) {
     case "urgent":
-      return "bg-coral text-snow";
+      return "border-[#F02B42]/60 bg-[#F02B42] text-white";
     case "high":
-      return "bg-coral-light text-coral";
+      return "border-[#F02B42]/45 bg-[#F02B42]/15 text-[#FF8A96]";
     case "normal":
-      return "bg-lavender-light text-lavender";
+      return "border-[#8E74D1]/45 bg-[#8E74D1]/15 text-[#C4B5FD]";
     default:
-      return "bg-cloud text-slate";
+      return "border-white/15 bg-white/[0.06] text-white/65";
   }
 }
 
@@ -145,7 +177,11 @@ function relativeTime(dateStr: string) {
   if (hrs < 24) return `${hrs}h ago`;
   const days = Math.floor(hrs / 24);
   if (days < 7) return `${days}d ago`;
-  return new Date(dateStr).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+  return new Date(dateStr).toLocaleDateString("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
 }
 
 function stripHtml(html: string) {
@@ -156,16 +192,16 @@ function stripHtml(html: string) {
 function audienceBadge(targetAudience?: TargetAudience): { label: string; className: string } | null {
   if (!targetAudience || targetAudience === "all") return null;
   const map: Record<string, { label: string; className: string }> = {
-    ipe: { label: "IPE Only", className: "bg-lime-light text-navy" },
-    external: { label: "External Only", className: "bg-lavender-light text-lavender" },
-    exco_only: { label: "EXCO Only", className: "bg-coral-light text-coral" },
-    team_leads_only: { label: "Team Leads", className: "bg-teal-light text-teal" },
-    class_rep_and_assistant: { label: "Class Reps + Assist", className: "bg-sunny-light text-navy" },
-    specific_students: { label: "Specific Students", className: "bg-ghost text-navy" },
-    specific_levels: { label: "Specific Levels", className: "bg-cloud text-navy" },
-    custom_emails: { label: "Custom Email List", className: "bg-yellow-100 text-yellow-900 border border-yellow-300" },
+    ipe: { label: "IPE Only", className: "border-[#84CC3D]/40 bg-[#84CC3D]/12 text-[#84CC3D]" },
+    external: { label: "External Only", className: "border-[#8E74D1]/40 bg-[#8E74D1]/12 text-[#C4B5FD]" },
+    exco_only: { label: "EXCO Only", className: "border-[#F02B42]/40 bg-[#F02B42]/12 text-[#FF8A96]" },
+    team_leads_only: { label: "Team Leads", className: "border-[#3EA898]/40 bg-[#3EA898]/12 text-[#7DE2D1]" },
+    class_rep_and_assistant: { label: "Class Reps + Assist", className: "border-[#E0B434]/40 bg-[#E0B434]/12 text-[#F6D570]" },
+    specific_students: { label: "Specific Students", className: "border-white/20 bg-white/[0.06] text-white/80" },
+    specific_levels: { label: "Specific Levels", className: "border-white/20 bg-white/[0.06] text-white/80" },
+    custom_emails: { label: "Custom Email List", className: "border-[#E0B434]/45 bg-[#E0B434]/15 text-[#F6D570]" },
   };
-  return map[targetAudience] ?? { label: targetAudience, className: "bg-cloud text-navy" };
+  return map[targetAudience] ?? { label: targetAudience, className: "border-white/20 bg-white/[0.06] text-white/75" };
 }
 
 /* ─── Component ──────────────────────────── */
@@ -181,16 +217,12 @@ function AdminAnnouncementsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [totalCount, setTotalCount] = useState(0);
-  const ITEMS_PER_PAGE = 8;
 
-  // Modal
+  // Composer Modal
   const [modalOpen, setModalOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
   const [submitting, setSubmitting] = useState(false);
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
-  const [resendingId, setResendingId] = useState<string | null>(null);
-  const [resendConfirmId, setResendConfirmId] = useState<string | null>(null);
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof FormState, string>>>({});
   const [recipientQuery, setRecipientQuery] = useState("");
   const [recipientOptions, setRecipientOptions] = useState<RecipientOption[]>([]);
@@ -198,6 +230,12 @@ function AdminAnnouncementsPage() {
   const [selectedRecipients, setSelectedRecipients] = useState<RecipientOption[]>([]);
   const [aiModalOpen, setAiModalOpen] = useState(false);
   const [previewModalOpen, setPreviewModalOpen] = useState(false);
+
+  // Confirm Modals
+  const [deleteTarget, setDeleteTarget] = useState<Announcement | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [resendTarget, setResendTarget] = useState<Announcement | null>(null);
+  const [resending, setResending] = useState(false);
 
   // Auto-Save State
   const [autoSaveStatus, setAutoSaveStatus] = useState<"idle" | "saving" | "saved">("idle");
@@ -223,8 +261,8 @@ function AdminAnnouncementsPage() {
       });
       if (response.ok) {
         const data = await response.json();
-        const items = data.items ?? data;
-        const mapped = items.map((item: Announcement & { _id?: string }) => ({
+        const items = (data.items ?? data) as Array<Announcement & { _id?: string }>;
+        const mapped = items.map((item) => ({
           ...item,
           id: item.id || item._id,
         }));
@@ -239,19 +277,18 @@ function AdminAnnouncementsPage() {
   }, [user, getAccessToken, page, searchQuery, selectedLevel]);
 
   useEffect(() => {
-    const debounce = setTimeout(() => fetchAnnouncements(), searchQuery ? 300 : 0);
+    const debounce = setTimeout(() => {
+      void fetchAnnouncements();
+    }, searchQuery ? 300 : 0);
     return () => clearTimeout(debounce);
   }, [fetchAnnouncements, searchQuery]);
 
   useEffect(() => {
     if (form.targetAudience !== "specific_students") {
-      setRecipientQuery("");
-      setRecipientOptions([]);
       return;
     }
     const q = recipientQuery.trim();
     if (q.length < 2) {
-      setRecipientOptions([]);
       return;
     }
     const handle = setTimeout(async () => {
@@ -259,14 +296,15 @@ function AdminAnnouncementsPage() {
         setRecipientLoading(true);
         const token = await getAccessToken();
         const params = new URLSearchParams({ q, limit: "10" });
-        const res = await fetch(getApiUrl(`/api/v1/announcements/recipient-search?${params.toString()}`), {
-          headers: { Authorization: `Bearer ${token}` },
-        });
+        const res = await fetch(
+          getApiUrl(`/api/v1/announcements/recipient-search?${params.toString()}`),
+          { headers: { Authorization: `Bearer ${token}` } },
+        );
         if (!res.ok) {
           setRecipientOptions([]);
           return;
         }
-        const data = await res.json();
+        const data = (await res.json()) as { items?: RecipientOption[] };
         setRecipientOptions(data.items ?? []);
       } catch {
         setRecipientOptions([]);
@@ -285,31 +323,34 @@ function AdminAnnouncementsPage() {
       if (isFormEmpty(currentForm)) return;
 
       const draftKey = currentEditingId ? getEditDraftKey(currentEditingId) : NEW_DRAFT_KEY;
+      const savedAtFormatted = new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      });
       const payload = {
         form: currentForm,
         selectedRecipients: recipients,
         savedAt: Date.now(),
-        savedAtFormatted: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
+        savedAtFormatted,
       };
       try {
         localStorage.setItem(draftKey, JSON.stringify(payload));
         setAutoSaveStatus("saved");
-        setLastSavedAt(payload.savedAtFormatted);
-      } catch (e) {
-        console.warn("Failed to auto-save announcement draft:", e);
+        setLastSavedAt(savedAtFormatted);
+      } catch {
+        // Ignore storage quota issues
       }
     },
-    []
+    [],
   );
 
-  // Debounced auto-save on form change (keystroke / field edit)
+  // Debounced auto-save without synchronous setState in effect body
   useEffect(() => {
     if (!modalOpen) return;
     const currentStr = JSON.stringify(form);
     if (currentStr === lastLoadedFormStrRef.current) return;
     if (isFormEmpty(form)) return;
 
-    setAutoSaveStatus("saving");
     const timer = setTimeout(() => {
       saveDraft(form, editingId, selectedRecipients);
       lastLoadedFormStrRef.current = currentStr;
@@ -318,13 +359,11 @@ function AdminAnnouncementsPage() {
     return () => clearTimeout(timer);
   }, [form, editingId, selectedRecipients, modalOpen, saveDraft]);
 
-  // Periodic interval auto-save (every 15 seconds)
   useEffect(() => {
     if (!modalOpen) return;
     const interval = setInterval(() => {
       const currentStr = JSON.stringify(form);
       if (currentStr !== lastLoadedFormStrRef.current && !isFormEmpty(form)) {
-        setAutoSaveStatus("saving");
         saveDraft(form, editingId, selectedRecipients);
         lastLoadedFormStrRef.current = currentStr;
       }
@@ -333,7 +372,6 @@ function AdminAnnouncementsPage() {
     return () => clearInterval(interval);
   }, [form, editingId, selectedRecipients, modalOpen, saveDraft]);
 
-  // Save draft if user tries to close the tab or reload
   useEffect(() => {
     const handleBeforeUnload = () => {
       if (modalOpen && !isFormEmpty(form)) {
@@ -344,7 +382,7 @@ function AdminAnnouncementsPage() {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [modalOpen, form, editingId, selectedRecipients, saveDraft]);
 
-  /* ── Create / Update ────────────── */
+  /* ── Create / Edit / Close ──────── */
 
   const openCreate = () => {
     setEditingId(null);
@@ -357,12 +395,14 @@ function AdminAnnouncementsPage() {
       try {
         const raw = localStorage.getItem(NEW_DRAFT_KEY);
         if (raw) {
-          const parsed = JSON.parse(raw);
+          const parsed = JSON.parse(raw) as {
+            form?: FormState;
+            selectedRecipients?: RecipientOption[];
+            savedAtFormatted?: string;
+          };
           if (parsed?.form && !isFormEmpty(parsed.form)) {
             setForm(parsed.form);
-            if (parsed.selectedRecipients) {
-              setSelectedRecipients(parsed.selectedRecipients);
-            }
+            if (parsed.selectedRecipients) setSelectedRecipients(parsed.selectedRecipients);
             setHasRestoredDraft(true);
             setLastSavedAt(parsed.savedAtFormatted || "earlier");
             setAutoSaveStatus("saved");
@@ -370,8 +410,8 @@ function AdminAnnouncementsPage() {
             restored = true;
           }
         }
-      } catch (e) {
-        console.warn("Could not restore draft:", e);
+      } catch {
+        // Ignore corrupt draft
       }
     }
 
@@ -413,19 +453,18 @@ function AdminAnnouncementsPage() {
       try {
         const raw = localStorage.getItem(getEditDraftKey(annId));
         if (raw) {
-          const parsed = JSON.parse(raw);
+          const parsed = JSON.parse(raw) as {
+            form?: FormState;
+            selectedRecipients?: RecipientOption[];
+            savedAt?: number;
+            savedAtFormatted?: string;
+          };
           const draftTime = parsed.savedAt || 0;
           const serverUpdateTime = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
           if (parsed?.form && draftTime >= serverUpdateTime && !isFormEmpty(parsed.form)) {
-            const isDifferent =
-              parsed.form.title !== a.title ||
-              parsed.form.content !== a.content ||
-              JSON.stringify(parsed.form) !== JSON.stringify(baseForm);
-            if (isDifferent) {
+            if (JSON.stringify(parsed.form) !== JSON.stringify(baseForm)) {
               setForm(parsed.form);
-              if (parsed.selectedRecipients) {
-                setSelectedRecipients(parsed.selectedRecipients);
-              }
+              if (parsed.selectedRecipients) setSelectedRecipients(parsed.selectedRecipients);
               setHasRestoredDraft(true);
               setLastSavedAt(parsed.savedAtFormatted || "earlier");
               setAutoSaveStatus("saved");
@@ -434,8 +473,8 @@ function AdminAnnouncementsPage() {
             }
           }
         }
-      } catch (e) {
-        console.warn("Could not restore announcement edit draft:", e);
+      } catch {
+        // Ignore corrupt draft
       }
     }
 
@@ -452,8 +491,7 @@ function AdminAnnouncementsPage() {
 
   const handleDiscardDraft = () => {
     if (typeof window !== "undefined") {
-      const draftKey = editingId ? getEditDraftKey(editingId) : NEW_DRAFT_KEY;
-      localStorage.removeItem(draftKey);
+      localStorage.removeItem(editingId ? getEditDraftKey(editingId) : NEW_DRAFT_KEY);
     }
     if (editingId) {
       const original = announcements.find((a) => (a.id || a._id) === editingId);
@@ -492,7 +530,7 @@ function AdminAnnouncementsPage() {
   const handleCloseModal = () => {
     if (!isFormEmpty(form)) {
       saveDraft(form, editingId, selectedRecipients);
-      toast.info("Draft saved automatically. You can resume editing anytime.", { duration: 3500 });
+      toast.info("Draft saved automatically.", { duration: 3000 });
     }
     setModalOpen(false);
     setEditingId(null);
@@ -512,16 +550,23 @@ function AdminAnnouncementsPage() {
       if (prev.targetUserIds.includes(recipient.id)) return prev;
       return { ...prev, targetUserIds: [...prev.targetUserIds, recipient.id] };
     });
-    setSelectedRecipients((prev) => (prev.some((u) => u.id === recipient.id) ? prev : [...prev, recipient]));
+    setSelectedRecipients((prev) =>
+      prev.some((u) => u.id === recipient.id) ? prev : [...prev, recipient],
+    );
   };
 
   const removeRecipient = (userId: string) => {
-    setForm((prev) => ({ ...prev, targetUserIds: prev.targetUserIds.filter((id) => id !== userId) }));
+    setForm((prev) => ({
+      ...prev,
+      targetUserIds: prev.targetUserIds.filter((id) => id !== userId),
+    }));
     setSelectedRecipients((prev) => prev.filter((u) => u.id !== userId));
   };
 
-  const handleQuickResend = async (announcementId: string) => {
-    setResendingId(announcementId);
+  const handleQuickResend = async () => {
+    if (!resendTarget) return;
+    const announcementId = resendTarget.id || resendTarget._id;
+    setResending(true);
     try {
       let token = await getAccessToken();
       if (!token) token = await getAccessToken(true);
@@ -533,14 +578,14 @@ function AdminAnnouncementsPage() {
         },
       });
       if (!res.ok) await throwApiError(res, "resend announcement");
-      const data = await res.json();
-      toast.success(data.message || "Announcement broadcast resent successfully!");
-      fetchAnnouncements();
-    } catch (err: unknown) {
-      toast.error(err instanceof Error ? err.message : "Failed to resend broadcast");
+      const data = (await res.json()) as { message?: string };
+      toast.success(data.message || "Broadcast resent successfully");
+      setResendTarget(null);
+      await fetchAnnouncements();
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to resend broadcast"));
     } finally {
-      setResendingId(null);
-      setResendConfirmId(null);
+      setResending(false);
     }
   };
 
@@ -550,7 +595,7 @@ function AdminAnnouncementsPage() {
       return;
     }
     if (form.targetAudience === "custom_emails" && form.customEmails.length === 0) {
-      toast.error("Please add at least one recipient email address to the custom list");
+      toast.error("Add at least one recipient email to the custom list");
       return;
     }
     const parsed = AnnouncementSchema.safeParse(form);
@@ -563,9 +608,7 @@ function AdminAnnouncementsPage() {
 
     try {
       let token = await getAccessToken();
-      if (!token) {
-        token = await getAccessToken(true);
-      }
+      if (!token) token = await getAccessToken(true);
       const headers: HeadersInit = {
         "Content-Type": "application/json",
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -587,16 +630,20 @@ function AdminAnnouncementsPage() {
           sendEmail: form.sendEmail,
           resendNotification: resend,
         };
-        const res = await fetch(getApiUrl(`/api/v1/announcements/${editingId}`), { method: "PATCH", headers, body: JSON.stringify(body) });
+        const res = await fetch(getApiUrl(`/api/v1/announcements/${editingId}`), {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify(body),
+        });
         if (!res.ok) await throwApiError(res, "update announcement");
         toast.success(
           resend
-            ? "Announcement updated & broadcast resent to recipients"
-            : "Announcement updated"
+            ? "Announcement updated & broadcast resent"
+            : "Announcement updated",
         );
       } else {
         if (!currentSession?.id) {
-          throw new Error("No active academic session found. Please activate a session first.");
+          throw new Error("No active academic session found. Activate a session first.");
         }
         const body: Record<string, unknown> = {
           title: form.title,
@@ -614,7 +661,11 @@ function AdminAnnouncementsPage() {
           sendEmail: form.sendEmail,
           authorId: user?.id ?? "",
         };
-        const res = await fetch(getApiUrl("/api/v1/announcements/"), { method: "POST", headers, body: JSON.stringify(body) });
+        const res = await fetch(getApiUrl("/api/v1/announcements/"), {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+        });
         if (!res.ok) await throwApiError(res, "create announcement");
         toast.success(
           form.targetAudience === "custom_emails"
@@ -623,14 +674,12 @@ function AdminAnnouncementsPage() {
               ? `Announcement created for ${form.targetUserIds.length} selected student(s)`
               : form.targetLevels.length > 0
                 ? `Announcement created for ${form.targetLevels.join(", ")}`
-                : "Announcement created"
+                : "Announcement created",
         );
       }
 
-      // Clear draft on successful save
       if (typeof window !== "undefined") {
-        const draftKey = editingId ? getEditDraftKey(editingId) : NEW_DRAFT_KEY;
-        localStorage.removeItem(draftKey);
+        localStorage.removeItem(editingId ? getEditDraftKey(editingId) : NEW_DRAFT_KEY);
       }
       setHasRestoredDraft(false);
       setAutoSaveStatus("idle");
@@ -638,7 +687,7 @@ function AdminAnnouncementsPage() {
       lastLoadedFormStrRef.current = "";
 
       await fetchAnnouncements();
-      mutate("/api/v1/admin/stats");
+      void mutate("/api/v1/admin/stats");
       setModalOpen(false);
       setForm(EMPTY_FORM);
       setRecipientQuery("");
@@ -652,9 +701,10 @@ function AdminAnnouncementsPage() {
     }
   };
 
-  /* ── Delete ─────────────────────── */
-
-  const handleDelete = async (id: string) => {
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id || deleteTarget._id;
+    setDeleting(true);
     try {
       const token = await getAccessToken();
       const res = await fetch(getApiUrl(`/api/v1/announcements/${id}`), {
@@ -663,26 +713,22 @@ function AdminAnnouncementsPage() {
       });
       if (!res.ok) await throwApiError(res, "delete announcement");
       toast.success("Announcement deleted");
-      setDeleteConfirmId(null);
+      setDeleteTarget(null);
       await fetchAnnouncements();
-      mutate("/api/v1/admin/stats");
+      void mutate("/api/v1/admin/stats");
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete announcement"));
+    } finally {
+      setDeleting(false);
     }
   };
 
-  /* ── Filter ─────────────────────── */
-
   const totalPages = Math.ceil(totalCount / ITEMS_PER_PAGE);
-  const handleSearch = (v: string) => { setSearchQuery(v); setPage(1); };
-  const handleLevelFilter = (v: string) => { setSelectedLevel(v); setPage(1); };
-
-  /* ── Stats ──────────────────────── */
-
-  const highCount = announcements.filter((a) => a.priority === "high" || a.priority === "urgent").length;
+  const highCount = announcements.filter(
+    (a) => a.priority === "high" || a.priority === "urgent",
+  ).length;
   const pinnedCount = announcements.filter((a) => a.isPinned).length;
-
-  /* ── Toggle target level ────────── */
+  const scheduledCount = announcements.filter((a) => a.isPublished === false).length;
 
   const toggleLevel = (level: string) => {
     setForm((prev) => ({
@@ -693,344 +739,404 @@ function AdminAnnouncementsPage() {
     }));
   };
 
-  /* ── Render ─────────────────────── */
+  const headerAction = (
+    <div className="flex items-center gap-[6px]">
+      <PermissionGate permission="announcement:create">
+        <button
+          type="button"
+          onClick={openCreate}
+          disabled={!currentSession}
+          className={`${TACTILE_CRIMSON} nd-tactile-join-left inline-flex items-center gap-2 px-5 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>New Announcement</span>
+        </button>
+      </PermissionGate>
+      <button
+        type="button"
+        onClick={openHelp}
+        className={`${TACTILE_GHOST} nd-tactile-join-right inline-flex items-center gap-1.5 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+      >
+        <HelpCircle className="h-3.5 w-3.5" />
+        <span>Guide</span>
+      </button>
+    </div>
+  );
 
   return (
-    <>
-      <div className="max-w-7xl mx-auto space-y-8">
-        {/* ── No Session Warning ─────────────────── */}
-        {!currentSession && (
-          <div className="bg-coral-light border-[3px] border-coral rounded-2xl p-6 shadow-[4px_4px_0_0_#000]">
-            <div className="flex items-start gap-4">
-              <div className="w-10 h-10 rounded-xl bg-coral/20 flex items-center justify-center flex-shrink-0">
-                <svg aria-hidden="true" className="w-5 h-5 text-coral" fill="currentColor" viewBox="0 0 20 20">
-                  <path fillRule="evenodd" d="M8.485 2.495c.673-1.167 2.357-1.167 3.03 0l6.28 10.875c.673 1.167-.17 2.625-1.516 2.625H3.72c-1.347 0-2.189-1.458-1.515-2.625L8.485 2.495zM10 5a.75.75 0 01.75.75v3.5a.75.75 0 01-1.5 0v-3.5A.75.75 0 0110 5zm0 9a1 1 0 100-2 1 1 0 000 2z" clipRule="evenodd" />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <h4 className="font-display font-black text-base text-navy mb-1">No Active Session</h4>
-                <p className="text-sm text-navy/60">
-                  Please create and activate an academic session in the{" "}
-                  <a href="/admin/sessions" className="text-coral font-bold hover:underline">Sessions page</a>{" "}
-                  before creating announcements.
-                </p>
-              </div>
+    <div className="space-y-6">
+      <ToolHelpModal toolId="admin-announcements" isOpen={showHelp} onClose={closeHelp} />
+
+      <AdminPageHeader
+        kicker="IESAUI® · COMMUNICATIONS"
+        title="Announcements."
+        subtitle="Draft, target, schedule, and broadcast updates across levels, roles, and custom recipient lists."
+        action={headerAction}
+        metrics={[
+          {
+            label: "Total Broadcasts",
+            value: String(totalCount),
+            sublabel: "Session-wide announcements",
+            accentColor: "#84CC3D",
+          },
+          {
+            label: "High / Urgent",
+            value: String(highCount),
+            sublabel: "In current page view",
+            accentColor: "#F02B42",
+          },
+          {
+            label: "Pinned",
+            value: String(pinnedCount),
+            sublabel: "Highlighted at top",
+            accentColor: "#E0B434",
+          },
+          {
+            label: "Scheduled",
+            value: String(scheduledCount),
+            sublabel: "Queued for dispatch",
+            accentColor: "#8E74D1",
+          },
+        ]}
+      />
+
+      {/* No Active Session Warning */}
+      {!currentSession && (
+        <div className="flex items-start gap-3.5 border border-[#F02B42]/50 bg-[#F02B42]/10 p-5">
+          <AlertTriangle className="h-5 w-5 text-[#F02B42] shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-[#FF8A96]">
+              No Active Session
+            </h3>
+            <p className="text-sm text-white/75">
+              Create and activate an academic session in{" "}
+              <Link href="/admin/sessions" className="text-[#F02B42] underline font-medium">
+                Sessions
+              </Link>{" "}
+              before publishing announcements.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* Filter Bar */}
+      <div className={`${ADMIN_PANEL} flex flex-col sm:flex-row gap-3`}>
+        <div className="relative flex-1">
+          <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Search announcements by title or body..."
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setPage(1);
+            }}
+            className={`${ADMIN_INPUT} !pl-10`}
+          />
+        </div>
+        <select
+          value={selectedLevel}
+          onChange={(e) => {
+            setSelectedLevel(e.target.value);
+            setPage(1);
+          }}
+          aria-label="Filter by level"
+          className={`${ADMIN_SELECT} sm:w-48`}
+        >
+          <option value="all">All Levels</option>
+          {LEVEL_OPTIONS.map((l) => (
+            <option key={l} value={l}>
+              {l.replace("L", " Level")}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Announcements List */}
+      <div aria-live="polite" className="space-y-5">
+        {loading ? (
+          <div className={`${ADMIN_PANEL} py-20 flex flex-col items-center justify-center gap-3`}>
+            <GearSpinner size={32} tone="light" label="Loading announcements" />
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/50">
+              Loading announcements...
+            </p>
+          </div>
+        ) : announcements.length === 0 ? (
+          <div className={`${ADMIN_PANEL} py-16 text-center space-y-4`}>
+            <Megaphone className="h-9 w-9 text-white/25 mx-auto" />
+            <div className="space-y-1">
+              <p className="font-display font-medium text-lg text-white">No announcements found</p>
+              <p className="text-sm text-white/50">
+                {searchQuery || selectedLevel !== "all"
+                  ? "Adjust your filters or search query."
+                  : "Publish your first broadcast to notify students."}
+              </p>
             </div>
+            <PermissionGate permission="announcement:create">
+              <button
+                type="button"
+                onClick={openCreate}
+                disabled={!currentSession}
+                className={`${TACTILE_CRIMSON} inline-flex items-center gap-2 px-5 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-40 cursor-pointer`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Create Announcement</span>
+              </button>
+            </PermissionGate>
           </div>
-        )}
-        <ToolHelpModal toolId="admin-announcements" isOpen={showHelp} onClose={closeHelp} />
-        <div className="flex justify-end mb-3">
-          <HelpButton onClick={openHelp} />
-        </div>
-        {/* ── Header ─────────────────── */}
-        <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-          <div>
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Administration</p>
-            <h1 className="font-display font-black text-3xl md:text-4xl text-navy">
-              <span className="brush-highlight">Announcements</span>
-            </h1>
-            <p className="text-sm text-navy/60 mt-1">Create and manage announcements for students</p>
-          </div>
-          <PermissionGate permission="announcement:create">
-            <button
-              onClick={openCreate}
-              disabled={!currentSession}
-              className={`self-start border-[3px] border-navy press-3 press-navy px-6 py-2.5 rounded-2xl font-display font-bold text-sm transition-all flex items-center gap-2 ${
- currentSession
- ?"bg-lime text-navy cursor-pointer"
- :"bg-slate/30 text-slate/50 cursor-not-allowed"
- }`}
-            >
-              <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M12 3.75a.75.75 0 0 1 .75.75v6.75h6.75a.75.75 0 0 1 0 1.5h-6.75v6.75a.75.75 0 0 1-1.5 0v-6.75H4.5a.75.75 0 0 1 0-1.5h6.75V4.5a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-              </svg>
-              New Announcement
-            </button>
-          </PermissionGate>
-        </div>
-
-        {/* ── Stats Bento Row ─────────── */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-          <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Total</p>
-            <p className="font-display font-black text-3xl text-navy">{totalCount}</p>
-          </div>
-          <div className="bg-coral border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000] rotate-[0.5deg] hover:rotate-0 transition-transform">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-snow/60 mb-1">High Priority</p>
-            <p className="font-display font-black text-3xl text-snow">{highCount}</p>
-          </div>
-          <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">Pinned</p>
-            <p className="font-display font-black text-3xl text-navy">{pinnedCount}</p>
-          </div>
-        </div>
-
-        {/* ── Filters ─────────────────── */}
-        <div className="flex flex-col sm:flex-row gap-3">
-          <div className="relative flex-1">
-            <svg aria-hidden="true" className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-              <path fillRule="evenodd" d="M10.5 3.75a6.75 6.75 0 1 0 0 13.5 6.75 6.75 0 0 0 0-13.5ZM2.25 10.5a8.25 8.25 0 1 1 14.59 5.28l4.69 4.69a.75.75 0 1 1-1.06 1.06l-4.69-4.69A8.25 8.25 0 0 1 2.25 10.5Z" clipRule="evenodd" />
-            </svg>
-            <input
-              type="text"
-              placeholder="Search announcements..."
-              value={searchQuery}
-              onChange={(e) => handleSearch(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 rounded-2xl bg-ghost border-[3px] border-navy text-navy text-sm placeholder:text-slate transition-all"
-            />
-          </div>
-          <select
-            value={selectedLevel}
-            onChange={(e) => handleLevelFilter(e.target.value)}
-            aria-label="Filter by level"
-            className="px-4 py-3 rounded-2xl bg-ghost border-[3px] border-navy text-navy text-sm appearance-none cursor-pointer"
-          >
-            <option value="all">All Levels</option>
-            {LEVEL_OPTIONS.map((l) => (
-              <option key={l} value={l}>{l.replace("L", " Level")}</option>
-            ))}
-          </select>
-        </div>
-
-        {/* ── Announcements Grid ──────── */}
-        <div aria-live="polite">
-          {loading ? (
-            <div className="bg-snow rounded-3xl border-[3px] border-navy p-12 text-center shadow-[4px_4px_0_0_#000]">
-              <div className="inline-block w-10 h-10 border-[3px] border-navy border-t-transparent rounded-full animate-spin mb-4" />
-              <p className="text-sm text-navy/60">Loading announcements...</p>
-            </div>
-          ) : announcements.length === 0 ? (
-            <div className="bg-snow rounded-3xl border-[3px] border-navy p-16 text-center shadow-[4px_4px_0_0_#000] space-y-4">
-              <div className="w-16 h-16 mx-auto rounded-2xl bg-sunny-light flex items-center justify-center">
-                <svg aria-hidden="true" className="w-8 h-8 text-sunny" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M16.881 4.345A23.112 23.112 0 0 1 8.25 6H7.5a5.25 5.25 0 0 0-.88 10.427 21.593 21.593 0 0 0 1.378 3.94c.464 1.004 1.674 1.32 2.582.796l.657-.379c.88-.508 1.165-1.593.772-2.468a17.116 17.116 0 0 1-.628-1.607c1.918.258 3.76.75 5.5 1.446A21.727 21.727 0 0 0 18 11.25c0-2.414-.393-4.735-1.119-6.905Z" />
-                </svg>
-              </div>
-              <p className="text-sm text-navy/60 font-medium">No announcements found</p>
-              <PermissionGate permission="announcement:create">
-                <button
-                  onClick={openCreate}
- className="inline-flex items-center gap-2 px-5 py-2.5 rounded-2xl bg-navy border-[3px] border-lime text-snow text-sm font-bold press-4 press-lime transition-all"
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {announcements.map((a, idx) => {
+              const id = a.id || a._id;
+              const accentHexes = ["#3EA898", "#F02B42", "#8E74D1", "#E0B434"];
+              const audience = audienceBadge(a.targetAudience);
+              return (
+                <article
+                  key={id}
+                  className="bg-[#121215] border border-white/[0.1] hover:border-white/25 transition-colors p-5 sm:p-6 flex flex-col gap-4"
+                  style={
+                    a.isPinned
+                      ? { borderLeftWidth: 3, borderLeftColor: accentHexes[idx % 4] }
+                      : undefined
+                  }
                 >
-                  Create your first announcement
-                </button>
-              </PermissionGate>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {announcements.map((a, idx) => {
-                const id = a.id || a._id;
-                const accentBorders = ["border-l-teal", "border-l-coral", "border-l-lavender", "border-l-sunny"];
-                const audience = audienceBadge(a.targetAudience);
-                return (
-                  <div
-                    key={id}
- className={`group bg-snow rounded-3xl border-[3px] border-navy p-6 flex flex-col gap-4 transition-all press-3 press-black ${
-                      a.isPinned ? "md:col-span-2 border-l-[6px] " + accentBorders[idx % 4] : ""
-                    }`}
-                  >
-                    {/* Top row */}
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className={`inline-flex items-center px-3 py-1 rounded-md text-xs font-bold ${priorityPill(a.priority)}`}>
+                  {/* Top Badges + Always-Visible Actions */}
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-1.5 flex-wrap min-w-0">
+                      <span
+                        className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] ${priorityStyle(a.priority)}`}
+                      >
                         {a.priority}
                       </span>
                       {a.isPinned && (
-                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md text-xs font-bold bg-sunny-light text-sunny">
-                          <svg aria-hidden="true" className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                            <path d="M16 12V4h1V2H7v2h1v8l-2 2v2h5.2v6h1.6v-6H18v-2l-2-2z" />
-                          </svg>
-                          Pinned
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#E0B434]/45 bg-[#E0B434]/12 text-[#F6D570] font-mono text-[9.5px] font-bold uppercase tracking-[0.1em]">
+                          <Pin className="h-3 w-3" />
+                          <span>Pinned</span>
                         </span>
                       )}
                       {a.isPublished === false && (
-                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md text-xs font-bold bg-lavender-light text-lavender">
-                          <svg aria-hidden="true" className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                            <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25zM12.75 6a.75.75 0 00-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 000-1.5h-3.75V6z" clipRule="evenodd" />
-                          </svg>
-                          Scheduled{a.scheduledFor ? ` · ${new Date(a.scheduledFor).toLocaleDateString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#8E74D1]/45 bg-[#8E74D1]/12 text-[#C4B5FD] font-mono text-[9.5px] font-bold uppercase tracking-[0.1em]">
+                          <Clock className="h-3 w-3" />
+                          <span>
+                            Scheduled
+                            {a.scheduledFor
+                              ? ` · ${new Date(a.scheduledFor).toLocaleDateString("en-GB", {
+                                  day: "numeric",
+                                  month: "short",
+                                  hour: "2-digit",
+                                  minute: "2-digit",
+                                })}`
+                              : ""}
+                          </span>
                         </span>
                       )}
                       {a.attachments && a.attachments.length > 0 && (
-                        <span className="inline-flex items-center gap-1 px-3 py-1 rounded-md text-xs font-bold bg-teal-light text-teal" title={`${a.attachments.length} attachment(s)`}>
-                          <svg aria-hidden="true" className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15.172 7l-6.586 6.586a2 2 0 102.828 2.828l6.414-6.586a4 4 0 00-5.656-5.656l-6.415 6.585a6 6 0 108.486 8.486L20.5 13" />
-                          </svg>
-                          {a.attachments.length} {a.attachments.length === 1 ? "file" : "files"}
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 border border-[#3EA898]/40 bg-[#3EA898]/12 text-[#7DE2D1] font-mono text-[9.5px] font-bold uppercase tracking-[0.1em]">
+                          <Paperclip className="h-3 w-3" />
+                          <span>
+                            {a.attachments.length} {a.attachments.length === 1 ? "file" : "files"}
+                          </span>
                         </span>
                       )}
-
-                      {/* Actions — visible on hover */}
-                      <div className="ml-auto flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <PermissionGate permission="announcement:edit">
-                          {resendConfirmId === id ? (
-                            <div className="flex items-center gap-1 bg-snow border-2 border-navy rounded-xl px-2 py-1 shadow-sm">
-                              <span className="text-[10px] font-black uppercase text-navy">Resend?</span>
-                              <button
-                                onClick={() => handleQuickResend(id)}
-                                disabled={resendingId === id}
-                                className="px-2 py-0.5 rounded-lg bg-navy text-lime text-xs font-black hover:bg-navy/90"
-                              >
-                                {resendingId === id ? "..." : "Yes"}
-                              </button>
-                              <button
-                                onClick={() => setResendConfirmId(null)}
-                                className="px-2 py-0.5 rounded-lg bg-ghost text-navy/70 text-xs font-bold"
-                              >
-                                No
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setResendConfirmId(id)}
-                              aria-label="Resend broadcast"
-                              title="Resend email & notifications to recipients"
-                              className="p-2 rounded-xl hover:bg-cloud transition-colors text-navy/60 hover:text-navy"
-                            >
-                              <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
-                                <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-                              </svg>
-                            </button>
-                          )}
-                        </PermissionGate>
-                        <PermissionGate permission="announcement:edit">
-                          <button
-                            onClick={() => openEdit(a)}
-                            aria-label="Edit announcement"
-                            className="p-2 rounded-xl hover:bg-cloud transition-colors text-navy/60 hover:text-navy"
-                          >
-                            <svg aria-hidden="true" className="w-4 h-4 text-navy/60" viewBox="0 0 24 24" fill="currentColor">
-                              <path d="M21.731 2.269a2.625 2.625 0 0 0-3.712 0l-1.157 1.157 3.712 3.712 1.157-1.157a2.625 2.625 0 0 0 0-3.712ZM19.513 8.199l-3.712-3.712-8.4 8.4a5.25 5.25 0 0 0-1.32 2.214l-.8 2.685a.75.75 0 0 0 .933.933l2.685-.8a5.25 5.25 0 0 0 2.214-1.32l8.4-8.4Z" />
-                              <path d="M5.25 5.25a3 3 0 0 0-3 3v10.5a3 3 0 0 0 3 3h10.5a3 3 0 0 0 3-3V13.5a.75.75 0 0 0-1.5 0v5.25a1.5 1.5 0 0 1-1.5 1.5H5.25a1.5 1.5 0 0 1-1.5-1.5V8.25a1.5 1.5 0 0 1 1.5-1.5h5.25a.75.75 0 0 0 0-1.5H5.25Z" />
-                            </svg>
-                          </button>
-                        </PermissionGate>
-                        <PermissionGate permission="announcement:delete">
-                          {deleteConfirmId === id ? (
-                            <div className="flex items-center gap-1">
-                              <button onClick={() => handleDelete(id)} className="px-3 py-1.5 rounded-xl bg-coral text-snow text-xs font-bold hover:opacity-90 transition-opacity">Confirm</button>
-                              <button onClick={() => setDeleteConfirmId(null)} className="px-3 py-1.5 rounded-xl bg-cloud text-navy/60 text-xs font-bold">Cancel</button>
-                            </div>
-                          ) : (
-                            <button
-                              onClick={() => setDeleteConfirmId(id)}
-                              aria-label="Delete announcement"
-                              className="p-2 rounded-xl hover:bg-coral-light transition-colors"
-                            >
-                              <svg aria-hidden="true" className="w-4 h-4 text-navy/60 hover:text-coral" viewBox="0 0 24 24" fill="currentColor">
-                                <path fillRule="evenodd" d="M16.5 4.478v.227a48.816 48.816 0 0 1 3.878.512.75.75 0 1 1-.256 1.478l-.209-.035-1.005 13.07a3 3 0 0 1-2.991 2.77H8.084a3 3 0 0 1-2.991-2.77L4.087 6.66l-.209.035a.75.75 0 0 1-.256-1.478A48.567 48.567 0 0 1 7.5 4.705v-.227c0-1.564 1.213-2.9 2.816-2.951a52.662 52.662 0 0 1 3.369 0c1.603.051 2.815 1.387 2.815 2.951Zm-6.136-1.452a51.196 51.196 0 0 1 3.273 0C14.39 3.05 15 3.684 15 4.478v.113a49.488 49.488 0 0 0-6 0v-.113c0-.794.609-1.428 1.364-1.452Zm-.355 5.945a.75.75 0 1 0-1.5.058l.347 9a.75.75 0 1 0 1.499-.058l-.346-9Zm5.48.058a.75.75 0 1 0-1.498-.058l-.347 9a.75.75 0 0 0 1.5.058l.345-9Z" clipRule="evenodd" />
-                              </svg>
-                            </button>
-                          )}
-                        </PermissionGate>
-                      </div>
                     </div>
 
-                    {/* Title */}
-                    <h3 className="font-display font-black text-lg text-navy leading-snug">{a.title}</h3>
+                    <div className="flex items-center gap-1 shrink-0">
+                      <PermissionGate permission="announcement:edit">
+                        <button
+                          type="button"
+                          onClick={() => setResendTarget(a)}
+                          title="Resend email & notification"
+                          aria-label="Resend broadcast"
+                          className="h-8 w-8 border border-white/12 bg-[#0B0B0E] inline-flex items-center justify-center text-white/65 hover:border-[#E0B434] hover:text-[#E0B434] transition-colors cursor-pointer"
+                        >
+                          <Send className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(a)}
+                          title="Edit announcement"
+                          aria-label="Edit announcement"
+                          className="h-8 w-8 border border-white/12 bg-[#0B0B0E] inline-flex items-center justify-center text-white/65 hover:border-white hover:text-white transition-colors cursor-pointer"
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                        </button>
+                      </PermissionGate>
+                      <PermissionGate permission="announcement:delete">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(a)}
+                          title="Delete announcement"
+                          aria-label="Delete announcement"
+                          className="h-8 w-8 border border-white/12 bg-[#0B0B0E] inline-flex items-center justify-center text-[#F02B42]/80 hover:border-[#F02B42] hover:bg-[#F02B42]/15 hover:text-[#F02B42] transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </PermissionGate>
+                    </div>
+                  </div>
 
-                    {/* Content */}
-                    <p className="text-sm text-navy/60 leading-relaxed line-clamp-3">{stripHtml(a.content)}</p>
+                  {/* Body */}
+                  <div className="space-y-2">
+                    <h3 className="font-display font-medium text-lg text-white leading-snug">
+                      {a.title}
+                    </h3>
+                    <p className="text-sm text-white/60 leading-relaxed line-clamp-3">
+                      {stripHtml(a.content)}
+                    </p>
+                  </div>
 
-                    {/* Footer */}
-                    <div className="mt-auto flex flex-wrap items-center gap-2 pt-4 border-t-[3px] border-navy/10">
-                      {audience && (
-                        <span className={`px-2.5 py-0.5 rounded-md text-[11px] font-bold ${audience.className}`}>
-                          {audience.label}
-                        </span>
-                      )}
-                      {a.targetAudience === "specific_students" && (a.targetUserIds?.length ?? 0) > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-cloud text-navy/60">
+                  {/* Footer */}
+                  <div className="mt-auto pt-4 border-t border-dashed border-white/12 flex flex-wrap items-center gap-1.5">
+                    {audience && (
+                      <span
+                        className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] ${audience.className}`}
+                      >
+                        {audience.label}
+                      </span>
+                    )}
+                    {a.targetAudience === "specific_students" &&
+                      (a.targetUserIds?.length ?? 0) > 0 && (
+                        <span className="px-2 py-0.5 border border-white/15 bg-white/[0.04] font-mono text-[9.5px] text-white/65 tabular-nums">
                           {a.targetUserIds?.length} selected
                         </span>
                       )}
-                      {a.targetAudience === "custom_emails" && (a.customEmails?.length ?? 0) > 0 && (
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-yellow-100 text-yellow-900 border border-yellow-300">
-                          {a.customEmails?.length} custom recipient{(a.customEmails?.length ?? 0) === 1 ? "" : "s"}
+                    {a.targetAudience === "custom_emails" &&
+                      (a.customEmails?.length ?? 0) > 0 && (
+                        <span className="px-2 py-0.5 border border-[#E0B434]/35 bg-[#E0B434]/10 font-mono text-[9.5px] text-[#F6D570] tabular-nums">
+                          {a.customEmails?.length} recipient
+                          {(a.customEmails?.length ?? 0) === 1 ? "" : "s"}
                         </span>
                       )}
-                      {a.targetLevels && a.targetLevels.length > 0 ? (
-                        a.targetLevels.map((level) => (
-                          <span key={level} className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-cloud text-navy/60">{level}</span>
-                        ))
-                      ) : (
-                        <span className="px-2.5 py-0.5 rounded-md text-[11px] font-bold bg-cloud text-navy/60">All Levels</span>
-                      )}
-                      <span className="ml-auto text-xs text-slate font-medium">
-                        {a.authorName || "Admin"} &middot; {relativeTime(a.createdAt)}
+                    {a.targetLevels && a.targetLevels.length > 0 ? (
+                      a.targetLevels.map((level) => (
+                        <span
+                          key={level}
+                          className="px-2 py-0.5 border border-white/12 bg-[#0B0B0E] font-mono text-[9.5px] text-white/60"
+                        >
+                          {level}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="px-2 py-0.5 border border-white/12 bg-[#0B0B0E] font-mono text-[9.5px] text-white/55">
+                        All Levels
                       </span>
-                    </div>
+                    )}
+                    <span className="ml-auto font-mono text-[10px] text-white/45">
+                      {a.authorName || "Admin"} · {relativeTime(a.createdAt)}
+                    </span>
                   </div>
-                );
-              })}
-            </div>
-          )}
-          <Pagination page={page} totalPages={totalPages} onPage={setPage} className="mt-5" />
-        </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {!loading && totalPages > 1 && (
+          <Pagination page={page} totalPages={totalPages} onPage={setPage} variant="dark" />
+        )}
       </div>
 
-      {/* ── Create / Edit Modal ───────── */}
-      {modalOpen && (
-        <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
-          <div className="absolute inset-0 bg-navy/50" onClick={handleCloseModal} />
-
-          <div className="relative w-full max-w-3xl max-h-[calc(100vh-2rem)] sm:max-h-[90vh] overflow-y-auto bg-snow rounded-3xl border-[3px] border-navy shadow-[6px_6px_0_0_#000] p-6 sm:p-8 space-y-6 flex flex-col">
-            {/* Header */}
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2.5 flex-wrap">
-                  <h2 className="font-display font-black text-xl md:text-2xl text-navy">
-                    {editingId ? "Edit Announcement" : "New Announcement"}
-                  </h2>
-                  {autoSaveStatus === "saving" && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sunny-light text-navy/80 border border-sunny/40 shadow-xs">
-                      <span className="w-1.5 h-1.5 rounded-full bg-sunny animate-pulse" />
-                      Saving draft...
-                    </span>
-                  )}
-                  {autoSaveStatus === "saved" && lastSavedAt && (
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shadow-xs">
-                      <svg className="w-2.5 h-2.5 text-emerald-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                      </svg>
-                      Draft saved {lastSavedAt}
-                    </span>
-                  )}
-                </div>
-                <p className="text-xs text-slate mt-0.5">Craft dynamic, personalized updates with rich formatting and media</p>
-              </div>
+      {/* ── Composer Modal ──────────────── */}
+      <AdminModal
+        isOpen={modalOpen}
+        onClose={handleCloseModal}
+        title={editingId ? "Edit Announcement" : "New Announcement"}
+        description="Write updates with formatting, attachments, and targeted audiences."
+        kicker={editingId ? "BROADCAST EDITOR" : "NEW BROADCAST"}
+        accentColor="#F02B42"
+        size="full"
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3 flex-wrap">
               <button
-                onClick={handleCloseModal}
-                className="p-2 rounded-xl hover:bg-cloud transition-colors cursor-pointer"
-                aria-label="Close modal"
+                type="button"
+                onClick={() => setPreviewModalOpen(true)}
+                className={`${TACTILE_GHOST} inline-flex items-center gap-1.5 px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
               >
-                <svg aria-hidden="true" className="w-5 h-5 text-navy/60" viewBox="0 0 24 24" fill="currentColor">
-                  <path fillRule="evenodd" d="M5.47 5.47a.75.75 0 0 1 1.06 0L12 10.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L13.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                </svg>
+                <Eye className="h-3.5 w-3.5" />
+                <span>Preview &amp; Test</span>
               </button>
+              {autoSaveStatus === "saved" && lastSavedAt && (
+                <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#84CC3D]">
+                  Draft saved {lastSavedAt}
+                </span>
+              )}
             </div>
 
-            {/* Restored Draft Banner */}
-            {hasRestoredDraft && (
-              <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-2xl bg-sunny-light/60 border-2 border-sunny/40 text-xs text-navy">
-                <div className="flex items-center gap-2">
-                  <svg className="w-4 h-4 text-sunny shrink-0" viewBox="0 0 20 20" fill="currentColor">
-                    <path fillRule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm.75-11.25a.75.75 0 00-1.5 0v4.59L7.3 9.24a.75.75 0 00-1.1 1.02l3.25 3.5a.75.75 0 001.1 0l3.25-3.5a.75.75 0 10-1.1-1.02l-1.95 2.1V6.75z" clipRule="evenodd" />
-                  </svg>
-                  <span>
-                    Auto-saved draft restored from <strong>{lastSavedAt || "earlier"}</strong>.
-                  </span>
-                </div>
+            <div className="flex flex-wrap items-center gap-[6px]">
+              <button
+                type="button"
+                onClick={handleCloseModal}
+                className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+              >
+                Cancel
+              </button>
+              {editingId ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmit(false)}
+                    disabled={submitting}
+                    className={`${TACTILE_SNOW} nd-tactile-join-mid inline-flex items-center gap-1.5 px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+                  >
+                    {submitting && <GearSpinner size={12} tone="dark" label="Saving" />}
+                    <span>{submitting ? "Saving..." : "Save Changes"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSubmit(true)}
+                    disabled={submitting}
+                    className={`${TACTILE_CRIMSON} nd-tactile-join-right inline-flex items-center gap-1.5 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    <span>{submitting ? "Resending..." : "Save & Resend"}</span>
+                  </button>
+                </>
+              ) : (
                 <button
                   type="button"
-                  onClick={handleDiscardDraft}
-                  className="text-xs font-bold text-coral hover:underline shrink-0 cursor-pointer"
+                  onClick={() => handleSubmit(false)}
+                  disabled={submitting}
+                  className={`${TACTILE_CRIMSON} nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
                 >
-                  Discard draft
+                  {submitting && <GearSpinner size={13} tone="light" label="Publishing" />}
+                  <span>
+                    {submitting
+                      ? "Publishing..."
+                      : form.scheduledFor
+                        ? "Schedule"
+                        : "Publish"}
+                  </span>
                 </button>
+              )}
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-6">
+          {/* Restored Draft Banner */}
+          {hasRestoredDraft && (
+            <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 border border-[#E0B434]/45 bg-[#E0B434]/10 text-xs">
+              <div className="flex items-center gap-2 text-white/85">
+                <Clock className="h-4 w-4 text-[#E0B434] shrink-0" />
+                <span>
+                  Auto-saved draft restored from{" "}
+                  <strong className="text-[#F6D570]">{lastSavedAt || "earlier"}</strong>.
+                </span>
               </div>
-            )}
+              <button
+                type="button"
+                onClick={handleDiscardDraft}
+                className="font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#F02B42] hover:underline cursor-pointer"
+              >
+                Discard Draft
+              </button>
+            </div>
+          )}
 
-            {/* Title (Rich Title Editor with Variable Tags) */}
+          {/* Title */}
+          <div>
+            <label className={ADMIN_LABEL}>Title &amp; Personalization Tags</label>
             <RichTitleEditor
               value={form.title}
               onChange={(title) => {
@@ -1039,31 +1145,30 @@ function AdminAnnouncementsPage() {
               }}
               error={formErrors.title}
               availableVariables={[
-                { label: "First Name", value: "{{first_name}}", description: "Student's first name (e.g. Alex)" },
-                { label: "Full Name", value: "{{student_name}}", description: "Full student name (e.g. Alex Adeyemi)" },
+                { label: "First Name", value: "{{first_name}}", description: "Student's first name" },
+                { label: "Full Name", value: "{{student_name}}", description: "Full student name" },
                 { label: "Matric No", value: "{{matric_no}}", description: "Matriculation number" },
                 { label: "Level", value: "{{level}}", description: "Academic level (e.g. 300L)" },
               ]}
             />
+          </div>
 
-            {/* Content (Rich Text Editor + AI Draft Studio Trigger) */}
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="text-sm font-bold text-navy flex items-center gap-2">
-                  Content
-                  <span className="text-xs text-slate font-normal">(Rich Text &amp; Personalization)</span>
-                </label>
-                <button
-                  type="button"
-                  onClick={() => setAiModalOpen(true)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-lime/40 hover:bg-lime border-[2px] border-navy text-xs font-bold text-navy transition-all shadow-[2px_2px_0_0_#000] active:translate-x-0.5 active:translate-y-0.5 cursor-pointer"
-                >
-                  <svg className="w-3.5 h-3.5 text-navy" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456zM16.894 20.567L16.5 21.75l-.394-1.183a2.25 2.25 0 00-1.423-1.423L13.5 18.75l1.183-.394a2.25 2.25 0 001.423-1.423l.394-1.183.394 1.183a2.25 2.25 0 001.423 1.423l1.183.394-1.183.394a2.25 2.25 0 00-1.423 1.423z" />
-                  </svg>
-                  Draft with AI Studio
-                </button>
-              </div>
+          {/* Content (crisp white document frame for rich HTML email typography) */}
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className={ADMIN_LABEL + " !mb-0"}>
+                Content (Rich Text &amp; Personalization)
+              </label>
+              <button
+                type="button"
+                onClick={() => setAiModalOpen(true)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#8E74D1]/50 bg-[#8E74D1]/15 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-[#C4B5FD] hover:bg-[#8E74D1] hover:text-white transition-colors cursor-pointer"
+              >
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Draft with Studio</span>
+              </button>
+            </div>
+            <div className="bg-white text-[#070707] border border-white/15">
               <RichTextEditor
                 value={form.content}
                 onChange={(content) => {
@@ -1071,287 +1176,279 @@ function AdminAnnouncementsPage() {
                   setFormErrors((p) => ({ ...p, content: undefined }));
                 }}
                 error={formErrors.content}
-                minHeight="min-h-[380px]"
+                minHeight="min-h-[320px]"
                 availableVariables={[
-                  { label: "First Name", value: "{{first_name}}", description: "Student's first name (e.g. Alex)" },
-                  { label: "Full Name", value: "{{student_name}}", description: "Full student name (e.g. Alex Adeyemi)" },
+                  { label: "First Name", value: "{{first_name}}", description: "Student's first name" },
+                  { label: "Full Name", value: "{{student_name}}", description: "Full student name" },
                   { label: "Matric No", value: "{{matric_no}}", description: "Matriculation number" },
                   { label: "Level", value: "{{level}}", description: "Academic level (e.g. 300L)" },
                   { label: "Department", value: "{{department}}", description: "Department name" },
                   { label: "Email", value: "{{email}}", description: "Student email address" },
                 ]}
               />
-              {formErrors.content && <p className="text-xs text-coral font-bold">{formErrors.content}</p>}
             </div>
+            {formErrors.content && (
+              <p className="font-mono text-[10.5px] text-[#F02B42] font-bold">
+                {formErrors.content}
+              </p>
+            )}
+          </div>
 
-            {/* Priority */}
-            <div className="space-y-1.5">
-              <label className="text-sm font-bold text-navy">Priority</label>
-              <div className="flex flex-wrap gap-2">
-                {(["low", "normal", "high", "urgent"] as const).map((p) => (
+          {/* Priority */}
+          <div>
+            <label className={ADMIN_LABEL}>Priority</label>
+            <div className="flex flex-wrap gap-2">
+              {(["low", "normal", "high", "urgent"] as const).map((p) => {
+                const active = form.priority === p;
+                return (
                   <button
                     key={p}
                     type="button"
                     onClick={() => setForm((f) => ({ ...f, priority: p }))}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold border-[3px] transition-colors ${
-                      form.priority === p
-                        ? "bg-navy border-lime text-snow"
-                        : "border-navy/20 text-navy/60 hover:border-navy/40"
+                    className={`px-4 py-2 border font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                      active
+                        ? "bg-white text-[#070707] border-white"
+                        : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40 hover:text-white"
                     }`}
                   >
                     {p}
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
+          </div>
 
-            {/* Target Audience */}
-            <div className="space-y-1.5">
-              <label className="text-sm font-bold text-navy">Audience</label>
-              <div className="flex flex-wrap gap-2">
-                {AUDIENCE_OPTIONS.map((opt) => (
+          {/* Target Audience */}
+          <div>
+            <label className={ADMIN_LABEL}>Audience</label>
+            <div className="flex flex-wrap gap-2">
+              {AUDIENCE_OPTIONS.map((opt) => {
+                const active = form.targetAudience === opt.value;
+                return (
                   <button
                     key={opt.value}
                     type="button"
-                    onClick={() => setForm((f) => ({
-                      ...f,
-                      targetAudience: opt.value,
-                      targetLevels: ["all", "ipe", "external", "specific_levels"].includes(opt.value) ? f.targetLevels : [],
-                      targetUserIds: opt.value === "specific_students" ? f.targetUserIds : [],
-                    }))}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold border-[3px] transition-colors ${
-                      form.targetAudience === opt.value
-                        ? "bg-navy border-lime text-snow"
-                        : "border-navy/20 text-navy/60 hover:border-navy/40"
-                    }`}
                     title={opt.desc}
+                    onClick={() => {
+                      setForm((f) => ({
+                        ...f,
+                        targetAudience: opt.value,
+                        targetLevels: ["all", "ipe", "external", "specific_levels"].includes(opt.value)
+                          ? f.targetLevels
+                          : [],
+                        targetUserIds: opt.value === "specific_students" ? f.targetUserIds : [],
+                      }));
+                      if (opt.value !== "specific_students") {
+                        setRecipientQuery("");
+                        setRecipientOptions([]);
+                      }
+                    }}
+                    className={`px-3.5 py-2 border font-mono text-[10px] font-bold uppercase tracking-[0.08em] transition-colors cursor-pointer ${
+                      active
+                        ? "bg-white text-[#070707] border-white"
+                        : "bg-[#0B0B0E] text-white/65 border-white/15 hover:border-white/40 hover:text-white"
+                    }`}
                   >
                     {opt.label}
                   </button>
-                ))}
-              </div>
+                );
+              })}
             </div>
+          </div>
 
-            {/* Target Levels */}
-            {["all", "ipe", "external", "specific_levels"].includes(form.targetAudience) && (
-              <div className="space-y-1.5">
-                <label className="text-sm font-bold text-navy">Target Levels</label>
-                <p className="text-xs text-slate">Leave empty to target all levels</p>
-                <div className="flex flex-wrap gap-2 mt-1">
-                  {LEVEL_OPTIONS.map((level) => (
+          {/* Target Levels */}
+          {["all", "ipe", "external", "specific_levels"].includes(form.targetAudience) && (
+            <div>
+              <label className={ADMIN_LABEL}>Target Levels (leave empty for all)</label>
+              <div className="flex flex-wrap gap-2">
+                {LEVEL_OPTIONS.map((level) => {
+                  const active = form.targetLevels.includes(level);
+                  return (
                     <button
                       key={level}
                       type="button"
                       onClick={() => toggleLevel(level)}
-                      className={`px-4 py-2 rounded-xl text-xs font-bold border-[3px] transition-colors ${
-                        form.targetLevels.includes(level)
-                          ? "bg-navy border-lime text-snow"
-                          : "border-navy/20 text-navy/60 hover:border-navy/40"
+                      className={`px-3.5 py-2 border font-mono text-[10px] font-bold uppercase tracking-[0.1em] transition-colors cursor-pointer ${
+                        active
+                          ? "bg-[#84CC3D] text-[#070707] border-[#84CC3D]"
+                          : "bg-[#0B0B0E] text-white/65 border-white/15 hover:border-white/40 hover:text-white"
                       }`}
                     >
                       {level}
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
+          )}
 
-            {form.targetAudience === "specific_students" && (
-              <div className="space-y-2">
-                <label className="text-sm font-bold text-navy">Select Students</label>
-                <input
-                  type="text"
-                  value={recipientQuery}
-                  onChange={(e) => {
-                    setRecipientQuery(e.target.value);
-                    setFormErrors((prev) => ({ ...prev, targetUserIds: undefined }));
-                  }}
-                  placeholder="Search by name, matric number, or email"
-                  className={`w-full px-4 py-3 rounded-2xl bg-ghost border-[3px] text-navy text-sm placeholder:text-slate transition-all ${formErrors.targetUserIds ? "border-coral" : "border-navy"}`}
-                />
-                {formErrors.targetUserIds && <p className="text-xs text-coral font-bold">{formErrors.targetUserIds}</p>}
-                {recipientLoading && <p className="text-xs text-slate">Searching students...</p>}
-                {!recipientLoading && recipientOptions.length > 0 && (
-                  <div className="max-h-36 overflow-y-auto rounded-2xl border-[2px] border-navy/20 bg-snow p-2 space-y-1">
-                    {recipientOptions.map((option) => {
-                      const selected = form.targetUserIds.includes(option.id);
-                      return (
-                        <button
-                          key={option.id}
-                          type="button"
-                          onClick={() => addRecipient(option)}
-                          disabled={selected}
-                          className={`w-full text-left px-3 py-2 rounded-xl border-[2px] text-xs transition-colors ${selected ? "bg-cloud border-navy/20 text-slate" : "bg-ghost border-navy/15 hover:border-navy text-navy"}`}
-                        >
-                          <p className="font-bold">{option.firstName} {option.lastName}</p>
-                          <p className="text-slate">
-                            {option.email}
-                            {option.matricNumber ? ` · ${option.matricNumber}` : ""}
-                            {option.gender ? ` · ${option.gender === "male" ? "Male" : "Female"}` : ""}
-                          </p>
-                        </button>
-                      );
-                    })}
-                  </div>
-                )}
-                {form.targetUserIds.length > 0 && (
-                  <div className="flex flex-wrap gap-2">
-                    {form.targetUserIds.map((userId) => (
-                      <span key={userId} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-cloud text-[11px] font-bold text-navy">
-                        {(() => {
-                          const selected = selectedRecipients.find((u) => u.id === userId);
-                          if (selected) return `${selected.firstName} ${selected.lastName}`.trim() || selected.email;
-                          return `${userId.slice(0, 8)}…`;
-                        })()}
-                        <button type="button" onClick={() => removeRecipient(userId)} className="text-coral hover:text-navy" aria-label="Remove recipient">×</button>
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {form.targetAudience === "custom_emails" && (
-              <CustomEmailListManager
-                emails={form.customEmails}
-                onChange={(emails) => setForm((prev) => ({ ...prev, customEmails: emails }))}
-                disabled={submitting}
+          {/* Specific Students Search */}
+          {form.targetAudience === "specific_students" && (
+            <div className="space-y-2.5">
+              <label className={ADMIN_LABEL}>Select Students</label>
+              <input
+                type="text"
+                value={recipientQuery}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  setRecipientQuery(next);
+                  if (next.trim().length < 2) setRecipientOptions([]);
+                  setFormErrors((prev) => ({ ...prev, targetUserIds: undefined }));
+                }}
+                placeholder="Search by name, matric number, or email..."
+                className={`${ADMIN_INPUT} ${formErrors.targetUserIds ? "!border-[#F02B42]" : ""}`}
               />
-            )}
+              {formErrors.targetUserIds && (
+                <p className="font-mono text-[10.5px] text-[#F02B42] font-bold">
+                  {formErrors.targetUserIds}
+                </p>
+              )}
+              {recipientLoading && (
+                <div className="flex items-center gap-2 text-xs text-white/50">
+                  <GearSpinner size={12} tone="light" label="Searching" />
+                  <span>Searching students...</span>
+                </div>
+              )}
+              {!recipientLoading && recipientOptions.length > 0 && (
+                <div
+                  data-lenis-prevent
+                  className="max-h-40 overflow-y-auto minimal-scroll border border-white/15 bg-[#0B0B0E] p-1.5 space-y-1"
+                >
+                  {recipientOptions.map((option) => {
+                    const selected = form.targetUserIds.includes(option.id);
+                    return (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => addRecipient(option)}
+                        disabled={selected}
+                        className={`w-full text-left px-3 py-2 border text-xs transition-colors ${
+                          selected
+                            ? "border-white/10 bg-white/[0.03] text-white/40 cursor-default"
+                            : "border-white/10 bg-[#141418] hover:border-[#84CC3D] text-white cursor-pointer"
+                        }`}
+                      >
+                        <p className="font-medium">
+                          {option.firstName} {option.lastName}
+                        </p>
+                        <p className="text-[11px] text-white/50">
+                          {option.email}
+                          {option.matricNumber ? ` · ${option.matricNumber}` : ""}
+                          {option.gender ? ` · ${option.gender === "male" ? "Male" : "Female"}` : ""}
+                        </p>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {form.targetUserIds.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {form.targetUserIds.map((userId) => {
+                    const selected = selectedRecipients.find((u) => u.id === userId);
+                    const label = selected
+                      ? `${selected.firstName} ${selected.lastName}`.trim() || selected.email
+                      : `${userId.slice(0, 8)}…`;
+                    return (
+                      <span
+                        key={userId}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-white/15 bg-[#0B0B0E] font-mono text-[10px] text-white"
+                      >
+                        <span>{label}</span>
+                        <button
+                          type="button"
+                          onClick={() => removeRecipient(userId)}
+                          className="text-[#F02B42] hover:text-white cursor-pointer"
+                          aria-label={`Remove ${label}`}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
-            {/* Attachments Section */}
-            <AnnouncementAttachments
-              attachments={form.attachments}
-              onChange={(attachments) => setForm((f) => ({ ...f, attachments }))}
+          {/* Custom Emails */}
+          {form.targetAudience === "custom_emails" && (
+            <CustomEmailListManager
+              emails={form.customEmails}
+              onChange={(emails) => setForm((prev) => ({ ...prev, customEmails: emails }))}
+              disabled={submitting}
             />
+          )}
 
-            {/* Options Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <label className="flex items-center gap-3 cursor-pointer">
-                <div
-                  onClick={() => setForm((f) => ({ ...f, isPinned: !f.isPinned }))}
-                  className={`relative w-11 h-6 rounded-full transition-colors border-[2px] ${
-                    form.isPinned ? "bg-navy border-lime" : "bg-cloud border-navy/20"
-                  }`}
-                >
-                  <div className={`absolute top-0.5 w-4 h-4 rounded-full shadow transition-transform ${
-                    form.isPinned ? "bg-lime left-5" : "bg-navy/30 left-0.5"
-                  }`} />
-                </div>
-                <span className="text-sm text-navy font-medium">Pin to top</span>
+          {/* Attachments */}
+          <AnnouncementAttachments
+            attachments={form.attachments}
+            onChange={(attachments) => setForm((f) => ({ ...f, attachments }))}
+          />
+
+          {/* Toggles */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="flex items-center gap-3 p-3.5 border border-white/12 bg-[#0B0B0E] cursor-pointer hover:border-white/25 transition-colors">
+              <input
+                type="checkbox"
+                checked={form.isPinned}
+                onChange={(e) => setForm((f) => ({ ...f, isPinned: e.target.checked }))}
+                className="h-4 w-4 accent-[#E0B434] cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-medium text-white">Pin to top</p>
+                <p className="text-[11px] text-white/45">Keep highlighted above newer notices</p>
+              </div>
+            </label>
+            <label className="flex items-center gap-3 p-3.5 border border-white/12 bg-[#0B0B0E] cursor-pointer hover:border-white/25 transition-colors">
+              <input
+                type="checkbox"
+                checked={form.sendEmail}
+                onChange={(e) => setForm((f) => ({ ...f, sendEmail: e.target.checked }))}
+                className="h-4 w-4 accent-[#84CC3D] cursor-pointer"
+              />
+              <div>
+                <p className="text-xs font-medium text-white">Send email notification</p>
+                <p className="text-[11px] text-white/45">Dispatch personalized email copy</p>
+              </div>
+            </label>
+          </div>
+
+          {/* Schedule & Expiry */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="ann-scheduled" className={ADMIN_LABEL}>
+                Schedule for later (optional)
               </label>
-
-              <label className="flex items-center gap-3 cursor-pointer">
-                <div
-                  onClick={() => setForm((f) => ({ ...f, sendEmail: !f.sendEmail }))}
-                  className={`relative w-11 h-6 rounded-full transition-colors border-[2px] ${
-                    form.sendEmail ? "bg-navy border-lime" : "bg-cloud border-navy/20"
-                  }`}
-                >
-                  <div className={`absolute top-0.5 w-4 h-4 rounded-full shadow transition-transform ${
-                    form.sendEmail ? "bg-lime left-5" : "bg-navy/30 left-0.5"
-                  }`} />
-                </div>
-                <span className="text-sm text-navy font-medium">Send email notification</span>
-              </label>
-            </div>
-
-            {/* Scheduling Row */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div className="space-y-1">
-                <label htmlFor="ann-scheduled" className="text-xs text-slate font-bold">Schedule for later (optional)</label>
-                <input
-                  id="ann-scheduled"
-                  type="datetime-local"
-                  value={form.scheduledFor}
-                  onChange={(e) => setForm((f) => ({ ...f, scheduledFor: e.target.value }))}
-                  className="w-full px-3 py-2.5 rounded-xl bg-ghost border-[3px] border-navy text-navy text-sm transition-all"
-                />
+              <input
+                id="ann-scheduled"
+                type="datetime-local"
+                value={form.scheduledFor}
+                onChange={(e) => setForm((f) => ({ ...f, scheduledFor: e.target.value }))}
+                className={`${ADMIN_INPUT} [color-scheme:dark]`}
+              />
               {form.scheduledFor && (
-                  <p className="text-[10px] text-sunny font-bold flex items-center gap-1">
-                    <svg aria-hidden="true" className="w-3 h-3" viewBox="0 0 24 24" fill="currentColor">
-                      <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25zM12.75 6a.75.75 0 00-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 000-1.5h-3.75V6z" clipRule="evenodd" />
-                    </svg>
-                    Will be published automatically at scheduled time
-                  </p>
-                )}
-              </div>
-
-              <div className="space-y-1">
-                <label htmlFor="ann-expires" className="text-xs text-slate font-bold">Expires at (optional)</label>
-                <input
-                  id="ann-expires"
-                  type="datetime-local"
-                  value={form.expiresAt}
-                  onChange={(e) => setForm((f) => ({ ...f, expiresAt: e.target.value }))}
-                  className="w-full px-3 py-2.5 rounded-xl bg-ghost border-[3px] border-navy text-navy text-sm transition-all"
-                />
-              </div>
+                <p className="mt-1.5 font-mono text-[10px] text-[#E0B434]">
+                  Publishes automatically at the scheduled time.
+                </p>
+              )}
             </div>
-
-            {/* Actions */}
-            <div className="flex items-center justify-between gap-3 pt-4 border-t-[3px] border-navy/10">
-              <button
-                type="button"
-                onClick={() => setPreviewModalOpen(true)}
-                className="px-4 py-2.5 rounded-2xl border-[3px] border-navy/30 bg-snow text-navy text-sm font-bold hover:border-navy hover:bg-cloud transition-colors flex items-center gap-2 cursor-pointer shadow-[2px_2px_0_0_#000] active:translate-x-0.5 active:translate-y-0.5"
-              >
-                <svg className="w-4 h-4 text-navy/70" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                </svg>
-                Preview &amp; Test
-              </button>
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleCloseModal}
-                  className="px-5 py-2.5 rounded-2xl border-[3px] border-navy text-sm font-bold text-navy hover:bg-cloud transition-colors cursor-pointer"
-                >
-                  Cancel
-                </button>
-
-                {editingId ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => handleSubmit(false)}
-                      disabled={submitting}
-                      className="px-5 py-2.5 rounded-2xl border-[3px] border-navy bg-snow text-navy text-sm font-bold hover:bg-cloud disabled:opacity-40 transition-all cursor-pointer shadow-[2px_2px_0_0_#000] active:translate-x-0.5 active:translate-y-0.5"
-                      title="Update announcement quietly without re-sending emails or notifications"
-                    >
-                      {submitting ? "Saving..." : "Save Changes"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleSubmit(true)}
-                      disabled={submitting}
-                      className="px-6 py-2.5 rounded-2xl bg-navy border-[3px] border-lime text-snow text-sm font-bold press-4 press-lime disabled:opacity-40 transition-all cursor-pointer flex items-center gap-2"
-                      title="Save changes and re-dispatch emails & in-app notifications to recipients"
-                    >
-                      <svg className="w-4 h-4 text-lime" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5}>
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
-                      </svg>
-                      {submitting ? "Resending..." : "Save & Resend"}
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => handleSubmit(false)}
-                    disabled={submitting}
-                    className="px-6 py-2.5 rounded-2xl bg-navy border-[3px] border-lime text-snow text-sm font-bold press-4 press-lime disabled:opacity-40 transition-all cursor-pointer"
-                  >
-                    {submitting ? "Publishing..." : form.scheduledFor ? "Schedule" : "Publish"}
-                  </button>
-                )}
-              </div>
+            <div>
+              <label htmlFor="ann-expires" className={ADMIN_LABEL}>
+                Expires at (optional)
+              </label>
+              <input
+                id="ann-expires"
+                type="datetime-local"
+                value={form.expiresAt}
+                onChange={(e) => setForm((f) => ({ ...f, expiresAt: e.target.value }))}
+                className={`${ADMIN_INPUT} [color-scheme:dark]`}
+              />
             </div>
           </div>
         </div>
-      )}
+      </AdminModal>
 
-      {/* ── AI Draft Studio Modal ───────── */}
+      {/* AI Draft Studio */}
       <AnnouncementAIDraftModal
         isOpen={aiModalOpen}
         onClose={() => setAiModalOpen(false)}
@@ -1370,7 +1467,7 @@ function AdminAnnouncementsPage() {
         }}
       />
 
-      {/* ── Preview & Test Modal ───────── */}
+      {/* Preview & Test */}
       <AnnouncementPreviewModal
         isOpen={previewModalOpen}
         onClose={() => setPreviewModalOpen(false)}
@@ -1379,9 +1476,34 @@ function AdminAnnouncementsPage() {
         attachments={form.attachments}
         priority={form.priority}
         audience={form.targetAudience}
+        targetLevels={form.targetLevels}
         scheduledFor={form.scheduledFor}
       />
-    </>
+
+      {/* Delete Confirm */}
+      <AdminConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleDelete}
+        title="Delete Announcement"
+        message={`Permanently delete "${deleteTarget?.title || ""}"? This cannot be undone.`}
+        confirmLabel="Delete"
+        variant="danger"
+        isLoading={deleting}
+      />
+
+      {/* Resend Confirm */}
+      <AdminConfirmModal
+        isOpen={Boolean(resendTarget)}
+        onClose={() => !resending && setResendTarget(null)}
+        onConfirm={handleQuickResend}
+        title="Resend Broadcast"
+        message={`Resend email and in-app notifications for "${resendTarget?.title || ""}" to all targeted recipients?`}
+        confirmLabel="Resend"
+        variant="warning"
+        isLoading={resending}
+      />
+    </div>
   );
 }
 

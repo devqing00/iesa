@@ -3985,6 +3985,18 @@ async def pause_live_quiz_session(
     if updated_live:
         await _broadcast_live_state(db, updated_live)
 
+    from app.core.audit import AuditLogger
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.IEPOD_QUIZ_PAUSED,
+        resource_type="iepod_quiz",
+        resource_id=str(live_doc.get("_id")),
+        resource_label=join_code,
+        session_id=session_id,
+        details={"joinCode": join_code, "remainingSeconds": remaining},
+    )
+
     return {
         "paused": True,
         "resultingPhase": str((updated_live or live_doc).get("phase") or LIVE_PHASE_WAITING),
@@ -4052,6 +4064,18 @@ async def resume_live_quiz_session(
         updated_live, transitioned = await _process_live_auto_transitions(db, updated_live)
         await _broadcast_live_state(db, updated_live)
 
+    from app.core.audit import AuditLogger
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.IEPOD_QUIZ_RESUMED,
+        resource_type="iepod_quiz",
+        resource_id=str(live_doc.get("_id")),
+        resource_label=join_code,
+        session_id=session_id,
+        details={"joinCode": join_code, "remainingSeconds": remaining},
+    )
+
     return {
         "paused": False,
         "resultingPhase": str((updated_live or live_doc).get("phase") or LIVE_PHASE_WAITING),
@@ -4085,6 +4109,18 @@ async def force_resync_live_quiz(
     updated_live = await db.iepod_live_quiz_sessions.find_one({"_id": live_doc.get("_id")})
     if updated_live:
         await _broadcast_live_state(db, updated_live)
+
+    from app.core.audit import AuditLogger
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.IEPOD_QUIZ_RESYNCED,
+        resource_type="iepod_quiz",
+        resource_id=str(live_doc.get("_id")),
+        resource_label=join_code,
+        session_id=session_id,
+        details={"joinCode": join_code},
+    )
 
     return {
         "resynced": True,

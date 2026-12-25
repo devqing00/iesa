@@ -4,7 +4,9 @@ import { useEffect, ComponentType } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { usePermissions } from "@/context/PermissionsContext";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 import { buildAuthRedirect, pathWithQuery } from "@/lib/authRedirect";
+import { getPortalDestination } from "@/lib/studentAccess";
 
 interface WithAuthOptions {
   requiredPermission?: string;
@@ -62,20 +64,20 @@ export function withAuth<P extends object>(
     } = options;
 
     useEffect(() => {
-      // Wait for auth and permissions to load
-      if (authLoading || permissionsLoading || !permissionsLoaded) return;
+      // Redirect unauthenticated users immediately without waiting for permissions
+      if (authLoading) return;
 
-      // Check authentication
       if (!user) {
         const targetPath = pathWithQuery(pathname, searchParams?.toString());
         router.push(buildAuthRedirect(redirectTo, targetPath));
         return;
       }
 
-      // Determine correct dashboard based on user role
-      const dashboardPath = userProfile?.role === "admin" || userProfile?.role === "exco"
-        ? "/admin/dashboard"
-        : "/dashboard";
+      // Wait for permissions to load once authenticated
+      if (permissionsLoading || !permissionsLoaded) return;
+
+      // Determine correct dashboard based on active user ecosystem & role
+      const dashboardPath = getPortalDestination(userProfile).href;
 
       // Helper to show toast once and redirect
       const denyAccess = () => {
@@ -124,41 +126,25 @@ export function withAuth<P extends object>(
       router,
     ]);
 
-    // Show loading state
-    if (authLoading || permissionsLoading || !permissionsLoaded) {
-      return (
-        <div className="min-h-screen bg-ghost p-6">
-          <div className="max-w-7xl mx-auto space-y-6">
-            {/* Header skeleton */}
-            <div className="flex items-center justify-between">
-              <div className="space-y-2">
-                <div className="h-8 w-48 bg-cloud rounded-xl animate-pulse" />
-                <div className="h-4 w-32 bg-cloud rounded animate-pulse" />
-              </div>
-              <div className="h-10 w-24 bg-cloud rounded-2xl animate-pulse" />
-            </div>
-            {/* Stat cards skeleton */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {[...Array(4)].map((_, i) => (
-                <div key={i} className="bg-snow border-[3px] border-cloud rounded-3xl p-6 space-y-3">
-                  <div className="h-3 w-20 bg-cloud rounded animate-pulse" />
-                  <div className="h-8 w-16 bg-cloud rounded animate-pulse" />
-                </div>
-              ))}
-            </div>
-            {/* Content skeleton */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {[...Array(2)].map((_, i) => (
-                <div key={i} className="bg-snow border-[3px] border-cloud rounded-3xl p-6 space-y-4">
-                  <div className="h-5 w-32 bg-cloud rounded animate-pulse" />
-                  <div className="space-y-2">
-                    <div className="h-4 w-full bg-cloud rounded animate-pulse" />
-                    <div className="h-4 w-2/3 bg-cloud rounded animate-pulse" />
-                  </div>
-                </div>
-              ))}
-            </div>
+    // Show ecosystem-aware loading state
+    if (authLoading || (user && (permissionsLoading || !permissionsLoaded))) {
+      const isAdminRoute = pathname?.startsWith("/admin");
+      if (isAdminRoute) {
+        return (
+          <div className="min-h-[60vh] w-full bg-[#09090B] text-white flex flex-col items-center justify-center gap-4 px-6">
+            <GearSpinner size={44} tone="light" accentColor="#F02B42" label="Loading admin view" />
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-white/50">
+              Loading module...
+            </p>
           </div>
+        );
+      }
+      return (
+        <div className="min-h-[60vh] w-full bg-[#FAFAFA] text-[#111111] flex flex-col items-center justify-center gap-4 px-6">
+          <GearSpinner size={40} tone="dark" label="Loading page" />
+          <p className="font-mono text-[10.5px] uppercase tracking-[0.18em] text-black/45">
+            Loading...
+          </p>
         </div>
       );
     }

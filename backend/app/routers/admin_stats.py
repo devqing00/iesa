@@ -60,10 +60,17 @@ async def _fetch_upcoming_birthdays(db, days_ahead: int = 14, limit: int = 8) ->
 
     for user in users:
         dob_value = user.get("dateOfBirth")
-        if not isinstance(dob_value, (datetime, date)):
+        if isinstance(dob_value, datetime):
+            dob = dob_value.date()
+        elif isinstance(dob_value, date):
+            dob = dob_value
+        elif isinstance(dob_value, str):
+            try:
+                dob = datetime.fromisoformat(dob_value.replace("Z", "+00:00")).date()
+            except ValueError:
+                continue
+        else:
             continue
-
-        dob = dob_value.date() if isinstance(dob_value, datetime) else dob_value
         this_year_birthday = _safe_birthday_for_year(dob, today.year)
         next_birthday = this_year_birthday if this_year_birthday >= today else _safe_birthday_for_year(dob, today.year + 1)
         days_until = (next_birthday - today).days
@@ -107,13 +114,13 @@ async def get_admin_stats(
     db = get_database()
 
     # --- Run all lightweight count / aggregation queries in parallel ---
-    import asyncio
-    from datetime import datetime, timedelta, timezone
-
     now = datetime.now(timezone.utc)
     seven_days_ago = now - timedelta(days=7)
     active_window = now - timedelta(minutes=3)
     seen_24h_window = now - timedelta(hours=24)
+
+    # Resolve active session first so parallel aggregations can safely scope to it
+    active_session_doc = await db["sessions"].find_one({"isActive": True})
 
     (
         total_students,
@@ -121,7 +128,6 @@ async def get_admin_stats(
         total_payments,
         total_events,
         total_announcements,
-        active_session_doc,
         enrollments_by_level,
         payments_by_status,
         recent_audit_logs,
@@ -145,10 +151,9 @@ async def get_admin_stats(
         db["payments"].count_documents({}),
         db["events"].count_documents({}),
         db["announcements"].count_documents({}),
-        # Active session (single document)
-        db["sessions"].find_one({"isActive": True}),
-        # Enrollments grouped by level — normalise int (400) and string (400L) to same bucket
+        # Enrollments grouped by level — scope to active session & normalise int (400) / string (400L)
         db["enrollments"].aggregate([
+            {"$match": {"sessionId": str(active_session_doc["_id"]), "isActive": True}} if active_session_doc else {"$match": {"isActive": True}},
             {"$addFields": {
                 "_levelNorm": {
                     "$cond": [
@@ -161,8 +166,8 @@ async def get_admin_stats(
             {"$group": {"_id": "$_levelNorm", "count": {"$sum": 1}}},
             {"$sort": {"_id": 1}},
         ]).to_list(length=100),
-        # Payments grouped by status
-        db["payments"].aggregate([
+        # Payment / transfer statuses (real status field lives on transactions & bankTransfers, not payments)
+        db["transactions"].aggregate([
             {"$group": {"_id": "$status", "count": {"$sum": 1}}},
         ]).to_list(length=20),
         # 5 most recent audit log entries
@@ -225,13 +230,6 @@ async def get_admin_stats(
 
     # --- Normalise enrollments by level into ordered list ---
     level_order = ["100L", "200L", "300L", "400L", "500L"]
-    level_map = {doc["_id"]: doc["count"] for doc in enrollments_by_level if doc["_id"]}
-    ordered_levels = [
-        {"level": lvl, "count": level_map.pop(lvl, 0)}
-        for lvl in level_order
-        if lvl in level_map or False  # only include levels with data
-    ]
-    # Pop trick not ideal—rebuild:
     level_map_full = {doc["_id"]: doc["count"] for doc in enrollments_by_level if doc["_id"]}
     ordered_levels = []
     for lvl in level_order:
@@ -329,8 +327,12 @@ async def get_engagement_analytics(
     - IEPOD completion rates
     - Library upload/download velocity (last 30 days)
     """
+    cache_key = "admin_stats:engagement"
+    cached = await cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     db = get_database()
-    from datetime import timedelta
     now = datetime.now(timezone.utc)
     thirty_days_ago = now - timedelta(days=30)
     seven_days_ago = now - timedelta(days=7)
@@ -368,7 +370,7 @@ async def get_engagement_analytics(
         }),
     )
 
-    return {
+    result = {
         "inactiveStudents": inactive_students,
         "totalStudents": total_users,
         "activeStudents7d": login_activity,
@@ -380,6 +382,8 @@ async def get_engagement_analytics(
         },
         "aiUsage7d": ai_7d,
     }
+    await cache_set(cache_key, result, ttl=60)
+    return result
 
 
 async def _count_unenrolled(db, session_id: str) -> int:
@@ -401,7 +405,7 @@ async def _iepod_stats(db, session_id: str) -> dict:
         return {"totalRegistrations": 0, "completionRate": 0, "byPhase": {}}
     pipeline = [
         {"$match": {"sessionId": session_id}},
-        {"$group": {"_id": "$currentPhase", "count": {"$sum": 1}}},
+        {"$group": {"_id": {"$ifNull": ["$phase", "unknown"]}, "count": {"$sum": 1}}},
     ]
     by_phase = {doc["_id"]: doc["count"] async for doc in db["iepod_registrations"].aggregate(pipeline)}
     completed = by_phase.get("completed", 0) + by_phase.get("pitch", 0)
@@ -428,6 +432,11 @@ async def get_payment_analytics(
     - Collection rate by payment category
     - Monthly collection trend
     """
+    cache_key = "admin_stats:payment_analytics"
+    cached = await cache_get(cache_key)
+    if cached is not None:
+        return cached
+
     db = get_database()
     active_session = await db["sessions"].find_one({"isActive": True})
     if not active_session:
@@ -435,81 +444,63 @@ async def get_payment_analytics(
     session_id = str(active_session["_id"])
     now = datetime.now(timezone.utc)
 
-    # Get all payment dues for session
-    payments = await db["payments"].find({"sessionId": session_id}).to_list(length=200)
+    # Fetch payment dues and active enrollment count in parallel (eliminates N+1 storm)
+    payments, active_enrollment_count = await asyncio.gather(
+        db["payments"].find({"sessionId": session_id}).to_list(length=200),
+        db["enrollments"].count_documents({"sessionId": session_id, "isActive": True}),
+    )
+    target_count = max(active_enrollment_count, 1)
+    payment_ids = [str(p["_id"]) for p in payments]
 
     total_expected = 0
-    total_collected_paystack = 0
-    total_collected_transfer = 0
     by_category = {}
-    total_students_owing = 0
 
     for p in payments:
         amount = p.get("amount", 0)
         paid_by = p.get("paidBy", [])
         category = p.get("category", "General")
-        total_expected += amount * await _estimate_target_count(db, session_id, p)
+        total_expected += amount * target_count
 
-        # Online transactions for this payment (Paystack + Bachs)
-        tx_count_paystack = await db["paystackTransactions"].count_documents({
-            "paymentId": str(p["_id"]),
-            "status": "success",
-        })
-        tx_count_bachs = await db["bachsTransactions"].count_documents({
-            "paymentId": str(p["_id"]),
-            "status": {"$in": ["verified", "success"]},
-        })
-        tx_count = tx_count_paystack + tx_count_bachs
-        # Bank transfers approved for this payment
-        bt_count = await db["bankTransfers"].count_documents({
-            "paymentId": str(p["_id"]),
-            "status": "approved",
-        })
-
-        collected = amount * len(paid_by)
         if category not in by_category:
             by_category[category] = {"title": p.get("title", ""), "amount": amount, "paidCount": 0, "totalTarget": 0}
         by_category[category]["paidCount"] += len(paid_by)
+        by_category[category]["totalTarget"] += target_count
 
-    # Total collected from Paystack
+    six_months_ago = now - timedelta(days=180)
     paystack_pipeline = [
-        {"$match": {"status": "success", "metadata.sessionId": session_id}},
+        {"$match": {"status": "success", "paymentId": {"$in": payment_ids}}},
         {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
     ]
-    paystack_result = await db["paystackTransactions"].aggregate(paystack_pipeline).to_list(length=1)
-    total_collected_paystack = paystack_result[0]["total"] if paystack_result else 0
-
-    # Total collected from Bachs
     bachs_pipeline = [
-        {"$match": {"status": {"$in": ["verified", "success"]}}},
+        {"$match": {"status": {"$in": ["verified", "success"]}, "paymentId": {"$in": payment_ids}}},
         {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
     ]
-    bachs_result = await db["bachsTransactions"].aggregate(bachs_pipeline).to_list(length=1)
-    total_collected_bachs = bachs_result[0]["total"] if bachs_result else 0
-
-    # Total collected from approved bank transfers
     bt_pipeline = [
         {"$match": {"status": "approved", "sessionId": session_id}},
         {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
     ]
-    bt_result = await db["bankTransfers"].aggregate(bt_pipeline).to_list(length=1)
+
+    paystack_result, bachs_result, bt_result, monthly_trend = await asyncio.gather(
+        db["paystackTransactions"].aggregate(paystack_pipeline).to_list(length=1) if payment_ids else _const([]),
+        db["bachsTransactions"].aggregate(bachs_pipeline).to_list(length=1) if payment_ids else _const([]),
+        db["bankTransfers"].aggregate(bt_pipeline).to_list(length=1),
+        db["transactions"].aggregate([
+            {"$match": {"status": "verified", "createdAt": {"$gte": six_months_ago}}},
+            {"$group": {
+                "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
+                "amount": {"$sum": "$amount"},
+                "count": {"$sum": 1},
+            }},
+            {"$sort": {"_id": 1}},
+        ]).to_list(length=12),
+    )
+
+    total_collected_paystack = paystack_result[0]["total"] if paystack_result else 0
+    total_collected_bachs = bachs_result[0]["total"] if bachs_result else 0
     total_collected_transfer = bt_result[0]["total"] if bt_result else 0
-
-    # Monthly trend (last 6 months) across all verified transactions
-    six_months_ago = now - timedelta(days=180)
-    monthly_trend = await db["transactions"].aggregate([
-        {"$match": {"status": "verified", "createdAt": {"$gte": six_months_ago}}},
-        {"$group": {
-            "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
-            "amount": {"$sum": "$amount"},
-            "count": {"$sum": 1},
-        }},
-        {"$sort": {"_id": 1}},
-    ]).to_list(length=12)
-
     total_collected = total_collected_paystack + total_collected_bachs + total_collected_transfer
 
-    return {
+    result = {
         "sessionName": active_session.get("name"),
         "totalCollected": total_collected,
         "totalCollectedOnline": total_collected_paystack + total_collected_bachs,
@@ -538,10 +529,5 @@ async def get_payment_analytics(
             for p in payments
         ],
     }
-
-
-async def _estimate_target_count(db, session_id: str, payment: dict) -> int:
-    """Estimate how many students a payment targets."""
-    # Simple: count active enrollments for the session
-    count = await db["enrollments"].count_documents({"sessionId": session_id, "isActive": True})
-    return max(count, 1)
+    await cache_set(cache_key, result, ttl=60)
+    return result

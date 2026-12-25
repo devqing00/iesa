@@ -3,43 +3,35 @@
 import { useEffect, useRef, useState } from "react";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { Modal } from "@/components/ui/Modal";
+import { TACTILE_DARK, TACTILE_LIGHT } from "@/components/student/StudentPrimitives";
 
 const DISMISS_KEY = "iesa_push_prompt_dismissed_v1";
 const DISMISS_DURATION_MS = 24 * 60 * 60 * 1000;
 
+function readInitialDismissed(): boolean {
+  if (typeof window === "undefined") return true;
+  const stored = window.localStorage.getItem(DISMISS_KEY);
+  if (!stored) return false;
+  if (stored === "1") {
+    window.localStorage.setItem(DISMISS_KEY, String(Date.now()));
+    return true;
+  }
+  const dismissedAt = Number(stored);
+  if (!Number.isFinite(dismissedAt)) {
+    window.localStorage.removeItem(DISMISS_KEY);
+    return false;
+  }
+  const isWithinSnooze = Date.now() - dismissedAt < DISMISS_DURATION_MS;
+  if (!isWithinSnooze) {
+    window.localStorage.removeItem(DISMISS_KEY);
+  }
+  return isWithinSnooze;
+}
+
 export default function AutoPushEnrollment() {
   const { supported, permission, subscribed, loading, error, subscribe } = usePushNotifications();
   const attemptedAutoEnrollRef = useRef(false);
-  const [dismissed, setDismissed] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const stored = window.localStorage.getItem(DISMISS_KEY);
-    if (!stored) {
-      setDismissed(false);
-      return;
-    }
-
-    if (stored === "1") {
-      const now = Date.now();
-      window.localStorage.setItem(DISMISS_KEY, String(now));
-      setDismissed(true);
-      return;
-    }
-
-    const dismissedAt = Number(stored);
-    if (!Number.isFinite(dismissedAt)) {
-      window.localStorage.removeItem(DISMISS_KEY);
-      setDismissed(false);
-      return;
-    }
-
-    const isWithinSnooze = Date.now() - dismissedAt < DISMISS_DURATION_MS;
-    if (!isWithinSnooze) {
-      window.localStorage.removeItem(DISMISS_KEY);
-    }
-    setDismissed(isWithinSnooze);
-  }, []);
+  const [dismissed, setDismissed] = useState<boolean>(readInitialDismissed);
 
   useEffect(() => {
     if (!supported) return;
@@ -61,35 +53,33 @@ export default function AutoPushEnrollment() {
   const showModal = supported && !subscribed && permission === "default" && !dismissed;
   if (!showModal) return null;
 
-  const handleEnable = async () => {
-    await subscribe();
-  };
-
   return (
     <Modal isOpen={showModal} onClose={hidePrompt} title="Stay Updated Instantly" size="md">
       <div className="space-y-4">
-        <p className="text-sm text-navy">
-          Allow notifications so you never miss urgent announcements, payment deadlines, or timetable updates.
+        <p className="text-sm text-black/70 leading-relaxed">
+          Allow notifications so you never miss urgent announcements, payment deadlines, or timetable changes.
         </p>
-        <div className="rounded-2xl border-2 border-navy bg-lime-light p-3 text-xs text-navy">
-          You&apos;ll get alerts even when this tab is closed.
+        <div className="border-2 border-[#070707] border-l-4 border-l-[#84CC3D] bg-[#F5F9EE] p-3 text-xs font-medium text-[#070707]">
+          You will receive alerts even when this tab is closed.
         </div>
         {error && (
-          <div className="rounded-2xl border-2 border-coral bg-coral-light p-3 text-xs text-coral">
+          <div className="border-2 border-[#F02B42] border-l-4 border-l-[#F02B42] bg-[#FFF1F2] p-3 text-xs text-[#B81D30]">
             {error}
           </div>
         )}
-        <div className="flex flex-wrap items-center gap-2">
-          <button type="button"
-            onClick={handleEnable}
+        <div className="flex flex-wrap items-center gap-2.5 pt-1">
+          <button
+            type="button"
+            onClick={() => void subscribe()}
             disabled={loading}
-            className="rounded-xl border-[3px] border-navy bg-lime px-4 py-2 text-body font-bold text-sm text-navy press-3 press-navy disabled:opacity-60"
+            className={`${TACTILE_DARK} px-5 py-2.5 text-xs font-bold disabled:opacity-60`}
           >
             {loading ? "Enabling..." : "Enable Notifications"}
           </button>
-          <button type="button"
+          <button
+            type="button"
             onClick={hidePrompt}
-            className="rounded-xl border-[3px] border-navy bg-snow px-4 py-2 text-body font-bold text-sm text-navy press-3 press-black"
+            className={`${TACTILE_LIGHT} px-5 py-2.5 text-xs font-bold`}
           >
             Not now
           </button>

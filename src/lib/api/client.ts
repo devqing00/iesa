@@ -173,7 +173,13 @@ async function handleErrorResponse(response: Response): Promise<never> {
   
   try {
     const errorBody = await response.json();
-    detail = errorBody.detail || errorBody.message || detail;
+    const nestedMsg =
+      errorBody?.error && typeof errorBody.error === 'object'
+        ? errorBody.error.message
+        : typeof errorBody?.error === 'string'
+          ? errorBody.error
+          : undefined;
+    detail = nestedMsg || errorBody.detail || errorBody.message || detail;
     if (errorBody.retryAfter && typeof errorBody.retryAfter === 'number') {
       retryAfter = errorBody.retryAfter;
     }

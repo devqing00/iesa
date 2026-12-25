@@ -168,6 +168,29 @@ async def get_my_permissions(user: dict = Depends(get_current_user)):
     }
 
 
+class SeenGuideRequest(PydanticBaseModel):
+    toolId: str = Field(..., min_length=1, max_length=80)
+
+
+@router.post("/me/seen-guides")
+async def mark_guide_seen(
+    payload: SeenGuideRequest,
+    user: dict = Depends(get_current_user),
+):
+    """Persist that the authenticated user has seen a page guide so it never auto-opens again."""
+    db = get_database()
+    tool_id = payload.toolId.strip()
+    if not tool_id:
+        raise HTTPException(status_code=400, detail="toolId is required")
+
+    await db["users"].update_one(
+        {"_id": ObjectId(user["_id"])},
+        {"$addToSet": {"seenGuides": tool_id}},
+    )
+    updated = await db["users"].find_one({"_id": ObjectId(user["_id"])}, {"seenGuides": 1})
+    return {"seenGuides": (updated or {}).get("seenGuides", [])}
+
+
 @router.patch("/me", response_model=User)
 async def update_my_profile(
     profile_update: UserUpdate,
@@ -192,6 +215,23 @@ async def update_my_profile(
     if isinstance(update_data.get("dateOfBirth"), date):
         dob = update_data["dateOfBirth"]
         update_data["dateOfBirth"] = datetime(dob.year, dob.month, dob.day, tzinfo=timezone.utc)
+
+    # Sanitize alumni web URLs safely
+    for url_field in ("linkedinUrl", "portfolioUrl", "bookingUrl"):
+        if url_field in update_data:
+            raw_url = update_data[url_field]
+            if not raw_url or not str(raw_url).strip():
+                update_data[url_field] = None
+            else:
+                cleaned = str(raw_url).strip()
+                if cleaned.lower().startswith(("javascript:", "data:", "vbscript:")):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid URL scheme for {url_field}",
+                    )
+                if not cleaned.startswith(("https://", "http://")):
+                    cleaned = f"https://{cleaned}"
+                update_data[url_field] = cleaned
     
     update_data["updatedAt"] = datetime.now(timezone.utc)
     
@@ -235,12 +275,12 @@ async def upload_profile_picture(
             detail="File must be an image"
         )
     
-    # Validate file size (max 2MB to stay within Cloudinary free tier)
+    # Validate file size (max 5MB; Cloudinary resizes avatar to 400x400)
     content = await file.read()
-    if len(content) > 2 * 1024 * 1024:
+    if len(content) > 5 * 1024 * 1024:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Image size must be less than 2MB"
+            detail="Image size must be less than 5MB"
         )
     
     try:
@@ -967,13 +1007,18 @@ async def update_user_role(
         )
     
     # Audit log the role change
+    target_name = f"{target_user.get('firstName', '')} {target_user.get('lastName', '')}".strip() or None
     await audit_user_role_change(
         actor_id=admin_user["_id"],
         actor_email=admin_user.get("email", "unknown"),
+        actor_name=f"{admin_user.get('firstName', '')} {admin_user.get('lastName', '')}".strip() or None,
         target_user_id=user_id,
+        target_email=target_user.get("email"),
+        target_name=target_name,
         old_role=old_role,
         new_role=new_role,
-        ip_address=request.client.host if request.client else None
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
     )
     
     # M3: Bust permissions cache after role change
@@ -1035,10 +1080,11 @@ async def update_user_academic_info(
         update_data["admissionYear"] = admission_year
     
     if current_level is not None:
-        if current_level not in ["100L", "200L", "300L", "400L", "500L"]:
+        allowed_levels = ["100L", "200L", "300L", "400L", "500L", "600L", "700L", "Alumni"]
+        if current_level not in allowed_levels:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Current level must be one of: 100L, 200L, 300L, 400L, 500L"
+                detail=f"Current level must be one of: {', '.join(allowed_levels)}"
             )
         old_values["currentLevel"] = target_user.get("currentLevel")
         update_data["currentLevel"] = current_level
@@ -1554,11 +1600,12 @@ async def delete_account(
 
 @router.post("/batch-onboarding-emails")
 async def batch_send_onboarding_emails(
-    user: dict = Depends(require_permission("user:manage")),
+    request: Request,
+    user: dict = Depends(require_permission("user:edit_role")),
 ):
     """
     Send onboarding reminder emails to all users who have not completed their onboarding.
-    Only users with 'user:manage' permission (e.g., super_admin) can trigger this.
+    Only users with 'user:edit_role' permission (e.g., super_admin) can trigger this.
     """
     db = get_database()
     users = db["users"]
@@ -1583,17 +1630,26 @@ async def batch_send_onboarding_emails(
             continue
             
         try:
+            eco = "alumni" if str(u.get("currentLevel") or "").strip().lower() == "alumni" else "student"
             await email_service.send_template_email(
                 to=email,
                 template=EmailTemplate.ONBOARDING_REMINDER,
                 context={
-                    "name": u.get("firstName", "Student")
+                    "name": u.get("firstName", "Graduate" if eco == "alumni" else "Student"),
+                    "ecosystem": eco,
                 }
             )
             count += 1
         except Exception as e:
             print(f"Failed to send onboarding email to {email}: {e}")
             
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.USER_ONBOARDING_EMAILS_DISPATCHED,
+        resource_type="user",
+        details={"sentCount": count, "eligibleCount": len(incomplete_users)},
+    )
     return {"message": f"Sent onboarding reminder emails to {count} users.", "count": count}
 class FcmTokenRequest(PydanticBaseModel):
     token: str

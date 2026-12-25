@@ -2,7 +2,6 @@
 
 import { useState, useEffect, useCallback, useRef, useMemo, useLayoutEffect } from "react";
 import { useAuth } from "@/context/AuthContext";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -29,7 +28,31 @@ import type {
   LiveQuizWsPacket,
   LiveLeaderboardItem,
 } from "@/lib/api";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_DARK,
+  TACTILE_LIGHT,
+  TACTILE_LIME,
+  TACTILE_SNOW,
+  TACTILE_TEAL,
+  TACTILE_SUNNY,
+} from "@/components/student/StudentPrimitives";
+
+const SIGNAL = {
+  crimson: "#F02B42",
+  teal: "#3EA898",
+  lavender: "#8E74D1",
+  sunny: "#E0B434",
+  lime: "#84CC3D",
+  obsidian: "#070707",
+} as const;
 
 type View = "list" | "quiz" | "result" | "leaderboard" | "live";
 
@@ -67,7 +90,7 @@ function OptionGlyph({ index, className }: { index: number; className?: string }
   if (index % 4 === 2) {
     return (
       <svg aria-hidden="true" viewBox="0 0 20 20" className={shared} fill="currentColor">
-        <rect x="4" y="4" width="12" height="12" rx="2" />
+        <rect x="4" y="4" width="12" height="12" />
       </svg>
     );
   }
@@ -78,16 +101,15 @@ function OptionGlyph({ index, className }: { index: number; className?: string }
   );
 }
 
-function optionMarkerPalette(index: number) {
-  if (index % 4 === 0) return "bg-coral-light text-coral border-coral/40";
-  if (index % 4 === 1) return "bg-lime-light text-lime-dark border-lime/50";
-  if (index % 4 === 2) return "bg-lavender-light text-lavender border-lavender/50";
-  return "bg-sunny-light text-sunny border-sunny/50";
+function optionMarkerStyle(index: number): { backgroundColor: string; color: string; borderColor: string } {
+  if (index % 4 === 0) return { backgroundColor: SIGNAL.crimson, color: "#FFFFFF", borderColor: SIGNAL.obsidian };
+  if (index % 4 === 1) return { backgroundColor: SIGNAL.lime, color: SIGNAL.obsidian, borderColor: SIGNAL.obsidian };
+  if (index % 4 === 2) return { backgroundColor: SIGNAL.lavender, color: "#FFFFFF", borderColor: SIGNAL.obsidian };
+  return { backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian, borderColor: SIGNAL.obsidian };
 }
 
 export default function QuizzesPage() {
   const { user, getAccessToken } = useAuth();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("iepod-quizzes");
   const [view, setView] = useState<View>("list");
   const [quizzes, setQuizzes] = useState<IepodQuiz[]>([]);
   const [leaderboard, setLeaderboard] = useState<QuizSystemLeaderboardEntry[]>([]);
@@ -1121,144 +1143,292 @@ export default function QuizzesPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen">
-        <DashboardHeader title="Quizzes & Challenges" />
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-snow border-[3px] border-cloud rounded-2xl p-6 animate-pulse mb-4">
-              <div className="h-4 bg-cloud rounded w-1/3 mb-4" />
-              <div className="h-6 bg-cloud rounded w-2/3" />
-            </div>
-          ))}
+      <div className="min-h-screen bg-[#070707] text-white flex flex-col items-center justify-center gap-5 relative overflow-hidden">
+        <div className="absolute inset-0 pointer-events-none opacity-65">
+          <HeroToroidalVortexCanvas variant="hero" />
+        </div>
+        <FilmGrainOverlay opacity={0.38} />
+        <div className="relative z-10 flex flex-col items-center gap-4">
+          <GearSpinner size={68} accentColor={SIGNAL.crimson} />
+          <p className="font-mono text-[11px] uppercase tracking-[0.18em] text-white/60">
+            Loading quizzes...
+          </p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen">
-      <DashboardHeader title="Quizzes & Challenges" />
-      <ToolHelpModal toolId="iepod-quizzes" isOpen={showHelp} onClose={closeHelp} />
-      <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        <div className="flex items-center justify-between">
-          <Link href="/dashboard/iepod" className="text-lavender font-bold text-sm hover:underline">
-            &larr; Back to IEPOD
-          </Link>
-          <div className="flex items-center gap-2">
-            {view !== "list" && (
-              <button
-                onClick={() => { setView("list"); setActiveQuiz(null); setResult(null); setAnswerResponseMs({}); }}
-                className="bg-transparent border-[3px] border-navy px-4 py-1.5 rounded-xl font-display font-bold text-xs text-navy hover:bg-navy hover:text-lime transition-all"
-              >
-                All Quizzes
-              </button>
-            )}
-            <HelpButton onClick={openHelp} />
-          </div>
-        </div>
+    <div className="min-h-screen bg-[#f4f4f1] text-[#070707]">
+      {/* ── Obsidian Hero Header (list / leaderboard / result / quiz) ── */}
+      {view !== "live" && (
+        <section className="relative overflow-hidden bg-[#070707] text-white border-b-2 border-[#070707]">
+          <HeroToroidalVortexCanvas variant="hero" />
+          <FilmGrainOverlay opacity={0.48} />
+          <LinedGrid dark withTicks />
 
+          <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12">
+            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-6">
+              <div className="min-w-0 max-w-2xl">
+                <div className="flex items-center gap-2.5 mb-3">
+                  <Link
+                    href="/dashboard/iepod"
+                    className="font-mono text-[11px] uppercase tracking-[0.16em] text-white/60 hover:text-white transition-colors"
+                  >
+                    &larr; IEPOD Hub
+                  </Link>
+                  <span className="text-white/25">/</span>
+                  <span className="font-mono text-[11px] uppercase tracking-[0.16em]" style={{ color: SIGNAL.crimson }}>
+                    Quizzes &amp; Arena
+                  </span>
+                </div>
+                <TextReveal
+                  text={
+                    view === "leaderboard"
+                      ? "Quiz Standings."
+                      : view === "quiz"
+                      ? activeQuiz?.title || "Active Quiz."
+                      : view === "result"
+                      ? "Quiz Summary."
+                      : "Quizzes & Live Arena."
+                  }
+                  as="h1"
+                  trigger="onAppear"
+                  duration={140}
+                  pause={0}
+                  delay={0}
+                  revealColor={SIGNAL.crimson}
+                  revealColor2="#FFFFFF"
+                  beforeColor="rgba(255,255,255,0.14)"
+                  afterColor="#FFFFFF"
+                  className="font-display text-3xl sm:text-5xl font-semibold tracking-tight leading-[1.02] text-white"
+                />
+                <p className="mt-3 text-sm sm:text-base text-white/65 max-w-xl leading-relaxed">
+                  {view === "leaderboard"
+                    ? "Cumulative rankings across completed practice quizzes and challenges."
+                    : view === "quiz"
+                    ? `Question ${currentQ + 1} of ${questions.length} — answer carefully before submitting.`
+                    : view === "result"
+                    ? "Your attempt is recorded and reflected in overall standings."
+                    : "Practice at your own pace or enter a live session code for real-time rounds."}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-0 shrink-0">
+                {view !== "list" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setView("list");
+                      setActiveQuiz(null);
+                      setResult(null);
+                      setAnswerResponseMs({});
+                    }}
+                    className={`${TACTILE_SNOW} ${view === "leaderboard" ? "nd-tactile-join-left" : ""} px-4 py-2.5 text-[11px] whitespace-nowrap`}
+                  >
+                    All Quizzes
+                  </button>
+                )}
+                {view === "list" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setView("leaderboard")}
+                      className={`${TACTILE_TEAL} nd-tactile-join-left px-4 py-2.5 text-[11px] whitespace-nowrap`}
+                    >
+                      Leaderboard
+                    </button>
+                    <Link
+                      href="/dashboard/iepod/spectate"
+                      className={`${TACTILE_SNOW} nd-tactile-join-right px-4 py-2.5 text-[11px] whitespace-nowrap`}
+                    >
+                      Watch-Only
+                    </Link>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ── Main Workspace ───────────────────────────────────── */}
+      <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 min-h-[75vh]">
         {/* ── Quiz List ──────────────────────────────────────── */}
         {view === "list" && (
-          <div className="space-y-5">
-            <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[8px_8px_0_0_#000]">
-              <div className="grid lg:grid-cols-[1.2fr_1fr] gap-6 items-start">
+          <div className="space-y-8">
+            {/* Live Arena Join Strip */}
+            <div className="bg-white border-2 border-[#070707] p-6 sm:p-7">
+              <div className="grid lg:grid-cols-[1.25fr_0.9fr] gap-6 items-end">
                 <div className="space-y-3">
-                  <p className="text-label text-navy">Live Arena</p>
-                  <h3 className="font-display font-black text-display-sm text-navy leading-[0.95]">Join with your host code</h3>
-                  <p className="text-sm text-navy-muted">Jump straight into live rounds, reveals, and real-time standings.</p>
-                  <div className="flex flex-col sm:flex-row gap-3 sm:items-center pt-1">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2" style={{ backgroundColor: SIGNAL.crimson }} />
+                    <p className="font-mono text-[10px] uppercase tracking-[0.18em] font-bold text-[#070707]/60">
+                      Live Arena
+                    </p>
+                  </div>
+                  <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-tight text-[#070707] leading-tight">
+                    Join with your host code
+                  </h2>
+                  <p className="text-sm text-[#070707]/65 max-w-lg">
+                    Jump straight into live rounds, timed reveals, and real-time standings from your device.
+                  </p>
+                  <div className="flex flex-col sm:flex-row sm:items-stretch pt-2 max-w-md">
                     <input
                       value={liveJoinCode}
                       onChange={(e) => setLiveJoinCode(e.target.value.toUpperCase())}
-                      placeholder="Enter live code"
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" && liveJoinCode.trim() && !liveJoining) {
+                          void handleJoinLiveArena();
+                        }
+                      }}
+                      placeholder="LIVE CODE"
                       disabled={liveJoining}
-                      className="border-[3px] border-navy rounded-xl px-4 py-2 text-sm font-black tracking-[0.2em] text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime w-full sm:w-44 uppercase"
                       maxLength={8}
+                      aria-label="Live session join code"
+                      className="nd-tactile nd-tactile-light nd-tactile-static sm:nd-tactile-join-left w-full sm:flex-1 px-4 py-2.5 font-mono text-sm font-bold tracking-[0.2em] uppercase text-[#070707] placeholder:text-[#070707]/35 placeholder:font-normal placeholder:tracking-[0.14em] focus:outline-none"
                     />
                     <button
+                      type="button"
                       onClick={handleJoinLiveArena}
-                      disabled={liveJoining}
-                      className="bg-coral border-[3px] border-navy px-4 py-2 rounded-xl font-display font-black text-sm text-snow press-3 press-black whitespace-nowrap disabled:opacity-60"
+                      disabled={liveJoining || !liveJoinCode.trim()}
+                      className={`${TACTILE_CRIMSON} sm:nd-tactile-join-right px-5 py-2.5 text-[11px] whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed`}
                     >
                       {liveJoining ? "Entering..." : "Enter Live Arena"}
                     </button>
                   </div>
                 </div>
-                <div className="bg-ghost border border-navy/20 rounded-2xl p-4 space-y-3">
-                  <p className="text-label-sm text-navy">Leaderboard Modes</p>
-                  <div className="flex-col sm:flex-row gap-3 flex">
-                  <button
-                    onClick={() => setView("leaderboard")}
-                    className="w-full inline-flex items-center justify-center bg-lime border-[3px] border-navy px-4 py-2 rounded-xl font-display font-black text-xs text-navy press-2 press-navy"
-                  >
-                    Quiz Leaderboard
-                  </button>
-                  <Link
-                    href="/dashboard/iepod/spectate"
-                    className="w-full inline-flex items-center justify-center bg-snow border-[3px] border-navy px-4 py-2 rounded-xl font-display font-black text-xs text-navy press-2 press-black"
-                  >
-                    Watch-Only View
-                  </Link>
-                </div>
+
+                <div className="border-t-2 lg:border-t-0 lg:border-l-2 border-[#070707]/12 pt-5 lg:pt-0 lg:pl-6 space-y-3">
+                  <p className="font-mono text-[10px] uppercase tracking-[0.18em] font-bold text-[#070707]/55">
+                    Standings &amp; Display
+                  </p>
+                  <div className="flex flex-col sm:flex-row sm:items-stretch">
+                    <button
+                      type="button"
+                      onClick={() => setView("leaderboard")}
+                      className={`${TACTILE_LIME} sm:nd-tactile-join-left flex-1 px-4 py-2.5 text-[11px] whitespace-nowrap`}
+                    >
+                      Quiz Leaderboard
+                    </button>
+                    <Link
+                      href="/dashboard/iepod/spectate"
+                      className={`${TACTILE_LIGHT} sm:nd-tactile-join-right flex-1 px-4 py-2.5 text-[11px] whitespace-nowrap text-center`}
+                    >
+                      Watch-Only View
+                    </Link>
+                  </div>
                 </div>
               </div>
             </div>
 
+            {/* Live Quizzes Available Now */}
             {liveQuizzes.length > 0 && (
-              <div className="bg-snow border-[4px] border-navy rounded-3xl p-4 shadow-[6px_6px_0_0_#000] space-y-3">
-                <p className="text-label-sm text-navy">Live Quizzes Available Now</p>
-                <div className="grid sm:grid-cols-2 gap-2">
+              <div className="bg-[#070707] text-white border-2 border-[#070707] p-5 sm:p-6 space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2 h-2 animate-pulse" style={{ backgroundColor: SIGNAL.lime }} />
+                    <p className="font-mono text-[10px] uppercase tracking-[0.18em] font-bold text-white/75">
+                      Live Sessions Open Now
+                    </p>
+                  </div>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/50">
+                    {liveQuizzes.length} Active
+                  </span>
+                </div>
+                <div className="grid sm:grid-cols-2 gap-3">
                   {liveQuizzes.map((q) => (
-                    <div key={q._id || q.id} className="bg-ghost border border-navy/20 rounded-xl px-3 py-2">
-                      <p className="font-display font-black text-sm text-navy truncate">{q.title}</p>
-                      <p className="text-[11px] text-navy-muted mt-1">{q.activeLiveJoinCode ? `Host code: ${q.activeLiveJoinCode}` : "Live game hosted. Enter code above to join."}</p>
+                    <div
+                      key={q._id || q.id}
+                      className="bg-white/6 border border-white/15 px-4 py-3.5 flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="font-display font-semibold text-sm text-white truncate">{q.title}</p>
+                        <p className="font-mono text-[11px] text-white/60 mt-1">
+                          {q.activeLiveJoinCode
+                            ? `CODE: ${q.activeLiveJoinCode}`
+                            : "Enter the host code above to join."}
+                        </p>
+                      </div>
+                      {q.activeLiveJoinCode && (
+                        <button
+                          type="button"
+                          onClick={() => setLiveJoinCode(q.activeLiveJoinCode || "")}
+                          className={`${TACTILE_LIME} px-3 py-1.5 text-[10px] shrink-0`}
+                        >
+                          Use Code
+                        </button>
+                      )}
                     </div>
                   ))}
                 </div>
               </div>
             )}
 
-            <div className="bg-snow border-[4px] border-navy rounded-3xl shadow-[8px_8px_0_0_#000] overflow-hidden">
-              <div className="px-5 py-4 border-b border-cloud bg-lavender-light/60">
-                <p className="font-display font-black text-lg text-navy">Practice Quizzes</p>
-                <p className="text-xs text-navy-muted">Pick a deck and continue where your momentum is strongest.</p>
-              </div>
-              <div className="divide-y divide-cloud">
-              {practiceQuizzes.map((q) => {
-                const qId = q._id || q.id || "";
-                return (
-                  <div key={qId} className="px-5 py-4 flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <h4 className="font-display font-black text-base text-navy truncate">{q.title}</h4>
-                        <span className="bg-lavender-light text-lavender font-bold text-[10px] px-2 py-0.5 rounded-lg whitespace-nowrap">
-                          {QUIZ_TYPE_LABELS[q.quizType]}
-                        </span>
-                      </div>
-                      {q.description && <p className="text-slate text-sm mt-1 line-clamp-2">{q.description}</p>}
-                      <div className="flex flex-wrap items-center gap-3 text-slate text-xs mt-2">
-                        <span>{q.questionCount ?? q.questions?.length ?? 0} questions</span>
-                        {q.timeLimitMinutes && <span>{q.timeLimitMinutes} min</span>}
-                        {q.phase && <span>{PHASE_LABELS[q.phase]}</span>}
-                      </div>
-                    </div>
-                    <div className="sm:shrink-0">
-                      <button
-                        onClick={() => handleStartQuiz(qId)}
-                        className="w-full sm:w-auto bg-lime border-[3px] border-navy press-3 press-navy px-5 py-2 rounded-xl font-display font-black text-sm text-navy"
-                      >
-                        Start Quiz
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-              {practiceQuizzes.length === 0 && (
-                <div className="md:col-span-2 text-center py-12 bg-ghost">
-                  <p className="text-slate font-medium">No quizzes available right now.</p>
-                  <p className="text-slate text-sm mt-1">Check back later for new challenges!</p>
+            {/* Practice Quizzes */}
+            <div className="bg-white border-2 border-[#070707] overflow-hidden">
+              <div className="px-5 sm:px-6 py-4 border-b-2 border-[#070707] flex flex-wrap items-center justify-between gap-2 bg-[#fafaf8]">
+                <div>
+                  <h2 className="font-display font-semibold text-lg text-[#070707]">Practice Quizzes</h2>
+                  <p className="text-xs text-[#070707]/60 mt-0.5">
+                    Pick a deck and build your cumulative score.
+                  </p>
                 </div>
-              )}
+                <span className="font-mono text-[10px] uppercase tracking-[0.16em] font-bold px-2.5 py-1 border border-[#070707]/20 text-[#070707]/70">
+                  {practiceQuizzes.length} {practiceQuizzes.length === 1 ? "Deck" : "Decks"}
+                </span>
+              </div>
+              <div className="divide-y-2 divide-[#070707]/10">
+                {practiceQuizzes.map((q) => {
+                  const qId = q._id || q.id || "";
+                  return (
+                    <div
+                      key={qId}
+                      className="px-5 sm:px-6 py-5 flex flex-col sm:flex-row sm:items-center gap-4 hover:bg-[#fafaf8] transition-colors"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="font-display font-semibold text-base text-[#070707] truncate">
+                            {q.title}
+                          </h3>
+                          <span
+                            className="font-mono font-bold text-[10px] uppercase tracking-[0.1em] px-2 py-0.5 border border-[#070707] whitespace-nowrap"
+                            style={{ backgroundColor: SIGNAL.lavender, color: "#FFFFFF" }}
+                          >
+                            {QUIZ_TYPE_LABELS[q.quizType]}
+                          </span>
+                        </div>
+                        {q.description && (
+                          <p className="text-[#070707]/65 text-sm mt-1.5 line-clamp-2">{q.description}</p>
+                        )}
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono text-[11px] text-[#070707]/55 mt-2.5">
+                          <span>{q.questionCount ?? q.questions?.length ?? 0} questions</span>
+                          {q.timeLimitMinutes && <span>{q.timeLimitMinutes} min limit</span>}
+                          {q.phase && <span>{PHASE_LABELS[q.phase]}</span>}
+                        </div>
+                      </div>
+                      <div className="sm:shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartQuiz(qId)}
+                          className={`${TACTILE_DARK} w-full sm:w-auto px-5 py-2.5 text-[11px] whitespace-nowrap`}
+                        >
+                          Start Quiz
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+                {practiceQuizzes.length === 0 && (
+                  <div className="text-center py-14 px-6">
+                    <p className="font-display font-semibold text-base text-[#070707]">
+                      No practice quizzes available right now
+                    </p>
+                    <p className="text-sm text-[#070707]/55 mt-1">
+                      Check back later for new challenges.
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -1266,125 +1436,151 @@ export default function QuizzesPage() {
 
         {/* ── Active Quiz ────────────────────────────────────── */}
         {view === "quiz" && activeQuiz && questions.length > 0 && (
-          <div className="max-w-xl mx-auto space-y-5">
-            {/* Quiz header */}
-            <div className="bg-[linear-gradient(145deg,#2C1A7A_0%,#4A28A8_55%,#6A35CC_100%)] border-[3px] border-navy rounded-3xl p-5 shadow-[7px_7px_0_0_#000]">
+          <div className="max-w-2xl mx-auto space-y-5">
+            {/* Progress Header Bar */}
+            <div className="bg-[#070707] text-white border-2 border-[#070707] p-5">
               <div className="flex items-center justify-between gap-3">
                 <button
-                  onClick={() => { setView("list"); setActiveQuiz(null); setAnswerResponseMs({}); }}
-                  className="w-12 h-12 rounded-xl bg-snow/20 border border-snow/30 text-snow font-display font-black text-2xl"
+                  type="button"
+                  onClick={() => {
+                    setView("list");
+                    setActiveQuiz(null);
+                    setAnswerResponseMs({});
+                  }}
+                  className="font-mono text-[11px] uppercase tracking-[0.14em] px-3 py-1.5 border border-white/25 text-white/80 hover:bg-white hover:text-[#070707] transition-colors"
                   aria-label="Back to quiz list"
                 >
-                  &larr;
+                  &larr; Exit
                 </button>
-                <p className="font-display font-black text-snow text-lg">
-                  {String(currentQ + 1).padStart(2, "0")} of {String(questions.length).padStart(2, "0")}
+                <p className="font-mono text-xs uppercase tracking-[0.16em] font-bold text-white">
+                  {String(currentQ + 1).padStart(2, "0")} / {String(questions.length).padStart(2, "0")}
                 </p>
                 {timeLeft !== null ? (
-                  <span className="font-display font-black text-base px-4 py-2 rounded-full bg-snow/20 border border-snow/30 text-snow">
+                  <span
+                    className="font-mono font-bold text-xs px-3 py-1.5 border border-[#070707]"
+                    style={{
+                      backgroundColor: timeLeft <= 30 ? SIGNAL.crimson : SIGNAL.sunny,
+                      color: timeLeft <= 30 ? "#FFFFFF" : SIGNAL.obsidian,
+                    }}
+                  >
                     {Math.floor(timeLeft / 60)}:{String(timeLeft % 60).padStart(2, "0")}
                   </span>
                 ) : (
-                  <span className="w-24" />
+                  <span className="w-16" />
                 )}
               </div>
-              <p className="text-snow/75 text-xs mt-3 truncate">{activeQuiz.title}</p>
-              <div className="mt-3 h-2 rounded-full bg-navy/60 overflow-hidden">
-                <div className="h-full bg-teal transition-all" style={{ width: `${((currentQ + 1) / questions.length) * 100}%` }} />
+              <p className="font-mono text-[11px] text-white/55 mt-3 truncate">{activeQuiz.title}</p>
+              <div className="mt-3 h-1.5 bg-white/15 overflow-hidden">
+                <div
+                  className="h-full transition-all duration-300"
+                  style={{
+                    width: `${((currentQ + 1) / questions.length) * 100}%`,
+                    backgroundColor: SIGNAL.teal,
+                  }}
+                />
               </div>
             </div>
 
-            {/* Question card */}
-            <div className="relative pb-14">
-              <div className="absolute inset-x-3 -bottom-4 h-full rounded-3xl bg-lavender-light/70 border border-navy/15 z-0 pointer-events-none" />
-              <div className="absolute inset-x-6 -bottom-8 h-full rounded-3xl bg-sunny-light/50 border border-navy/10 z-0 pointer-events-none" />
-              <div className="relative z-10 bg-snow/96 backdrop-blur-sm border-[3px] border-navy/25 rounded-3xl p-8">
-              <div className="flex items-center gap-2 mb-4">
-                <span className="text-slate text-xs font-bold uppercase tracking-wider">General Knowledge</span>
+            {/* Question Card */}
+            <div className="bg-white border-2 border-[#070707] p-6 sm:p-8 space-y-6">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[10px] uppercase tracking-[0.18em] font-bold text-[#070707]/50">
+                  Question {currentQ + 1}
+                </span>
+                <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-[#070707]/45">
+                  {Object.keys(answers).length} / {questions.length} answered
+                </span>
               </div>
-              <h4 className="font-display font-black text-2xl text-navy mb-6 leading-[1.2]">
-                {questions[currentQ].question}
-              </h4>
 
-              <div className="space-y-3">
+              <h2 className="font-display font-semibold text-xl sm:text-2xl text-[#070707] leading-snug">
+                {questions[currentQ].question}
+              </h2>
+
+              <div className="space-y-2.5">
                 {questions[currentQ].options.map((opt, oi) => {
                   const selected = answers[currentQ] === oi;
+                  const marker = optionMarkerStyle(oi);
                   return (
                     <button
                       key={oi}
+                      type="button"
                       onClick={() => selectAnswer(currentQ, oi)}
-                      className={`w-full text-left flex items-center gap-3 px-5 py-4 rounded-2xl border-[2px] transition-all ${
+                      className={`w-full text-left flex items-center gap-3.5 px-4 py-3.5 border-2 transition-colors ${
                         selected
-                          ? "bg-snow border-navy"
-                          : "bg-ghost/90 border-cloud hover:border-navy/40"
+                          ? "bg-[#070707] border-[#070707] text-white"
+                          : "bg-[#fafaf8] border-[#070707]/20 hover:border-[#070707] text-[#070707]"
                       }`}
                     >
-                      <span className={`w-8 h-8 rounded-lg flex items-center justify-center ${
-                        selected ? "bg-navy text-snow" : "bg-cloud text-slate"
-                      }`}>
-                        <OptionGlyph index={oi} className="w-4 h-4" />
+                      <span
+                        className="w-8 h-8 shrink-0 flex items-center justify-center border"
+                        style={
+                          selected
+                            ? { backgroundColor: SIGNAL.crimson, color: "#FFFFFF", borderColor: "#FFFFFF" }
+                            : marker
+                        }
+                      >
+                        <OptionGlyph index={oi} className="w-3.5 h-3.5" />
                       </span>
-                      <span className={`font-medium text-sm ${selected ? "text-navy font-bold" : "text-navy-muted"}`}>
-                        {opt}
-                      </span>
+                      <span className="text-sm font-medium leading-snug">{opt}</span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Navigation */}
-              <div className="flex items-center justify-between mt-8">
-                <button
-                  type="button"
-                  onClick={() => moveToQuestion(Math.max(0, currentQ - 1))}
-                  disabled={currentQ === 0}
-                  className="bg-transparent border-[3px] border-navy px-5 py-2 rounded-xl font-display font-bold text-sm text-navy hover:bg-navy hover:text-lime transition-all disabled:opacity-50"
-                >
-                  Previous
-                </button>
-
-                {/* Question dots */}
-                <div className="hidden sm:flex items-center gap-1">
-                  {questions.map((_, qi) => (
-                    <button
-                      key={qi}
-                      onClick={() => moveToQuestion(qi)}
-                      aria-label={`Go to question ${qi + 1}`}
-                      className={`w-3 h-3 rounded-full transition-all ${
-                        qi === currentQ
-                          ? "bg-navy scale-125"
-                          : answers[qi] !== undefined
-                          ? "bg-teal"
-                          : "bg-cloud"
-                      }`}
-                    />
-                  ))}
+              {/* Navigation Rail */}
+              <div className="pt-4 border-t-2 border-[#070707]/10 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {questions.map((_, qi) => {
+                    const isCurrent = qi === currentQ;
+                    const isAnswered = answers[qi] !== undefined;
+                    return (
+                      <button
+                        key={qi}
+                        type="button"
+                        onClick={() => moveToQuestion(qi)}
+                        aria-label={`Go to question ${qi + 1}`}
+                        className="w-3.5 h-3.5 border border-[#070707] transition-colors"
+                        style={{
+                          backgroundColor: isCurrent
+                            ? SIGNAL.crimson
+                            : isAnswered
+                            ? SIGNAL.teal
+                            : "#FFFFFF",
+                        }}
+                      />
+                    );
+                  })}
                 </div>
 
-                <span className="w-[132px]" />
+                <div className="flex items-stretch shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => moveToQuestion(Math.max(0, currentQ - 1))}
+                    disabled={currentQ === 0}
+                    className={`${TACTILE_LIGHT} nd-tactile-join-left px-5 py-2.5 text-[11px] disabled:opacity-40`}
+                  >
+                    Previous
+                  </button>
+                  {currentQ < questions.length - 1 ? (
+                    <button
+                      type="button"
+                      onClick={() => moveToQuestion(currentQ + 1)}
+                      className={`${TACTILE_DARK} nd-tactile-join-right px-6 py-2.5 text-[11px]`}
+                    >
+                      Next Question
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleSubmitQuiz()}
+                      disabled={submitting}
+                      className={`${TACTILE_LIME} nd-tactile-join-right px-6 py-2.5 text-[11px] disabled:opacity-50`}
+                    >
+                      {submitting ? "Submitting..." : "Finish & Submit"}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-
-            <div className="absolute left-1/2 -translate-x-1/2 -bottom-2">
-              {currentQ < questions.length - 1 ? (
-                <button
-                  type="button"
-                  onClick={() => moveToQuestion(currentQ + 1)}
-                  className="bg-lime border-[4px] border-navy press-5 press-navy min-w-56 px-8 py-3 rounded-2xl font-display font-black text-2xl text-snow/95"
-                >
-                  Next
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => handleSubmitQuiz()}
-                  disabled={submitting}
-                  className="bg-lime border-[4px] border-navy press-5 press-navy min-w-56 px-8 py-3 rounded-2xl font-display font-black text-xl text-snow/95 disabled:opacity-50"
-                >
-                  {submitting ? "Submitting..." : "Finish"}
-                </button>
-              )}
-            </div>
             </div>
           </div>
         )}
@@ -1392,59 +1588,76 @@ export default function QuizzesPage() {
         {/* ── Result ─────────────────────────────────────────── */}
         {view === "result" && result && (
           <div className="max-w-xl mx-auto space-y-5">
-            <div className="bg-[linear-gradient(145deg,#2C1A7A_0%,#4A28A8_55%,#6A35CC_100%)] border-[3px] border-navy rounded-3xl p-5 shadow-[7px_7px_0_0_#000]">
-              <p className="font-display font-black text-3xl text-snow text-center">Quiz Summary</p>
-              <div className="mt-5 bg-snow rounded-3xl p-7 text-center border border-navy/15">
-                <div className="w-16 h-16 mx-auto rounded-full bg-sunny-light border-2 border-navy/20 flex items-center justify-center">
-                  <svg aria-hidden="true" viewBox="0 0 24 24" className="w-9 h-9 text-sunny" fill="currentColor"><path d="M7 2h10v2h3v3a5 5 0 0 1-5 5h-1.1a4 4 0 0 1-1.9 2.6V17h3v2H9v-2h3v-2.4A4 4 0 0 1 10.1 12H9A5 5 0 0 1 4 7V4h3V2Zm10 4v1a3 3 0 0 1-3 3h1a3 3 0 0 0 3-3V6h-1ZM6 6v1a3 3 0 0 0 3 3H8A3 3 0 0 1 5 7V6h1Z"/></svg>
+            <div className="bg-white border-2 border-[#070707] overflow-hidden">
+              <div className="bg-[#070707] text-white px-6 py-5 flex items-center justify-between">
+                <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/60">
+                  Attempt Recorded
+                </span>
+                <span
+                  className="font-mono text-[11px] font-bold px-2.5 py-0.5"
+                  style={{
+                    backgroundColor: result.percentage >= 70 ? SIGNAL.lime : SIGNAL.sunny,
+                    color: SIGNAL.obsidian,
+                  }}
+                >
+                  {result.percentage}%
+                </span>
+              </div>
+              <div className="p-7 text-center space-y-4">
+                <div
+                  className="w-14 h-14 mx-auto border-2 border-[#070707] flex items-center justify-center"
+                  style={{ backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian }}
+                >
+                  <svg aria-hidden="true" viewBox="0 0 24 24" className="w-7 h-7" fill="currentColor">
+                    <path d="M7 2h10v2h3v3a5 5 0 0 1-5 5h-1.1a4 4 0 0 1-1.9 2.6V17h3v2H9v-2h3v-2.4A4 4 0 0 1 10.1 12H9A5 5 0 0 1 4 7V4h3V2Zm10 4v1a3 3 0 0 1-3 3h1a3 3 0 0 0 3-3V6h-1ZM6 6v1a3 3 0 0 0 3 3H8A3 3 0 0 1 5 7V6h1Z" />
+                  </svg>
                 </div>
-                <h3 className="font-display font-black text-3xl text-navy mt-4">Great Effort!</h3>
-                <p className="text-navy-muted text-lg mt-1">You scored <span className="font-display font-black text-teal">{result.score}</span> out of <span className="font-display font-black text-navy">{result.maxScore}</span></p>
-                <div className="mt-5 grid grid-cols-3 border border-cloud rounded-2xl overflow-hidden text-center">
-                  <div className="py-3">
-                    <p className="font-display font-black text-xl text-navy">{questions.length}</p>
-                    <p className="text-slate text-xs">Total Q</p>
+                <div>
+                  <h2 className="font-display font-semibold text-2xl sm:text-3xl text-[#070707]">
+                    {result.percentage >= 80
+                      ? "Excellent Finish"
+                      : result.percentage >= 50
+                      ? "Solid Effort"
+                      : "Keep Practicing"}
+                  </h2>
+                  <p className="text-sm text-[#070707]/65 mt-1">
+                    You scored{" "}
+                    <span className="font-mono font-bold text-[#070707]">{result.score}</span> out of{" "}
+                    <span className="font-mono font-bold text-[#070707]">{result.maxScore}</span>.
+                  </p>
+                </div>
+                <div className="grid grid-cols-3 border-2 border-[#070707] divide-x-2 divide-[#070707] text-center">
+                  <div className="py-3.5 bg-[#fafaf8]">
+                    <p className="font-mono font-bold text-xl text-[#070707]">{questions.length}</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#070707]/55">Questions</p>
                   </div>
-                  <div className="py-3 border-x border-cloud">
-                    <p className="font-display font-black text-xl text-teal">{result.score}</p>
-                    <p className="text-slate text-xs">Scored</p>
+                  <div className="py-3.5" style={{ backgroundColor: SIGNAL.teal, color: "#FFFFFF" }}>
+                    <p className="font-mono font-bold text-xl">{result.score}</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/85">Scored</p>
                   </div>
-                  <div className="py-3">
-                    <p className="font-display font-black text-xl text-navy">{result.percentage}%</p>
-                    <p className="text-slate text-xs">Score %</p>
+                  <div className="py-3.5 bg-[#fafaf8]">
+                    <p className="font-mono font-bold text-xl text-[#070707]">{result.percentage}%</p>
+                    <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-[#070707]/55">Accuracy</p>
                   </div>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-3 bg-snow border-[3px] border-navy rounded-2xl p-2 gap-2 text-center">
+            <div className="flex flex-wrap justify-center items-stretch">
               <button
-                onClick={() => setView("leaderboard")}
-                className="bg-lavender-light border border-navy/20 rounded-xl py-2 font-display font-black text-sm text-navy"
-              >
-                Standings
-              </button>
-              <button className="bg-ghost border border-navy/20 rounded-xl py-2 font-display font-black text-sm text-slate" disabled>
-                Summary
-              </button>
-              <button
-                onClick={() => { setView("list"); setResult(null); }}
-                className="bg-ghost border border-navy/20 rounded-xl py-2 font-display font-black text-sm text-navy"
-              >
-                Play Again
-              </button>
-            </div>
-
-            <div className="flex justify-center gap-3">
-              <button
-                onClick={() => { setView("list"); setResult(null); }}
-                className="bg-transparent border-[3px] border-navy px-6 py-2.5 rounded-xl font-display font-bold text-sm text-navy hover:bg-navy hover:text-lime transition-all"
+                type="button"
+                onClick={() => {
+                  setView("list");
+                  setResult(null);
+                }}
+                className={`${TACTILE_LIGHT} nd-tactile-join-left px-6 py-2.5 text-[11px]`}
               >
                 Back to Quizzes
               </button>
               <button
+                type="button"
                 onClick={() => setView("leaderboard")}
-                className="bg-navy border-[3px] border-lime px-6 py-2.5 rounded-xl font-display font-bold text-sm text-lime press-3 press-lime"
+                className={`${TACTILE_DARK} nd-tactile-join-right px-6 py-2.5 text-[11px]`}
               >
                 View Leaderboard
               </button>
@@ -1454,124 +1667,142 @@ export default function QuizzesPage() {
 
         {/* ── Leaderboard ────────────────────────────────────── */}
         {view === "leaderboard" && (
-          <div className="max-w-xl mx-auto space-y-5">
-            <div className="bg-[linear-gradient(145deg,#2C1A7A_0%,#4A28A8_55%,#6A35CC_100%)] border-[3px] border-navy rounded-3xl p-5 shadow-[7px_7px_0_0_#000]">
-              <h3 className="font-display font-black text-3xl text-snow text-center">Quiz Leaderboard</h3>
-              <div className="mt-4 bg-snow rounded-3xl border border-navy/15 overflow-hidden">
-                <div className="grid grid-cols-3 text-center border-b border-cloud py-3">
-                  <p className="font-display font-black text-navy text-sm">Standings</p>
-                  <p className="font-display font-black text-slate text-sm">Summary</p>
-                  <p className="font-display font-black text-slate text-sm">Play again</p>
-                </div>
-                <div className="grid grid-cols-3 text-[11px] text-slate border-b border-cloud px-4 py-2">
-                  <p>Rank</p>
-                  <p>Player</p>
-                  <p className="text-right">Points</p>
-                </div>
-                <div className="space-y-0">
+          <div className="max-w-2xl mx-auto">
+            <div className="bg-white border-2 border-[#070707] overflow-hidden">
+              <div className="grid grid-cols-[64px_1fr_auto] items-center bg-[#070707] text-white font-mono text-[10px] uppercase tracking-[0.16em] px-5 py-3">
+                <span>Rank</span>
+                <span>Player</span>
+                <span className="text-right">Points</span>
+              </div>
+              <div className="divide-y divide-[#070707]/12">
                 {leaderboard.map((entry) => {
                   const isMe = entry.userId === user?.id;
-                  const podium = entry.rank <= 3;
                   const initials = entry.userName
                     .split(" ")
                     .filter(Boolean)
                     .slice(0, 2)
                     .map((part) => part[0]?.toUpperCase() || "")
                     .join("");
+                  const rankBg =
+                    entry.rank === 1
+                      ? SIGNAL.sunny
+                      : entry.rank === 2
+                      ? "#D4D4D8"
+                      : entry.rank === 3
+                      ? "#D98A6C"
+                      : undefined;
                   return (
                     <div
                       key={entry.userId}
-                      className={`grid grid-cols-[52px_1fr_auto] items-center gap-3 px-4 py-4 border-b border-cloud transition-colors ${
-                        isMe
-                          ? "bg-lime-light/60"
-                          : podium
-                          ? "bg-teal-light/35"
-                          : "bg-snow"
+                      className={`grid grid-cols-[64px_1fr_auto] items-center gap-3 px-5 py-3.5 transition-colors ${
+                        isMe ? "bg-[#84CC3D]/18" : "bg-white hover:bg-[#fafaf8]"
                       }`}
                     >
-                      <span className={`font-display font-black text-base text-center ${
-                        entry.rank === 1
-                          ? "text-sunny"
-                          : entry.rank === 2
-                          ? "text-cloud"
-                          : entry.rank === 3
-                          ? "text-coral"
-                          : "text-slate"
-                      }`}>
-                        {entry.rank}{entry.rank === 1 ? "st" : entry.rank === 2 ? "nd" : entry.rank === 3 ? "rd" : "th"}
+                      <span
+                        className="font-mono font-bold text-xs px-2 py-1 text-center border border-[#070707]/25"
+                        style={rankBg ? { backgroundColor: rankBg, color: SIGNAL.obsidian, borderColor: SIGNAL.obsidian } : undefined}
+                      >
+                        #{entry.rank}
                       </span>
-                      <div className="min-w-0 flex items-center gap-2">
-                        <span className="w-10 h-10 rounded-xl bg-lavender-light border border-navy/20 flex items-center justify-center font-display font-black text-navy text-xs">
+                      <div className="min-w-0 flex items-center gap-3">
+                        <span
+                          className="w-9 h-9 shrink-0 border border-[#070707] flex items-center justify-center font-mono font-bold text-[11px]"
+                          style={{
+                            backgroundColor: isMe ? SIGNAL.teal : "#070707",
+                            color: "#FFFFFF",
+                          }}
+                        >
                           {initials || "PL"}
                         </span>
-                        <p className="font-bold text-sm truncate text-navy">
-                          {entry.userName} {isMe && "(You)"}
+                        <p className="font-medium text-sm truncate text-[#070707]">
+                          {entry.userName}
+                          {isMe && (
+                            <span className="ml-2 font-mono text-[10px] uppercase tracking-[0.12em] px-1.5 py-0.5 bg-[#070707] text-white">
+                              You
+                            </span>
+                          )}
                         </p>
                       </div>
-                      <span className="font-display font-black text-base text-navy text-right">
+                      <span className="font-mono font-bold text-base text-[#070707] text-right">
                         {entry.totalPoints}
                       </span>
                     </div>
                   );
                 })}
                 {leaderboard.length === 0 && (
-                  <p className="text-slate text-sm text-center py-8">No rankings yet. Be the first!</p>
+                  <p className="text-[#070707]/55 text-sm text-center py-12">
+                    No rankings yet. Complete a quiz to appear here.
+                  </p>
                 )}
-              </div>
               </div>
             </div>
           </div>
         )}
 
+        {/* ── Live Arena Fullscreen Overlay ──────────────────── */}
         {view === "live" && liveState && (
-          <div className="fixed inset-0 z-[120] overflow-y-auto overflow-x-hidden bg-[linear-gradient(160deg,#2D1374_0%,#4C24A7_52%,#6F3BD0_100%)]">
-            <svg aria-hidden="true" className="fixed top-12 left-[8%] w-6 h-6 text-navy/20 pointer-events-none" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg>
-            <svg aria-hidden="true" className="fixed bottom-12 right-[10%] w-7 h-7 text-navy/20 pointer-events-none" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg>
+          <div className="fixed inset-0 z-[120] overflow-y-auto overflow-x-hidden bg-[#070707] text-white">
+            <div className="fixed inset-0 pointer-events-none opacity-65">
+              <HeroToroidalVortexCanvas variant="hero" />
+            </div>
+            <FilmGrainOverlay opacity={0.38} />
+            <LinedGrid dark />
+
             {livePhaseSplash && (
-              <div className="fixed inset-0 z-[140] pointer-events-none flex items-center justify-center">
-                <div className="bg-snow/92 backdrop-blur-sm border-[2px] border-navy/25 rounded-2xl px-8 py-5 text-center animate-scale-in">
-                  <p className="font-display font-black text-3xl text-navy leading-none">{livePhaseSplash.title}</p>
-                  <p className="text-navy-muted text-sm mt-2 uppercase tracking-wider font-bold">{livePhaseSplash.subtitle}</p>
+              <div className="fixed inset-0 z-[140] pointer-events-none flex items-center justify-center px-4">
+                <div className="bg-white border-2 border-[#070707] px-8 py-6 text-center animate-scale-in shadow-[6px_6px_0_0_#F02B42]">
+                  <p className="font-display font-semibold text-3xl text-[#070707] leading-none">
+                    {livePhaseSplash.title}
+                  </p>
+                  <p className="font-mono text-[#070707]/65 text-xs mt-2 uppercase tracking-[0.16em] font-bold">
+                    {livePhaseSplash.subtitle}
+                  </p>
                 </div>
               </div>
             )}
-            <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
+
+            <div className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-5">
               {(() => {
                 const serverPhase = deriveLiveServerPhase(liveState);
                 const liveQuestionPhase = serverPhase;
-                const preRevealActive = serverPhase === "leaderboard_reveal" && preRevealQuestionIndex === liveState.currentQuestionIndex;
+                const preRevealActive =
+                  serverPhase === "leaderboard_reveal" &&
+                  preRevealQuestionIndex === liveState.currentQuestionIndex;
                 const questionAnswered = liveAnsweredQuestionIndex === liveState.currentQuestionIndex;
                 const inQuestionIntroPhase = liveQuestionPhase === "question_intro";
                 const inQuestionAnsweringPhase = liveQuestionPhase === "question_answering";
                 const inQuestionPhase = inQuestionIntroPhase || inQuestionAnsweringPhase;
                 const inLeaderboardPhase = liveQuestionPhase === "leaderboard_reveal" && !preRevealActive;
                 const inRevealPhase = liveQuestionPhase === "answer_reveal" || preRevealActive;
-                const inWaitingRoom = liveQuestionPhase === "waiting" && !liveState.question && liveState.status !== "ended";
+                const inWaitingRoom =
+                  liveQuestionPhase === "waiting" && !liveState.question && liveState.status !== "ended";
                 const inFinalPodium = liveState.status === "ended" && showFinalPodium;
                 const optionsVisible = inQuestionAnsweringPhase;
                 const phaseTitle = inQuestionIntroPhase
                   ? "Ready Check"
                   : inQuestionAnsweringPhase
-                    ? "Answer Now"
+                  ? "Answer Now"
                   : inRevealPhase
-                    ? "Answer Reveal"
-                    : inLeaderboardPhase
-                      ? "Leaderboard Moment"
-                    : liveState.status === "ended" && !inFinalPodium
-                      ? "Round Complete"
-                      : inFinalPodium
-                        ? "Final Podium"
-                        : "Get Ready";
+                  ? "Answer Reveal"
+                  : inLeaderboardPhase
+                  ? "Leaderboard Moment"
+                  : liveState.status === "ended" && !inFinalPodium
+                  ? "Round Complete"
+                  : inFinalPodium
+                  ? "Final Podium"
+                  : "Get Ready";
                 const phaseAnimationClass = inQuestionPhase
                   ? "animate-fade-in-up"
                   : inRevealPhase
-                    ? "animate-slide-left"
-                    : inLeaderboardPhase
-                      ? "animate-scale-in"
-                      : "animate-fade-in";
-                const liveLeaderboardSource = liveLeaderboard.length > 0
-                  ? liveLeaderboard
-                  : (((liveState as (LiveQuizState & { leaderboard?: LiveLeaderboardItem[] }) | null)?.leaderboard) || []);
+                  ? "animate-slide-left"
+                  : inLeaderboardPhase
+                  ? "animate-scale-in"
+                  : "animate-fade-in";
+                const liveLeaderboardSource =
+                  liveLeaderboard.length > 0
+                    ? liveLeaderboard
+                    : ((liveState as (LiveQuizState & { leaderboard?: LiveLeaderboardItem[] }) | null)
+                        ?.leaderboard || []);
                 const myStanding = currentUserLiveRank
                   ? liveLeaderboardSource.find((entry) => entry.rank === currentUserLiveRank) || null
                   : null;
@@ -1582,28 +1813,64 @@ export default function QuizzesPage() {
                   : "Final standings";
 
                 return (
-                  <div className="min-h-[calc(100dvh-2rem)] grid lg:grid-cols-[1fr_280px] gap-4 items-start pb-4">
-                    <section className="space-y-3 max-w-xl w-full mx-auto lg:mx-0">
-                      <div className="bg-snow/12 backdrop-blur-sm border border-snow/25 rounded-2xl p-4">
+                  <div className="min-h-[calc(100dvh-2.5rem)] grid lg:grid-cols-[1fr_290px] gap-5 items-start pb-6">
+                    <section className="space-y-4 w-full max-w-2xl mx-auto lg:mx-0">
+                      {/* Session Header Bar */}
+                      <div className="bg-white/6 backdrop-blur-sm border border-white/20 p-4">
                         <div className="flex flex-wrap items-center justify-between gap-3">
-                          <div>
-                            <p className="text-label-sm text-snow/70">Live Quiz</p>
-                            <h2 className="font-display font-black text-display-sm text-snow leading-[0.95]">{liveState.quizTitle}</h2>
-                            <p className="text-xs text-snow/70 mt-1">Code {liveState.joinCode} • {liveState.participantsCount} players</p>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="w-2 h-2"
+                                style={{
+                                  backgroundColor:
+                                    liveWsStatus === "open"
+                                      ? SIGNAL.lime
+                                      : liveWsStatus === "connecting"
+                                      ? SIGNAL.sunny
+                                      : SIGNAL.crimson,
+                                }}
+                              />
+                              <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/65">
+                                {liveWsStatus === "open"
+                                  ? "Live"
+                                  : liveWsStatus === "connecting"
+                                  ? "Connecting"
+                                  : "Reconnecting"}
+                              </p>
+                            </div>
+                            <h2 className="font-display font-semibold text-xl sm:text-2xl text-white leading-tight mt-1 truncate">
+                              {liveState.quizTitle}
+                            </h2>
+                            <p className="font-mono text-[11px] text-white/60 mt-1">
+                              CODE {liveState.joinCode} &bull; {liveState.participantsCount} players
+                            </p>
                           </div>
-                          <div className="flex items-center gap-2">
-                            <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider border border-snow/30 ${liveWsStatus === "open" ? "bg-teal-light text-navy" : liveWsStatus === "connecting" ? "bg-sunny-light text-navy" : "bg-coral-light text-navy"}`}>
-                              {liveWsStatus === "open" ? "Live" : liveWsStatus === "connecting" ? "Connecting" : "Reconnecting"}
-                            </span>
-                            <button onClick={toggleFullscreen} className="bg-snow/92 border-[2px] border-navy/30 px-3 py-2 rounded-xl text-xs font-black text-navy press-2 press-black">{isFullscreen ? "Exit" : "Fullscreen"}</button>
-                            <button onClick={() => setLiveSoundSettings((prev) => ({ ...prev, muted: !prev.muted }))} className="bg-snow/92 border-[2px] border-navy/30 px-3 py-2 rounded-xl text-xs font-black text-navy press-2 press-black">{liveSoundSettings.muted ? "Unmute" : "Mute"}</button>
+                          <div className="flex items-stretch shrink-0">
                             <button
+                              type="button"
+                              onClick={toggleFullscreen}
+                              className={`${TACTILE_SNOW} nd-tactile-join-left px-3 py-2 text-[10px]`}
+                            >
+                              {isFullscreen ? "Exit" : "Fullscreen"}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setLiveSoundSettings((prev) => ({ ...prev, muted: !prev.muted }))
+                              }
+                              className={`${TACTILE_SNOW} nd-tactile-join-mid px-3 py-2 text-[10px]`}
+                            >
+                              {liveSoundSettings.muted ? "Unmute" : "Mute"}
+                            </button>
+                            <button
+                              type="button"
                               onClick={() => {
                                 window.localStorage.removeItem(LIVE_JOIN_CODE_STORAGE_KEY);
                                 setLiveReadyMarked(false);
                                 setView("list");
                               }}
-                              className="bg-snow/92 border-[2px] border-navy/30 px-3 py-2 rounded-xl text-xs font-black text-navy press-2 press-black"
+                              className={`${TACTILE_CRIMSON} nd-tactile-join-right px-3 py-2 text-[10px]`}
                             >
                               Leave
                             </button>
@@ -1611,373 +1878,570 @@ export default function QuizzesPage() {
                         </div>
                       </div>
 
-                      <div className="bg-snow rounded-[2rem] border-[3px] border-navy/20 p-5 relative overflow-visible">
-                        <div className="relative z-10">
-                        <div className="flex items-center justify-between gap-3 mb-3">
-                          {!inFinalPodium ? (
-                            <span className="text-label-sm text-navy-muted">
-                              {liveState.status === "ended"
-                                ? "Session Complete"
-                                : liveState.currentQuestionIndex < 0
-                                ? "Waiting Room"
-                                : `Question ${liveState.currentQuestionIndex + 1} of ${liveState.totalQuestions}`}
-                            </span>
-                          ) : (
-                            <span className="text-label-sm text-navy-muted">Session Complete</span>
-                          )}
+                      {/* Stage Card */}
+                      <div className="bg-white text-[#070707] border-2 border-[#070707] p-5 sm:p-6 relative overflow-visible">
+                        <div className="flex items-center justify-between gap-3 mb-2">
+                          <span className="font-mono text-[10px] uppercase tracking-[0.16em] font-bold text-[#070707]/60">
+                            {inFinalPodium || liveState.status === "ended"
+                              ? "Session Complete"
+                              : liveState.currentQuestionIndex < 0
+                              ? "Waiting Room"
+                              : `Question ${liveState.currentQuestionIndex + 1} of ${liveState.totalQuestions}`}
+                          </span>
                           {inQuestionAnsweringPhase && (
-                            <span className={`px-3 py-1 rounded-full text-sm font-display font-black ${liveRemainingSeconds <= 5 ? "bg-coral-light text-navy" : "bg-lime-light text-navy"}`}>
+                            <span
+                              className="px-3 py-1 font-mono font-bold text-xs border border-[#070707]"
+                              style={{
+                                backgroundColor:
+                                  liveRemainingSeconds <= 5 ? SIGNAL.crimson : SIGNAL.lime,
+                                color: liveRemainingSeconds <= 5 ? "#FFFFFF" : SIGNAL.obsidian,
+                              }}
+                            >
                               {liveRemainingSeconds}s
                             </span>
                           )}
                         </div>
 
-                        <p className="text-[11px] font-bold text-navy-muted mb-4">{phaseTitle}</p>
+                        <p className="font-mono text-[11px] uppercase tracking-[0.14em] text-[#070707]/50 mb-4 pb-3 border-b border-[#070707]/12">
+                          {phaseTitle}
+                        </p>
 
-                        <div className={`relative space-y-4 ${phaseAnimationClass} ${livePhasePulse ? "animate-pulse-soft" : ""}`}>
-                            {joinPopups.map((popup) => (
+                        <div
+                          className={`relative space-y-4 ${phaseAnimationClass} ${
+                            livePhasePulse ? "animate-pulse-soft" : ""
+                          }`}
+                        >
+                          {joinPopups.map((popup) => {
+                            const popupBg =
+                              popup.tone === "teal"
+                                ? SIGNAL.teal
+                                : popup.tone === "coral"
+                                ? SIGNAL.crimson
+                                : popup.tone === "sunny"
+                                ? SIGNAL.sunny
+                                : SIGNAL.lavender;
+                            return (
                               <div
                                 key={popup.id}
                                 className="absolute z-20 pointer-events-none animate-rank-enter"
                                 style={{ left: `${popup.x}%`, top: `${popup.y}%` }}
                               >
-                                <div className={`w-11 h-11 rounded-full border-2 border-navy flex items-center justify-center font-display font-black text-xs shadow-[3px_3px_0_0_#000] animate-waitroom-bounce ${popup.tone === "teal" ? "bg-teal text-snow" : popup.tone === "coral" ? "bg-coral text-snow" : popup.tone === "sunny" ? "bg-sunny text-navy" : "bg-lavender text-snow"}`}>
+                                <div
+                                  className="w-10 h-10 border-2 border-[#070707] flex items-center justify-center font-mono font-bold text-[11px] animate-waitroom-bounce"
+                                  style={{
+                                    backgroundColor: popupBg,
+                                    color: popup.tone === "sunny" ? SIGNAL.obsidian : "#FFFFFF",
+                                  }}
+                                >
                                   {popup.label}
                                 </div>
                               </div>
-                            ))}
-                            {inWaitingRoom && (
-                              <div className="bg-snow border border-navy/20 rounded-2xl p-6 text-center">
-                                <p className="font-display font-black text-2xl text-navy">You are in the lobby</p>
-                                <p className="text-sm text-navy-muted mt-1">Host is setting up the next round. Tap ready so we can kick off smoothly.</p>
-                                <div className="mt-4 inline-flex items-center gap-2 bg-snow/90 border border-navy/25 rounded-full px-4 py-2">
-                                  <span className="w-2.5 h-2.5 rounded-full bg-teal animate-pulse" />
-                                  <span className="font-display font-black text-xs text-navy uppercase tracking-wider">{liveState.participantsCount} players connected</span>
-                                </div>
-                                <div className="mt-4">
-                                  <button
-                                    onClick={handleToggleLiveReady}
-                                    disabled={liveReadySubmitting}
-                                    className={`rounded-xl px-5 py-2 text-xs font-display font-black uppercase tracking-wider disabled:opacity-60 border-[2px] border-navy/40 ${liveReadyMarked ? "bg-teal-light text-navy press-3 press-navy" : "bg-sunny-light text-navy press-3 press-black"}`}
+                            );
+                          })}
+
+                          {inWaitingRoom && (
+                            <div className="bg-[#fafaf8] border border-[#070707]/15 p-6 text-center space-y-4">
+                              <h3 className="font-display font-semibold text-2xl text-[#070707]">
+                                You are in the lobby
+                              </h3>
+                              <p className="text-sm text-[#070707]/65 max-w-md mx-auto">
+                                Waiting for the host to start the next round. Mark yourself ready when set.
+                              </p>
+                              <div className="inline-flex items-center gap-2 border border-[#070707]/25 bg-white px-3.5 py-1.5">
+                                <span
+                                  className="w-2 h-2 animate-pulse"
+                                  style={{ backgroundColor: SIGNAL.teal }}
+                                />
+                                <span className="font-mono font-bold text-[11px] text-[#070707] uppercase tracking-[0.12em]">
+                                  {liveState.participantsCount} connected
+                                </span>
+                              </div>
+                              <div>
+                                <button
+                                  type="button"
+                                  onClick={handleToggleLiveReady}
+                                  disabled={liveReadySubmitting}
+                                  className={`${
+                                    liveReadyMarked ? TACTILE_TEAL : TACTILE_SUNNY
+                                  } px-6 py-2.5 text-[11px] disabled:opacity-50`}
+                                >
+                                  {liveReadySubmitting
+                                    ? "Updating..."
+                                    : liveReadyMarked
+                                    ? "Ready Confirmed"
+                                    : "I'm Ready"}
+                                </button>
+                                <p className="font-mono text-[11px] text-[#070707]/60 mt-2.5">
+                                  Ready: <span className="font-bold text-[#070707]">{liveState.readyParticipantsCount ?? 0}</span>
+                                </p>
+                              </div>
+                            </div>
+                          )}
+
+                          {liveState.status === "ended" && (
+                            <div className="bg-[#fafaf8] border border-[#070707]/15 p-5 text-center">
+                              <p className="font-display font-semibold text-xl text-[#070707]">
+                                Round complete. Well played.
+                              </p>
+                              <p className="text-sm text-[#070707]/60 mt-1">
+                                {showFinalPodium
+                                  ? viewerResultLabel
+                                  : "Final podium spotlight is coming up shortly."}
+                              </p>
+                            </div>
+                          )}
+
+                          {inQuestionPhase && liveState.question && (
+                            <div key={`question-${liveState.currentQuestionIndex}`} className="space-y-4">
+                              <h3 className="font-display font-semibold text-xl sm:text-2xl text-[#070707] leading-snug">
+                                {liveState.question.question}
+                              </h3>
+
+                              {lateJoinCatchup &&
+                                lateJoinCatchup.questionIndex === liveState.currentQuestionIndex && (
+                                  <div
+                                    className="border-2 border-[#070707] px-4 py-3 flex items-center justify-between gap-3"
+                                    style={{ backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian }}
                                   >
-                                    {liveReadySubmitting ? "Updating..." : liveReadyMarked ? "Ready Confirmed" : "I'm Ready"}
-                                  </button>
-                                  <p className="text-[11px] text-navy-muted mt-2">Ready players: <span className="font-black text-navy">{liveState.readyParticipantsCount ?? 0}</span></p>
-                                </div>
-                              </div>
-                            )}
-
-                            {liveState.status === "ended" && (
-                              <div className="bg-snow border border-navy/20 rounded-2xl p-6 text-center">
-                                <p className="font-display font-black text-xl text-navy">Round complete. Nice effort.</p>
-                                <p className="text-sm text-navy-muted mt-1">Final podium spotlight is coming up shortly.</p>
-                              </div>
-                            )}
-
-                            {inQuestionPhase && liveState.question && (
-                              <div key={`question-${liveState.currentQuestionIndex}`} className="space-y-4">
-                                  <div className="relative">
-                                    <div className="absolute inset-x-3 -bottom-3 h-full rounded-3xl bg-lavender-light/60 border border-navy/10" />
-                                    <div className="relative bg-snow border border-navy/20 rounded-3xl p-5">
-                                    <h3 className="font-display font-black text-display-sm text-navy leading-[0.95]">{liveState.question.question}</h3>
-                                    {lateJoinCatchup && lateJoinCatchup.questionIndex === liveState.currentQuestionIndex && (
-                                      <div className="mt-3 bg-sunny-light border border-navy/20 rounded-xl p-3 flex items-center justify-between gap-3">
-                                        <p className="text-xs font-bold text-navy">Round in progress. Next question in {liveRemainingSeconds}s.</p>
-                                        {lateJoinCatchup.dismissible && (
-                                          <button
-                                            onClick={() => setLateJoinCatchup(null)}
-                                            className="bg-snow border-2 border-navy rounded-lg px-2 py-1 text-[10px] font-black text-navy"
-                                          >
-                                            Dismiss
-                                          </button>
-                                        )}
-                                      </div>
+                                    <p className="font-mono text-[11px] font-bold">
+                                      Round in progress. Next question in {liveRemainingSeconds}s.
+                                    </p>
+                                    {lateJoinCatchup.dismissible && (
+                                      <button
+                                        type="button"
+                                        onClick={() => setLateJoinCatchup(null)}
+                                        className="bg-white border border-[#070707] px-2 py-1 font-mono text-[10px] font-bold uppercase"
+                                      >
+                                        Dismiss
+                                      </button>
                                     )}
-                                    {inQuestionIntroPhase && (
-                                      <div className="bg-sunny-light border border-navy/20 rounded-xl px-4 py-3 mt-3 text-center animate-fade-in">
-                                        <p className="font-display font-black text-sm text-navy">Get ready, answering starts in {liveRemainingSeconds}s...</p>
-                                      </div>
-                                    )}
-                                    {optionsVisible && (
-                                    <div className="grid sm:grid-cols-2 gap-3 mt-4">
-                                      {liveState.question.options.map((opt, idx) => {
-                                        const selectedForCurrentQuestion = liveSelectedOptionByQuestion[liveState.currentQuestionIndex];
-                                        const isSelected = selectedForCurrentQuestion === idx;
-                                        const alreadyAnswered = questionAnswered;
-                                        return (
-                                          <button
-                                            key={`${liveState.currentQuestionIndex}-${idx}`}
-                                            onClick={() => handleLiveAnswer(idx)}
-                                            disabled={alreadyAnswered || liveSubmitting || liveRemainingSeconds <= 0}
-                                            className={`text-left border-[2px] rounded-2xl p-4 transition-all ${isSelected ? "bg-snow border-navy" : "bg-ghost border-navy/20 hover:border-navy/40 hover:-translate-y-0.5"} disabled:opacity-60`}
-                                          >
-                                            <div className="flex items-center gap-2 mb-1">
-                                              <span className={`w-7 h-7 rounded-lg border flex items-center justify-center ${isSelected ? "bg-navy text-snow border-navy" : optionMarkerPalette(idx)}`}>
-                                                <OptionGlyph index={idx} className="w-4 h-4" />
-                                              </span>
-                                              <p className="text-[10px] uppercase tracking-wider font-black text-navy/55">Option {String.fromCharCode(65 + idx)}</p>
-                                            </div>
-                                            <p className="font-bold text-navy text-sm pl-9">{opt}</p>
-                                          </button>
-                                        );
-                                      })}
-                                    </div>
-                                    )}
-                                    </div>
                                   </div>
-                              </div>
-                            )}
+                                )}
 
-                            {inRevealPhase && (
-                              <div key={`reveal-${liveState.currentQuestionIndex}`} className="bg-snow border-[2px] border-navy/25 rounded-3xl p-6 sm:p-8 space-y-6 animate-scale-in shadow-[6px_6px_0_0_#000]">
-                                {(() => {
-                                  const revealCorrectIndex = liveState.question?.correctIndex;
-                                  const revealCorrectLetter = typeof revealCorrectIndex === "number"
+                              {inQuestionIntroPhase && (
+                                <div
+                                  className="border-2 border-[#070707] px-4 py-3 text-center"
+                                  style={{ backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian }}
+                                >
+                                  <p className="font-mono font-bold text-xs uppercase tracking-[0.12em]">
+                                    Get ready &mdash; answering opens in {liveRemainingSeconds}s
+                                  </p>
+                                </div>
+                              )}
+
+                              {optionsVisible && (
+                                <div className="grid sm:grid-cols-2 gap-3">
+                                  {liveState.question.options.map((opt, idx) => {
+                                    const selectedForCurrentQuestion =
+                                      liveSelectedOptionByQuestion[liveState.currentQuestionIndex];
+                                    const isSelected = selectedForCurrentQuestion === idx;
+                                    const marker = optionMarkerStyle(idx);
+                                    return (
+                                      <button
+                                        key={`${liveState.currentQuestionIndex}-${idx}`}
+                                        type="button"
+                                        onClick={() => handleLiveAnswer(idx)}
+                                        disabled={
+                                          questionAnswered || liveSubmitting || liveRemainingSeconds <= 0
+                                        }
+                                        className={`text-left border-2 p-4 transition-colors disabled:opacity-60 ${
+                                          isSelected
+                                            ? "bg-[#070707] border-[#070707] text-white"
+                                            : "bg-[#fafaf8] border-[#070707]/25 hover:border-[#070707] text-[#070707]"
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-2.5 mb-1.5">
+                                          <span
+                                            className="w-7 h-7 shrink-0 border flex items-center justify-center"
+                                            style={
+                                              isSelected
+                                                ? {
+                                                    backgroundColor: SIGNAL.crimson,
+                                                    color: "#FFFFFF",
+                                                    borderColor: "#FFFFFF",
+                                                  }
+                                                : marker
+                                            }
+                                          >
+                                            <OptionGlyph index={idx} className="w-3.5 h-3.5" />
+                                          </span>
+                                          <span
+                                            className={`font-mono text-[10px] uppercase tracking-[0.14em] font-bold ${
+                                              isSelected ? "text-white/70" : "text-[#070707]/50"
+                                            }`}
+                                          >
+                                            Option {String.fromCharCode(65 + idx)}
+                                          </span>
+                                        </div>
+                                        <p className="font-medium text-sm pl-9 leading-snug">{opt}</p>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          )}
+
+                          {inRevealPhase && (
+                            <div
+                              key={`reveal-${liveState.currentQuestionIndex}`}
+                              className="space-y-5 animate-scale-in"
+                            >
+                              {(() => {
+                                const revealCorrectIndex = liveState.question?.correctIndex;
+                                const revealCorrectLetter =
+                                  typeof revealCorrectIndex === "number"
                                     ? String.fromCharCode(65 + revealCorrectIndex)
                                     : null;
-                                  const revealCorrectOption = liveState.question?.correctOption || null;
+                                const revealCorrectOption = liveState.question?.correctOption || null;
+                                return (
+                                  <div
+                                    className="border-2 border-[#070707] px-4 py-3 text-center"
+                                    style={{ backgroundColor: SIGNAL.teal, color: "#FFFFFF" }}
+                                  >
+                                    <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/85">
+                                      Correct Answer
+                                    </p>
+                                    <p className="font-display font-semibold text-lg mt-0.5">
+                                      {revealCorrectLetter || "—"}
+                                      {revealCorrectOption ? `: ${revealCorrectOption}` : ""}
+                                    </p>
+                                  </div>
+                                );
+                              })()}
+
+                              <div className="text-center space-y-1">
+                                <h3 className="font-display font-semibold text-2xl text-[#070707]">
+                                  Answer Breakdown
+                                </h3>
+                                {(() => {
+                                  if (preRevealActive) {
+                                    return (
+                                      <p className="text-sm text-[#070707]/60">
+                                        Reveal starting momentarily...
+                                      </p>
+                                    );
+                                  }
+                                  const feedback =
+                                    liveAnswerResultByQuestion[liveState.currentQuestionIndex];
+                                  if (!feedback) {
+                                    return (
+                                      <p className="text-sm text-[#070707]/60">
+                                        No locked answer recorded from this device.
+                                      </p>
+                                    );
+                                  }
                                   return (
-                                    <div className="bg-teal-light border-2 border-teal rounded-2xl px-4 py-3 text-center">
-                                      <p className="text-[10px] font-black uppercase tracking-wider text-teal">Correct Answer</p>
-                                      <p className="font-display font-black text-xl text-navy mt-0.5">
-                                        {revealCorrectLetter ? `${revealCorrectLetter}` : "Unavailable"}
-                                        {revealCorrectOption ? `: ${revealCorrectOption}` : ""}
+                                    <p
+                                      className="font-mono text-xs font-bold uppercase tracking-[0.1em]"
+                                      style={{
+                                        color: feedback.isCorrect ? SIGNAL.teal : SIGNAL.crimson,
+                                      }}
+                                    >
+                                      {feedback.isCorrect
+                                        ? `Correct!${feedback.pointsAwarded > 0 ? ` +${feedback.pointsAwarded} pts` : ""}`
+                                        : "Not this round — bounce back next."}
+                                    </p>
+                                  );
+                                })()}
+                              </div>
+
+                              <div className="bg-[#fafaf8] border border-[#070707]/15 p-4 sm:p-5">
+                                <div className="flex items-center justify-between font-mono text-[10px] uppercase tracking-[0.14em] text-[#070707]/55 mb-4">
+                                  <span>Answer Spread</span>
+                                  <span>Vote Share</span>
+                                </div>
+                                {preRevealActive ? (
+                                  <div className="min-h-[14rem] flex items-center justify-center">
+                                    <GearSpinner size={48} accentColor={SIGNAL.teal} />
+                                  </div>
+                                ) : (
+                                  (() => {
+                                    const sourceDistribution =
+                                      liveState.question?.optionDistribution || [];
+                                    const usingFallback = sourceDistribution.length === 0;
+                                    const distribution = usingFallback
+                                      ? (liveState.question?.options || []).map(
+                                          (option, optionIndex) => ({
+                                            optionIndex,
+                                            option,
+                                            count: 0,
+                                            percent: 0,
+                                          })
+                                        )
+                                      : sourceDistribution;
+                                    return (
+                                      <div className="grid grid-cols-4 gap-2.5 sm:gap-4 items-end min-h-[16rem]">
+                                        {distribution.map((opt, distIdx) => {
+                                          const isCorrect =
+                                            liveState.question?.correctIndex === opt.optionIndex;
+                                          const isMyChoice =
+                                            liveAnswerResultByQuestion[
+                                              liveState.currentQuestionIndex
+                                            ]?.selectedOption === opt.optionIndex;
+                                          const marker = optionMarkerStyle(opt.optionIndex);
+                                          return (
+                                            <div
+                                              key={`dist-${opt.optionIndex}`}
+                                              className="flex flex-col items-center justify-end gap-2 animate-elastic-rise"
+                                              style={{
+                                                animationDelay: `${distIdx * 100}ms`,
+                                                animationFillMode: "both",
+                                              }}
+                                            >
+                                              <span className="font-mono font-bold text-xs text-[#070707]">
+                                                {opt.percent}%
+                                              </span>
+                                              <div
+                                                className="w-full h-36 sm:h-44 bg-[#e4e4e0] border-2 relative overflow-hidden"
+                                                style={{
+                                                  borderColor: isCorrect
+                                                    ? SIGNAL.teal
+                                                    : isMyChoice
+                                                    ? SIGNAL.lavender
+                                                    : "rgba(7,7,7,0.2)",
+                                                }}
+                                              >
+                                                <div
+                                                  className="absolute bottom-0 left-0 right-0 transition-all duration-700"
+                                                  style={{
+                                                    height: `${Math.max(8, opt.percent)}%`,
+                                                    backgroundColor: usingFallback
+                                                      ? "#c7c7c2"
+                                                      : isCorrect
+                                                      ? SIGNAL.teal
+                                                      : isMyChoice
+                                                      ? SIGNAL.lavender
+                                                      : "#070707",
+                                                    transitionDelay: `${distIdx * 120}ms`,
+                                                  }}
+                                                />
+                                              </div>
+                                              <div className="flex items-center gap-1.5">
+                                                <span
+                                                  className="w-6 h-6 border flex items-center justify-center"
+                                                  style={marker}
+                                                >
+                                                  <OptionGlyph
+                                                    index={opt.optionIndex}
+                                                    className="w-3 h-3"
+                                                  />
+                                                </span>
+                                                <span className="font-mono text-xs font-bold text-[#070707]">
+                                                  {opt.count}
+                                                </span>
+                                              </div>
+                                              <p className="text-[11px] font-medium text-[#070707]/65 text-center leading-tight line-clamp-2 min-h-8">
+                                                {opt.option}
+                                              </p>
+                                              <div className="min-h-4 flex flex-wrap justify-center gap-1">
+                                                {isCorrect && (
+                                                  <span
+                                                    className="px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white"
+                                                    style={{ backgroundColor: SIGNAL.teal }}
+                                                  >
+                                                    Correct
+                                                  </span>
+                                                )}
+                                                {isMyChoice && (
+                                                  <span
+                                                    className="px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-white"
+                                                    style={{ backgroundColor: SIGNAL.lavender }}
+                                                  >
+                                                    Yours
+                                                  </span>
+                                                )}
+                                              </div>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+                                    );
+                                  })()
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {inLeaderboardPhase && (
+                            <div
+                              key={`leaderboard-${liveState.currentQuestionIndex}-${liveLeaderboardTransitionTick}`}
+                              className="space-y-4"
+                            >
+                              <div className="text-center">
+                                <h3 className="font-display font-semibold text-2xl text-[#070707]">
+                                  Scoreboard Reveal
+                                </h3>
+                                <p className="text-xs text-[#070707]/60 mt-1">
+                                  Top performers updating in real time.
+                                </p>
+                                {liveRemainingSeconds <= 2 && (
+                                  <p className="font-mono text-[11px] font-bold text-[#F02B42] mt-2 animate-pulse">
+                                    Next question starting...
+                                  </p>
+                                )}
+                              </div>
+                              <div className="border-2 border-[#070707] divide-y divide-[#070707]/15">
+                                {liveTopTen.map((item) => {
+                                  const movement = liveRankMovementByUser[item.userId] || 0;
+                                  return (
+                                    <div
+                                      key={item.userId}
+                                      ref={(el) => {
+                                        leaderboardRowRefs.current[item.userId] = el;
+                                      }}
+                                      className="flex items-center justify-between px-4 py-3 will-change-transform animate-rank-enter"
+                                      style={{
+                                        backgroundColor:
+                                          movement > 0
+                                            ? "rgba(62,168,152,0.14)"
+                                            : movement < 0
+                                            ? "rgba(240,43,66,0.10)"
+                                            : "#FFFFFF",
+                                      }}
+                                    >
+                                      <div className="flex items-center gap-3 min-w-0">
+                                        <span className="font-mono font-bold text-sm text-[#070707] w-7">
+                                          #{item.rank}
+                                        </span>
+                                        <p className="font-medium text-sm text-[#070707] truncate">
+                                          {item.userName}
+                                        </p>
+                                        {movement > 0 && (
+                                          <span
+                                            className="font-mono text-[10px] font-bold"
+                                            style={{ color: SIGNAL.teal }}
+                                          >
+                                            +{movement}
+                                          </span>
+                                        )}
+                                        {movement < 0 && (
+                                          <span
+                                            className="font-mono text-[10px] font-bold"
+                                            style={{ color: SIGNAL.crimson }}
+                                          >
+                                            {movement}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <span className="font-mono font-bold text-lg text-[#070707]">
+                                        {liveDisplayedScoreByUser[item.userId] ?? item.totalScore}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                                {liveLeaderboard.length === 0 && (
+                                  <p className="text-[#070707]/50 text-sm text-center py-6">
+                                    Waiting for score updates...
+                                  </p>
+                                )}
+                              </div>
+                            </div>
+                          )}
+
+                          {liveState.status === "ended" && !showFinalPodium && (
+                            <div className="bg-[#fafaf8] border border-[#070707]/15 p-6 text-center">
+                              <p className="font-display font-semibold text-base text-[#070707]">
+                                Preparing Final Top 3 podium...
+                              </p>
+                            </div>
+                          )}
+
+                          {liveState.status === "ended" && showFinalPodium && (
+                            <div className="space-y-4 animate-scale-in">
+                              <div className="text-center">
+                                <h3 className="font-display font-semibold text-2xl text-[#070707]">
+                                  Final Top 3
+                                </h3>
+                                <p className="font-mono text-[11px] text-[#070707]/60 uppercase tracking-[0.14em] mt-1">
+                                  {viewerResultLabel}
+                                </p>
+                              </div>
+                              <div className="grid sm:grid-cols-3 gap-3 items-end">
+                                {[3, 2, 1].map((rankLabel, index) => {
+                                  const podiumItem = liveTopTen.find((item) => item.rank === rankLabel);
+                                  if (!podiumItem) return null;
+                                  const heights = ["min-h-[120px]", "min-h-[144px]", "min-h-[168px]"];
+                                  const initials = podiumItem.userName
+                                    .split(" ")
+                                    .filter(Boolean)
+                                    .slice(0, 2)
+                                    .map((part) => part[0]?.toUpperCase() || "")
+                                    .join("");
+                                  const bg =
+                                    podiumItem.rank === 1
+                                      ? SIGNAL.sunny
+                                      : podiumItem.rank === 2
+                                      ? "#E4E4E7"
+                                      : "#D98A6C";
+                                  return (
+                                    <div
+                                      key={podiumItem.userId}
+                                      className={`border-2 border-[#070707] p-4 text-center flex flex-col justify-end animate-flip-reveal ${heights[index]}`}
+                                      style={{
+                                        backgroundColor: bg,
+                                        color: SIGNAL.obsidian,
+                                        animationDelay: `${index * 420}ms`,
+                                        animationFillMode: "both",
+                                      }}
+                                    >
+                                      <div className="w-10 h-10 bg-white border-2 border-[#070707] mx-auto mb-2 flex items-center justify-center font-mono font-bold text-xs">
+                                        {initials || "PL"}
+                                      </div>
+                                      <span className="mx-auto px-2 py-0.5 bg-[#070707] text-white font-mono text-[10px] font-bold uppercase mb-1">
+                                        #{podiumItem.rank}
+                                      </span>
+                                      <p className="font-display font-semibold text-sm truncate">
+                                        {podiumItem.userName}
+                                      </p>
+                                      <p className="font-mono font-bold text-lg mt-0.5">
+                                        {podiumItem.totalScore}
                                       </p>
                                     </div>
                                   );
-                                })()}
-                                <div className="text-center space-y-2">
-                                  <p className="font-display font-black text-3xl sm:text-4xl text-navy leading-none">Answer Breakdown</p>
-                                  <p className="text-base font-bold text-navy-muted">{preRevealActive ? "Host is opening the reveal now..." : "Here is how this round played out across the room."}</p>
-                                  {(() => {
-                                    if (preRevealActive) {
-                                      return <p className="text-sm font-black text-slate mt-2">Almost there. Reveal starts in a moment.</p>;
-                                    }
-                                    const feedback = liveAnswerResultByQuestion[liveState.currentQuestionIndex];
-                                    if (!feedback) {
-                                      return <p className="text-sm font-black text-slate mt-2">No locked answer was recorded from this device this round.</p>;
-                                    }
-                                    return (
-                                      <p className={`text-base font-black mt-2 ${feedback.isCorrect ? "text-teal" : "text-coral"}`}>
-                                        {feedback.isCorrect ? `Nice one!${feedback.pointsAwarded > 0 ? ` +${feedback.pointsAwarded} pts` : ""}` : "Not this one, bounce back next round."}
-                                      </p>
-                                    );
-                                  })()}
-                                  {liveState.question?.correctOption && (
-                                    <p className="text-lg font-display font-black text-navy mt-1">
-                                      Correct option {typeof liveState.question.correctIndex === "number" ? String.fromCharCode(65 + liveState.question.correctIndex) : ""}: {liveState.question.correctOption}
-                                    </p>
-                                  )}
-                                </div>
-                                <div className="bg-ghost border-2 border-navy/20 rounded-2xl px-4 py-5 overflow-visible">
-                                  <div className="flex items-center justify-between text-xs font-black uppercase tracking-wider text-navy-muted mb-3">
-                                    <span>Answer Spread</span>
-                                    <span>Per option vote share</span>
-                                  </div>
-                                  {preRevealActive ? (
-                                    <div className="min-h-[15rem] sm:min-h-[17rem] rounded-2xl border border-navy/15 bg-snow/70 flex items-center justify-center">
-                                      <p className="text-lg font-display font-black text-navy">Reveal starts now...</p>
-                                    </div>
-                                  ) : (
-                                  (() => {
-                                    const sourceDistribution = liveState.question?.optionDistribution || [];
-                                    const usingFallback = sourceDistribution.length === 0;
-                                    const distribution = usingFallback
-                                      ? (liveState.question?.options || []).map((option, optionIndex) => ({ optionIndex, option, count: 0, percent: 0 }))
-                                      : sourceDistribution;
-                                    return (
-                                    <>
-                                  {usingFallback && (
-                                    <div className="mb-3 rounded-xl bg-cloud border border-navy/20 px-3 py-2 text-center">
-                                      <p className="text-[11px] font-black text-navy-muted uppercase tracking-wider">Awaiting submissions sync</p>
-                                    </div>
-                                  )}
-                                  <div className="grid grid-cols-4 gap-2 sm:gap-5 items-end min-h-[18rem] sm:min-h-[21rem]">
-                                    {distribution.map((opt, distIdx) => {
-                                      const isCorrect = liveState.question?.correctIndex === opt.optionIndex;
-                                      const isMyChoice = liveAnswerResultByQuestion[liveState.currentQuestionIndex]?.selectedOption === opt.optionIndex;
-                                      const markerClasses = optionMarkerPalette(opt.optionIndex);
-                                      return (
-                                        <div key={`dist-${opt.optionIndex}`} className="h-full flex flex-col items-center justify-end gap-2 pb-1 animate-elastic-rise" style={{ animationDelay: `${distIdx * 120}ms`, animationFillMode: "both" }}>
-                                          <div className="text-sm sm:text-base font-display font-black text-navy">{opt.percent}%</div>
-                                          <div className={`w-full h-36 sm:h-48 rounded-t-2xl bg-cloud/80 border-2 relative overflow-hidden ${isCorrect ? "border-teal shadow-[0_0_0_2px_#17B890]" : "border-navy/15"} ${isMyChoice ? "ring-2 ring-lavender ring-offset-2 ring-offset-snow" : ""}`}>
-                                            {isCorrect && (
-                                              <div className="absolute -top-9 left-1/2 -translate-x-1/2 flex flex-col items-center z-10">
-                                                <span className="px-2 py-0.5 rounded-full bg-teal text-snow text-[10px] font-black uppercase tracking-wider">Correct</span>
-                                                <span className="w-0 h-0 border-l-[6px] border-r-[6px] border-t-[7px] border-l-transparent border-r-transparent border-t-teal" />
-                                              </div>
-                                            )}
-                                            <div
-                                              className={`absolute bottom-0 left-0 right-0 origin-bottom transition-all duration-700 ${usingFallback ? "bg-cloud" : isCorrect ? "bg-teal" : "bg-navy/45"}`}
-                                              style={{
-                                                height: `${Math.max(10, opt.percent)}%`,
-                                                transitionDelay: `${distIdx * 140}ms`,
-                                                transitionTimingFunction: "cubic-bezier(0.16, 1, 0.3, 1)",
-                                              }}
-                                            />
-                                          </div>
-                                          <div className="flex items-center gap-1.5">
-                                            <span className={`w-7 h-7 rounded-md border flex items-center justify-center ${markerClasses}`}>
-                                              <OptionGlyph index={opt.optionIndex} className="w-3.5 h-3.5" />
-                                            </span>
-                                            <span className="text-xs font-black text-navy">{opt.count}</span>
-                                          </div>
-                                          <p className="text-xs font-bold text-navy-muted text-center leading-tight line-clamp-2 min-h-9">{opt.option}</p>
-                                          <div className="min-h-4">
-                                            {isMyChoice && <span className="inline-block px-2 py-0.5 rounded-full bg-lavender text-snow text-[10px] font-black uppercase tracking-wider">Your pick</span>}
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                  </>
-                                    );
-                                  })()
-                                  )}
-                                </div>
+                                })}
                               </div>
-                            )}
-
-                            {inLeaderboardPhase && (
-                              <div key={`leaderboard-${liveState.currentQuestionIndex}-${liveLeaderboardTransitionTick}`} className="bg-snow border-[3px] border-navy/35 rounded-2xl p-6 space-y-4 shadow-[8px_8px_0_0_#000]">
-                                <div className="text-center">
-                                  <p className="font-display font-black text-2xl text-navy">Scoreboard Reveal</p>
-                                  <p className="text-sm text-navy-muted">Top performers are reshuffling in real time.</p>
-                                  {liveRemainingSeconds <= 2 && (
-                                    <p className="text-xs font-black text-navy mt-2 animate-pulse">Next question is about to begin…</p>
-                                  )}
-                                </div>
-                                <div className="space-y-2.5">
-                                  {liveTopTen.map((item) => {
-                                    const movement = liveRankMovementByUser[item.userId] || 0;
-                                    const movementClass = movement > 0
-                                      ? "bg-teal-light/75 border-teal/45"
-                                      : movement < 0
-                                        ? "bg-coral-light/75 border-coral/45"
-                                        : "bg-snow/95 border-navy/25";
-                                    return (
-                                      <div
-                                        key={item.userId}
-                                        ref={(el) => {
-                                          leaderboardRowRefs.current[item.userId] = el;
-                                        }}
-                                        className={`flex items-center justify-between rounded-xl border-[2px] px-4 py-2.5 transition-all will-change-transform animate-rank-enter shadow-[4px_4px_0_0_#000] ${movementClass}`}
-                                      >
-                                        <div className="flex items-center gap-3 min-w-0">
-                                          <p className="font-display font-black text-base text-navy">#{item.rank}</p>
-                                          <p className="font-bold text-base text-navy truncate">{item.userName}</p>
-                                          {movement > 0 && <span className="text-[10px] font-black text-teal">▲ {movement}</span>}
-                                          {movement < 0 && <span className="text-[10px] font-black text-coral">▼ {Math.abs(movement)}</span>}
-                                        </div>
-                                        <div className="text-right">
-                                          <p className="font-display font-black text-xl text-navy leading-none">{liveDisplayedScoreByUser[item.userId] ?? item.totalScore}</p>
-                                          {item.rank <= 3 && <p className="text-[10px] font-black text-teal uppercase tracking-wider">Top 3</p>}
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                  {liveLeaderboard.length === 0 && <p className="text-slate text-sm text-center">Waiting for score updates...</p>}
-                                </div>
-                              </div>
-                            )}
-
-                            {liveState.status === "ended" && !showFinalPodium && (
-                              <div className="bg-snow border border-navy/20 rounded-2xl p-6 text-center shadow-[6px_6px_0_0_#000]">
-                                <p className="font-display font-black text-lg text-navy">Host is preparing the Final Top 3 spotlight.</p>
-                                <p className="text-sm text-navy-muted mt-1">Stay with us, the closing podium is about to start.</p>
-                              </div>
-                            )}
-
-                            {liveState.status === "ended" && showFinalPodium && (
-                              <div className="relative bg-snow border border-navy/20 rounded-2xl p-6 space-y-4 animate-scale-in overflow-hidden">
-                                <p className="font-display font-black text-2xl text-navy text-center">Final Top 3</p>
-                                <p className="text-center text-xs font-black text-navy-muted uppercase tracking-wider">{viewerResultLabel}</p>
-                                <div className="grid sm:grid-cols-3 gap-3 items-end">
-                                  {[3, 2, 1].map((rankLabel, index) => {
-                                    const podiumItem = liveTopTen.find((item) => item.rank === rankLabel);
-                                    const heights = ["h-26", "h-32", "h-40"];
-                                    if (!podiumItem) return null;
-                                    const initials = podiumItem.userName
-                                      .split(" ")
-                                      .filter(Boolean)
-                                      .slice(0, 2)
-                                      .map((part) => part[0]?.toUpperCase() || "")
-                                      .join("");
-                                    const delayMs = index * 520;
-                                    const rankTheme = podiumItem.rank === 1
-                                      ? "bg-[linear-gradient(135deg,#F8E08A_0%,#C99A1A_45%,#8D6503_100%)] border-navy"
-                                      : podiumItem.rank === 2
-                                        ? "bg-[linear-gradient(135deg,#E7E8EC_0%,#B8BDC9_48%,#858EA0_100%)] border-navy"
-                                        : "bg-[linear-gradient(135deg,#E9BDA4_0%,#B67956_48%,#6C3A25_100%)] border-navy";
-                                    const tilt = podiumItem.rank === 3 ? "rotate-[-2deg]" : podiumItem.rank === 2 ? "rotate-[1.4deg]" : "rotate-[-0.7deg]";
-                                    const badgeTheme = podiumItem.rank === 1
-                                      ? "bg-navy text-sunny"
-                                      : podiumItem.rank === 2
-                                        ? "bg-navy text-cloud"
-                                        : "bg-navy text-coral";
-                                    const scoreTheme = podiumItem.rank === 1
-                                      ? "text-navy"
-                                      : podiumItem.rank === 2
-                                        ? "text-navy"
-                                        : "text-coral";
-                                    return (
-                                      <div
-                                        key={podiumItem.userId}
-                                        className={`relative ${rankTheme} ${tilt} border-[3px] rounded-2xl p-3 text-center ${heights[index]} flex flex-col justify-end animate-flip-reveal shadow-[9px_9px_0_0_#000] overflow-hidden`}
-                                        style={{ animationDelay: `${delayMs}ms`, animationFillMode: "both" }}
-                                      >
-                                        <div className="absolute inset-0 bg-[linear-gradient(112deg,transparent_0%,rgba(255,255,255,0.34)_33%,transparent_60%)]" />
-                                        <div className="absolute inset-y-2 right-3 w-[28%] rounded-xl bg-[linear-gradient(180deg,rgba(255,255,255,0.22)_0%,transparent_75%)]" />
-                                        <div className="absolute inset-x-3 -bottom-2 h-full rounded-2xl bg-navy/12" />
-                                        <svg aria-hidden="true" className="absolute -top-2 left-1/2 -translate-x-1/2 w-4 h-4 text-sunny animate-pulse-soft" style={{ animationDelay: `${delayMs + 160}ms` }} viewBox="0 0 24 24" fill="currentColor">
-                                          <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-                                        </svg>
-                                        <div className="relative z-10">
-                                          <div className="w-10 h-10 rounded-full bg-snow border-[2px] border-navy/40 mx-auto mb-2 flex items-center justify-center font-display font-black text-xs text-navy">
-                                            {initials || "PL"}
-                                          </div>
-                                          <svg aria-hidden="true" className="absolute -right-1 -top-1 w-3.5 h-3.5 text-sunny" viewBox="0 0 24 24" fill="currentColor">
-                                            <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-                                          </svg>
-                                        </div>
-                                        <span className="absolute bottom-2 right-3 text-[10px] font-black text-navy/65">•••</span>
-                                        <p className={`relative z-10 mx-auto px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${badgeTheme}`}>#{podiumItem.rank}</p>
-                                        <p className="relative z-10 font-display font-black text-sm text-navy truncate">{podiumItem.userName}</p>
-                                        <p className={`relative z-10 font-display font-black text-lg ${scoreTheme}`}>{podiumItem.totalScore}</p>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
-                            )}
-                        </div>
+                            </div>
+                          )}
                         </div>
                       </div>
-
                     </section>
 
-                    <aside className="hidden lg:block space-y-3 sticky top-4">
-                      <div className="bg-snow/68 backdrop-blur-md border border-navy/20 rounded-2xl p-4">
-                        <p className="text-label-sm text-slate">Current #1</p>
+                    <aside className="hidden lg:block space-y-3 sticky top-5">
+                      <div className="bg-white/6 backdrop-blur-sm border border-white/20 p-4">
+                        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/55">
+                          Current #1
+                        </p>
                         {liveTopTen[0] ? (
                           <>
-                            <p className="font-display font-black text-xl text-navy mt-1 truncate">{liveTopTen[0].userName}</p>
-                            <p className="font-display font-black text-3xl text-teal leading-none mt-1">{liveDisplayedScoreByUser[liveTopTen[0].userId] ?? liveTopTen[0].totalScore}</p>
+                            <p className="font-display font-semibold text-lg text-white mt-1 truncate">
+                              {liveTopTen[0].userName}
+                            </p>
+                            <p
+                              className="font-mono font-bold text-3xl leading-none mt-1.5"
+                              style={{ color: SIGNAL.lime }}
+                            >
+                              {liveDisplayedScoreByUser[liveTopTen[0].userId] ??
+                                liveTopTen[0].totalScore}
+                            </p>
                           </>
                         ) : (
-                          <p className="text-sm text-navy-muted mt-2">No rank yet</p>
+                          <p className="text-sm text-white/50 mt-2">No rank yet</p>
                         )}
                       </div>
-                      <div className="bg-snow/68 backdrop-blur-md border border-navy/20 rounded-2xl p-4">
-                        <p className="text-label-sm text-navy">Helpful Tip</p>
-                        <p className="font-bold text-sm text-navy mt-1">
+
+                      <div className="bg-white/6 backdrop-blur-sm border border-white/20 p-4">
+                        <p className="font-mono text-[10px] uppercase tracking-[0.16em] text-white/55">
+                          Session Tip
+                        </p>
+                        <p className="text-sm text-white/80 mt-1.5 leading-relaxed">
                           {inQuestionPhase
-                            ? "Trust your first instinct, then answer before the timer drops."
+                            ? "Trust your first instinct and lock in before the timer runs out."
                             : inRevealPhase
-                              ? "Use this review to spot patterns for the next round."
-                              : inLeaderboardPhase
-                                ? "Small gains matter. One good round can move you up."
-                                : "Take a breath and tap ready whenever you're set."}
+                            ? "Review the vote spread to spot patterns for upcoming rounds."
+                            : inLeaderboardPhase
+                            ? "One quick round can jump you several places on the board."
+                            : "Tap ready when you are set for the host to launch."}
                         </p>
                       </div>
                     </aside>
@@ -1987,7 +2451,7 @@ export default function QuizzesPage() {
             </div>
           </div>
         )}
-      </div>
+      </main>
     </div>
   );
 }

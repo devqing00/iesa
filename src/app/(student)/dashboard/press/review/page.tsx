@@ -1,449 +1,1012 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useAuth } from "@/context/AuthContext";
 import { getApiUrl } from "@/lib/api";
+import { sanitizeRichHtml } from "@/lib/sanitizeHtml";
+import { getArticleCategorySignal } from "@/lib/publicPalette";
 import { toast } from "sonner";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
-import Pagination from "@/components/ui/Pagination";
-import { ConfirmModal } from "@/components/ui/Modal";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import { StickyPortalTabs } from "@/components/student/StickyPortalTabs";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_DARK,
+  TACTILE_GHOST,
+  TACTILE_LAVENDER,
+  TACTILE_LIGHT,
+  TACTILE_LIME,
+  TACTILE_SUNNY,
+  TACTILE_TEAL,
+} from "@/components/student/StudentPrimitives";
+import {
+  PRESS_CATEGORIES,
+  PRESS_STATUS_META,
+  countWords,
+  estimateReadTime,
+  formatRelativeTime,
+  formatShortDate,
+  getCategoryAccent,
+  getCategoryLabel,
+  type PressAccess,
+  type PressArticle,
+  type PressStats,
+} from "@/lib/pressUtils";
 
-interface FeedbackItem {
-  id: string;
-  reviewerName: string;
-  message: string;
-  createdAt: string;
-}
+type DeskTab = "queue" | "approved" | "published" | "all";
 
-interface Article {
-  _id: string;
-  title: string;
-  slug: string;
-  excerpt?: string;
-  category: string;
-  status: string;
-  authorName: string;
-  authorProfilePicture?: string;
-  feedback: FeedbackItem[];
-  viewCount: number;
-  likeCount: number;
-  publishedAt?: string;
-  submittedAt?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-interface PressStats {
-  statusCounts: Record<string, number>;
-  totalPublished: number;
-  totalDrafts: number;
-  pendingReview: number;
-  totalViews: number;
-  totalLikes: number;
-}
-
-const STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
-  draft: { bg: "bg-cloud", text: "text-slate", label: "Draft" },
-  submitted: { bg: "bg-sunny-light", text: "text-navy", label: "Submitted" },
-  in_review: { bg: "bg-lavender-light", text: "text-navy", label: "In Review" },
-  revision_requested: { bg: "bg-coral-light", text: "text-navy", label: "Needs Revision" },
-  approved: { bg: "bg-teal-light", text: "text-navy", label: "Approved" },
-  published: { bg: "bg-lime-light", text: "text-navy", label: "Published" },
-  rejected: { bg: "bg-coral", text: "text-snow", label: "Rejected" },
-  archived: { bg: "bg-navy-muted", text: "text-snow", label: "Archived" },
-};
-
-export default function PressReviewPage() {
+export default function PressReviewDeskPage() {
   const { user, getAccessToken } = useAuth();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("press-review");
-  const [articles, setArticles] = useState<Article[]>([]);
+  const mountedRef = useRef(true);
+
+  const [access, setAccess] = useState<PressAccess | null>(null);
+  const [articles, setArticles] = useState<PressArticle[]>([]);
   const [stats, setStats] = useState<PressStats | null>(null);
   const [loading, setLoading] = useState(true);
-  const [activeView, setActiveView] = useState<"queue" | "all" | "published" | "approved">("queue");
-  const [feedbackText, setFeedbackText] = useState<Record<string, string>>({});
-  const [actionLoading, setActionLoading] = useState<string | null>(null);
-  const [accessDenied, setAccessDenied] = useState(false);
-  const [artPage, setArtPage] = useState(1);
-  const ART_PAGE_SIZE = 10;
-  const [actionConfirm, setActionConfirm] = useState<{ isOpen: boolean; id: string; action: string; label: string }>({ isOpen: false, id: "", action: "", label: "" });
 
-  // Reset page when view changes
-  useEffect(() => { setArtPage(1); }, [activeView]);
+  const [activeTab, setActiveTab] = useState<DeskTab>("queue");
+  const [search, setSearch] = useState("");
+  const [categoryFilter, setCategoryFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
 
-  const fetchData = useCallback(async () => {
+  // Slide-over Reader & Decision Drawer state
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [noteText, setNoteText] = useState("");
+  const [acting, setActing] = useState<string | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const fetchDesk = useCallback(async () => {
+    if (!user) return;
+    setLoading(true);
     try {
-      setLoading(true);
       const token = await getAccessToken();
+      const headers = { Authorization: `Bearer ${token}` };
 
-      // Fetch stats
-      const statsRes = await fetch(getApiUrl("/api/v1/press/stats/overview"), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (statsRes.ok) {
-        setStats(await statsRes.json());
-      } else if (statsRes.status === 403) {
-        setAccessDenied(true);
-        setLoading(false);
+      const accessRes = await fetch(getApiUrl("/api/v1/press/me/access"), { headers });
+      if (!mountedRef.current) return;
+
+      if (!accessRes.ok) {
+        setAccess({
+          isMember: false,
+          isHead: false,
+          canReview: false,
+          canPublish: false,
+          canManage: false,
+        });
         return;
       }
 
-      // Fetch articles based on view
-      let url = "/api/v1/press/review-queue";
-      if (activeView === "all") url = "/api/v1/press/all";
-      else if (activeView === "published") url = "/api/v1/press/all?status=published";
-      else if (activeView === "approved") url = "/api/v1/press/all?status=approved";
+      const accessData: PressAccess = await accessRes.json();
+      if (!mountedRef.current) return;
+      setAccess(accessData);
 
-      const res = await fetch(getApiUrl(url), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) {
-        setArticles(await res.json());
-        setAccessDenied(false);
-      } else if (res.status === 403) {
-        setArticles([]);
-        setAccessDenied(true);
+      if (!accessData.isHead) return;
+
+      const [allRes, statsRes] = await Promise.all([
+        fetch(getApiUrl("/api/v1/press/all"), { headers }),
+        fetch(getApiUrl("/api/v1/press/stats/overview"), { headers }),
+      ]);
+      if (!mountedRef.current) return;
+
+      if (allRes.ok) {
+        setArticles(await allRes.json());
+      }
+      if (statsRes.ok) {
+        setStats(await statsRes.json());
       }
     } catch {
-      toast.error("Failed to load data");
+      if (mountedRef.current) toast.error("Failed to load Editorial Review Desk");
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
-  }, [getAccessToken, activeView, toast]);
+  }, [user, getAccessToken]);
 
   useEffect(() => {
-    if (user) fetchData();
-  }, [user, fetchData]);
+    fetchDesk();
+  }, [fetchDesk]);
 
-  const handleAction = async (articleId: string, action: string, body?: object) => {
+  /* ── Unfiltered counts for tabs & signal strip ── */
+  const counts = useMemo(() => {
+    let queue = 0;
+    let approved = 0;
+    let published = 0;
+    for (const a of articles) {
+      if (a.status === "submitted" || a.status === "in_review") queue++;
+      else if (a.status === "approved") approved++;
+      else if (a.status === "published") published++;
+    }
+    return {
+      queue,
+      approved,
+      published,
+      all: articles.length,
+    };
+  }, [articles]);
+
+  /* ── Filtered list ── */
+  const filteredArticles = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    const list = articles.filter((a) => {
+      if (activeTab === "queue" && a.status !== "submitted" && a.status !== "in_review") {
+        return false;
+      }
+      if (activeTab === "approved" && a.status !== "approved") return false;
+      if (activeTab === "published" && a.status !== "published") return false;
+      if (activeTab === "all" && statusFilter !== "all" && a.status !== statusFilter) {
+        return false;
+      }
+      if (categoryFilter !== "all" && a.category !== categoryFilter) return false;
+      if (q) {
+        const hay = `${a.title} ${a.authorName} ${a.excerpt || ""} ${(a.tags || []).join(" ")}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    // Queue tab sorts oldest submission first (FIFO editorial queue); others newest updated first
+    return [...list].sort((a, b) => {
+      if (activeTab === "queue") {
+        const ta = new Date(a.submittedAt || a.updatedAt).getTime();
+        const tb = new Date(b.submittedAt || b.updatedAt).getTime();
+        return ta - tb;
+      }
+      return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+    });
+  }, [articles, activeTab, categoryFilter, statusFilter, search]);
+
+  const selectedArticle = useMemo(
+    () => articles.find((a) => a._id === selectedId) || null,
+    [articles, selectedId],
+  );
+
+  const selectedIdxInFiltered = useMemo(
+    () => (selectedId ? filteredArticles.findIndex((a) => a._id === selectedId) : -1),
+    [filteredArticles, selectedId],
+  );
+
+  // Body scroll lock & Escape handler when Reader Drawer is open
+  useEffect(() => {
+    if (!selectedArticle) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !acting) {
+        setSelectedId(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [selectedArticle, acting]);
+
+  /* ── Editorial Workflow Actions ── */
+  const performAction = async (
+    articleId: string,
+    action:
+      | "start-review"
+      | "approve"
+      | "reject"
+      | "request-revision"
+      | "feedback"
+      | "publish"
+      | "unpublish"
+      | "archive",
+    message?: string,
+  ) => {
+    const requiresNote = action === "request-revision" || action === "reject" || action === "feedback";
+    const trimmedMsg = (message ?? noteText).trim();
+
+    if (requiresNote && !trimmedMsg) {
+      toast.error(
+        action === "request-revision"
+          ? "Add revision notes explaining what the writer should update"
+          : action === "reject"
+            ? "Add a brief reason for rejecting this article"
+            : "Write a feedback note first",
+      );
+      return;
+    }
+
+    setActing(action);
     try {
-      setActionLoading(articleId);
       const token = await getAccessToken();
       const res = await fetch(getApiUrl(`/api/v1/press/${articleId}/${action}`), {
         method: "POST",
         headers: {
-          Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
-        body: body ? JSON.stringify(body) : undefined,
+        body: requiresNote ? JSON.stringify({ message: trimmedMsg }) : undefined,
       });
-      if (res.ok) {
-        const data = await res.json();
-        toast.success(data.message || "Action completed");
-        setFeedbackText((prev) => ({ ...prev, [articleId]: "" }));
-        fetchData();
-      } else {
-        const err = await res.json();
-        toast.error(err.detail || "Action failed");
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(data.detail || `Failed to run ${action}`);
       }
-    } catch {
-      toast.error("Something went wrong");
+
+      toast.success(data.message || "Editorial action saved");
+      if (requiresNote) setNoteText("");
+      await fetchDesk();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Action failed");
     } finally {
-      setActionLoading(null);
+      setActing(null);
     }
   };
 
-  const views = [
-    { key: "queue" as const, label: "Review Queue", count: stats?.pendingReview },
-    { key: "approved" as const, label: "Approved", count: stats?.statusCounts?.approved },
-    { key: "published" as const, label: "Published", count: stats?.totalPublished },
-    { key: "all" as const, label: "All Articles" },
-  ];
+  const tabs = useMemo(
+    () => [
+      { key: "queue" as DeskTab, label: `Queue (${counts.queue})` },
+      { key: "approved" as DeskTab, label: `Approved (${counts.approved})` },
+      { key: "published" as DeskTab, label: `Published (${counts.published})` },
+      { key: "all" as DeskTab, label: `All (${counts.all})` },
+    ],
+    [counts],
+  );
+
+  const sanitizedDrawerHtml = useMemo(
+    () => sanitizeRichHtml(selectedArticle?.content || ""),
+    [selectedArticle?.content],
+  );
+  const drawerSignal = getArticleCategorySignal(selectedArticle?.category);
+
+  /* ── Loading ── */
+  if (loading && !access) {
+    return (
+      <main id="main-content" className="min-h-screen bg-[#F2F2F2] flex flex-col items-center justify-center gap-4 p-6">
+        <GearSpinner size={68} className="text-[#070707]" accentColor="#F02B42" label="Loading editorial desk" />
+        <p className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-black/60">
+          Loading Editorial Desk…
+        </p>
+      </main>
+    );
+  }
+
+  /* ── Not Press Head / Reviewer ── */
+  if (access && !access.isHead) {
+    return (
+      <main id="main-content" className="min-h-[70vh] bg-[#F2F2F2] flex items-center justify-center px-4 py-16">
+        <div className="max-w-md w-full bg-white border-2 border-[#070707] border-t-4 border-t-[#F02B42] p-8 text-center">
+          <span className="inline-block px-2.5 py-1 bg-[#FEE9EC] border border-[#F02B42] text-[#A81124] font-mono text-[10px] font-bold uppercase tracking-[0.12em]">
+            Editorial Clearance Required
+          </span>
+          <h1 className="font-display font-bold text-2xl text-[#070707] mt-4">
+            Editorial Review Desk
+          </h1>
+          <p className="text-sm text-[#070707]/65 mt-2 leading-relaxed">
+            This desk is reserved for Press Editors, Reviewers, and Press Unit Heads.
+          </p>
+          <div className="mt-6">
+            <Link
+              href="/dashboard/press"
+              className={`${TACTILE_DARK} px-5 py-2.5 font-mono text-xs font-bold uppercase tracking-[0.09em] inline-flex items-center gap-2`}
+            >
+              ← Back to Newsroom
+            </Link>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader title="Press Review" />
-      <ToolHelpModal toolId="press-review" isOpen={showHelp} onClose={closeHelp} />
-      <div className="max-w-5xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-        <div className="flex justify-end mb-3"><HelpButton onClick={openHelp} /></div>
+    <main id="main-content" className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* ═══ FULL-VIEWPORT INITIAL FOLD: CENTERED HERO + 4-TILE SIGNAL STRIP ═══ */}
+      <div className="flex flex-col min-h-[calc(100svh-44px)]">
+        <section className="relative flex-1 flex flex-col justify-center bg-[#070707] text-white border-b border-white/[0.12] overflow-x-clip">
+          <HeroToroidalVortexCanvas variant="hero" />
+          <FilmGrainOverlay opacity={0.48} />
+          <LinedGrid dark withTicks />
 
-    {accessDenied ? (
-      <div className="bg-snow border-[3px] border-navy rounded-3xl p-10 shadow-[4px_4px_0_0_#000] text-center max-w-lg mx-auto mt-8">
-        <svg aria-hidden="true" className="w-14 h-14 text-coral/40 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M16.5 10.5V6.75a4.5 4.5 0 1 0-9 0v3.75m-.75 11.25h10.5a2.25 2.25 0 0 0 2.25-2.25v-6.75a2.25 2.25 0 0 0-2.25-2.25H6.75a2.25 2.25 0 0 0-2.25 2.25v6.75a2.25 2.25 0 0 0 2.25 2.25Z" />
-        </svg>
-        <h3 className="font-display font-black text-xl text-navy mb-2">Press Head Access Required</h3>
-        <p className="text-sm text-slate mb-5">You need press review permissions to access this page. Contact your department admin if you believe this is an error.</p>
-        <Link
-          href="/dashboard/press"
-          className="inline-flex bg-lime border-[3px] border-navy px-6 py-2.5 rounded-xl font-display font-bold text-navy press-3 press-navy transition-all"
-        >
-          Back to Press
-        </Link>
-      </div>
-    ) : (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="font-display font-black text-3xl text-navy">Press Review</h1>
-        <p className="text-sm text-slate mt-1">Review, approve, and manage press articles</p>
-      </div>
+          <div className="relative z-10 mx-auto w-full min-w-0 max-w-[1440px] px-4 sm:px-8 lg:px-10 py-14 sm:py-20 overflow-hidden">
+            <div className="w-full min-w-0 max-w-3xl mx-auto flex flex-col items-center text-center space-y-4">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
+                IESA Press · Editorial Review Desk
+              </span>
 
-      {/* Stats */}
-      {stats && (
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-          {[
-            { label: "Pending Review", value: stats.pendingReview, color: "bg-sunny-light" },
-            { label: "Approved", value: stats.statusCounts?.approved || 0, color: "bg-teal-light" },
-            { label: "Published", value: stats.totalPublished, color: "bg-lime-light" },
-            { label: "Total Views", value: stats.totalViews, color: "bg-lavender-light" },
-            { label: "Total Likes", value: stats.totalLikes, color: "bg-coral-light" },
-          ].map((s) => (
-            <div key={s.label} className={`${s.color} border-[3px] border-navy rounded-2xl p-3 shadow-[3px_3px_0_0_#000]`}>
-              <p className="text-[10px] font-bold uppercase tracking-wider text-navy/50">{s.label}</p>
-              <p className="font-display font-black text-2xl text-navy">{s.value}</p>
+              <TextReveal
+                as="h1"
+                trigger="onAppear"
+                duration={140}
+                pause={0}
+                delay={0}
+                text="Editorial Desk."
+                revealColor="#F02B42"
+                revealColor2="#FFFFFF"
+                beforeColor="rgba(255,255,255,0.14)"
+                afterColor="#FFFFFF"
+                className="font-display font-normal tracking-[-0.035em] text-4xl sm:text-5xl lg:text-6xl leading-[1.02] text-white"
+              />
+
+              <p className="text-sm sm:text-base text-white/65 max-w-lg leading-relaxed">
+                Read full manuscripts in the side reader, leave targeted revision notes, approve drafts, and publish straight to the IESA Blog.
+              </p>
+
+              <div className="inline-flex items-center gap-0 pt-1">
+                <Link
+                  href="/dashboard/press"
+                  className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.09em] inline-flex items-center gap-1.5`}
+                >
+                  ← My Newsroom
+                </Link>
+                <Link
+                  href="/dashboard/press/write"
+                  className={`${TACTILE_CRIMSON} nd-tactile-join-right px-5 py-2.5 font-mono text-[11px] font-bold uppercase tracking-[0.09em] inline-flex items-center gap-1.5`}
+                >
+                  + Write Story
+                </Link>
+              </div>
+
+              <StickyPortalTabs
+                tabs={tabs}
+                activeTab={activeTab}
+                onChange={setActiveTab}
+                label="Editorial Queue"
+                accentColor="#F02B42"
+              />
             </div>
-          ))}
-        </div>
-      )}
+          </div>
+        </section>
 
-      {/* View Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {views.map((v) => (
+        {/* Full-width 4-tile signal strip */}
+        <div className="w-full grid grid-cols-2 lg:grid-cols-4 border-b-2 border-[#070707]">
           <button
-            key={v.key}
-            onClick={() => setActiveView(v.key)}
-            className={`px-4 py-1.5 text-[11px] font-display font-bold uppercase tracking-wider rounded-xl border-[2px] transition-all ${
-              activeView === v.key
-                ? "bg-navy text-snow border-lime"
-                : "bg-snow text-navy border-navy/20 hover:border-navy"
-            }`}
+            type="button"
+            onClick={() => setActiveTab("queue")}
+            className="text-left bg-[#E0B434] text-[#070707] px-5 sm:px-7 py-5 sm:py-6 border-r border-b lg:border-b-0 border-[#070707]/25 hover:brightness-95 transition-all cursor-pointer"
           >
-            {v.label} {v.count != null ? `(${v.count})` : ""}
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
+              Pending Review
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {stats?.pendingReview ?? counts.queue}
+            </p>
           </button>
-        ))}
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("approved")}
+            className="text-left bg-[#8E74D1] text-white px-5 sm:px-7 py-5 sm:py-6 lg:border-r border-b lg:border-b-0 border-[#070707]/25 hover:brightness-95 transition-all cursor-pointer"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">
+              Approved Ready
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {counts.approved}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("published")}
+            className="text-left bg-[#3EA898] text-[#070707] px-5 sm:px-7 py-5 sm:py-6 border-r border-[#070707]/25 hover:brightness-95 transition-all cursor-pointer"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
+              Published Live
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {stats?.totalPublished ?? counts.published}
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("published")}
+            className="text-left bg-[#84CC3D] text-[#070707] px-5 sm:px-7 py-5 sm:py-6 hover:brightness-95 transition-all cursor-pointer"
+          >
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-75">
+              Total Blog Reads
+            </p>
+            <p className="font-display font-bold text-3xl sm:text-4xl mt-1 leading-none">
+              {(stats?.totalViews ?? 0).toLocaleString()}
+            </p>
+          </button>
+        </div>
       </div>
 
-      {/* Articles */}
-      {loading ? (
-        <div className="space-y-4">
-          {[1, 2, 3].map((i) => (
-            <div key={i} className="bg-snow border-[3px] border-navy/10 rounded-2xl p-6 animate-pulse">
-              <div className="h-5 bg-cloud rounded w-1/3 mb-3" />
-              <div className="h-4 bg-cloud rounded w-2/3 mb-2" />
-              <div className="h-4 bg-cloud rounded w-1/2" />
+      {/* ═══ DRAFTING WORKSPACE CANVAS ═══ */}
+      <section className="relative overflow-x-clip bg-[#F2F2F2]">
+        <LinedGrid withTicks />
+        <div className="relative z-10 mx-auto w-full max-w-7xl min-h-[75vh] px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+        <div className="nd-tactile-static bg-white border-2 border-[#070707] p-3 sm:p-4">
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+            <div className={activeTab === "all" ? "md:col-span-6 relative" : "md:col-span-8 relative"}>
+              <svg
+                aria-hidden="true"
+                className="w-4 h-4 text-[#070707]/45 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                <circle cx="11" cy="11" r="8" />
+                <path strokeLinecap="round" d="m21 21-4.35-4.35" />
+              </svg>
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by headline, writer name, or tag..."
+                className="w-full pl-10 pr-8 py-2.5 bg-[#F8F8F6] border-2 border-[#070707] text-sm text-[#070707] placeholder:text-[#070707]/40 focus:outline-none focus:bg-white"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#070707]/50 hover:text-[#070707] p-1 cursor-pointer"
+                >
+                  ×
+                </button>
+              )}
             </div>
-          ))}
-        </div>
-      ) : articles.length === 0 ? (
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-10 shadow-[4px_4px_0_0_#000] text-center">
-          <svg aria-hidden="true" className="w-14 h-14 text-slate/30 mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M9 12h3.75M9 15h3.75M9 18h3.75m3 .75H18a2.25 2.25 0 002.25-2.25V6.108c0-1.135-.845-2.098-1.976-2.192a48.424 48.424 0 00-1.123-.08m-5.801 0c-.065.21-.1.433-.1.664 0 .414.336.75.75.75h4.5a.75.75 0 00.75-.75 2.25 2.25 0 00-.1-.664m-5.8 0A2.251 2.251 0 0113.5 2.25H15c1.012 0 1.867.668 2.15 1.586m-5.8 0c-.376.023-.75.05-1.124.08C9.095 4.01 8.25 4.973 8.25 6.108V8.25m0 0H4.875c-.621 0-1.125.504-1.125 1.125v11.25c0 .621.504 1.125 1.125 1.125h9.75c.621 0 1.125-.504 1.125-1.125V9.375c0-.621-.504-1.125-1.125-1.125H8.25z" />
-          </svg>
-          <h3 className="font-display font-black text-xl text-navy mb-2">
-            {activeView === "queue" ? "No articles awaiting review" : "No articles found"}
-          </h3>
-          <p className="text-slate">
-            {activeView === "queue" ? "All caught up! Check back later." : "Try a different filter."}
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {articles.slice((artPage - 1) * ART_PAGE_SIZE, artPage * ART_PAGE_SIZE).map((article) => {
-            const st = STATUS_STYLES[article.status] || STATUS_STYLES.draft;
-            const isInQueue = ["submitted", "in_review"].includes(article.status);
-            const isApproved = article.status === "approved";
-            const isPublished = article.status === "published";
-            const fb = feedbackText[article._id] || "";
 
-            return (
-              <div key={article._id} className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000]">
-                {/* Title row */}
-                <div className="flex items-start justify-between gap-3 mb-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 mb-1">
-                      <span className={`px-2 py-0.5 text-[9px] font-display font-bold uppercase tracking-wider rounded-lg ${st.bg} ${st.text}`}>
-                        {st.label}
-                      </span>
-                      <span className="text-[9px] font-bold uppercase tracking-wider text-slate">{article.category.replace("_", " ")}</span>
-                    </div>
-                    <Link href={`/dashboard/press/${article._id}`} className="font-display font-black text-xl text-navy hover:text-navy/70 transition-colors block leading-tight">
-                      {article.title}
-                    </Link>
-                    <p className="text-xs text-slate mt-1">
-                      By <span className="font-bold">{article.authorName}</span>
-                      {article.submittedAt && ` · Submitted ${new Date(article.submittedAt).toLocaleDateString("en-NG", { month: "short", day: "numeric" })}`}
-                    </p>
-                    {article.excerpt && (
-                      <p className="text-sm text-navy/60 mt-2 line-clamp-2">{article.excerpt}</p>
-                    )}
-                  </div>
-                </div>
+            <div className={activeTab === "all" ? "md:col-span-3" : "md:col-span-4"}>
+              <select
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value)}
+                aria-label="Filter by category"
+                className="w-full px-3 py-2.5 bg-[#F8F8F6] border-2 border-[#070707] text-sm font-medium text-[#070707] focus:outline-none focus:bg-white cursor-pointer"
+              >
+                <option value="all">All Categories</option>
+                {PRESS_CATEGORIES.map((cat) => (
+                  <option key={cat.value} value={cat.value}>
+                    {cat.label}
+                  </option>
+                ))}
+              </select>
+            </div>
 
-                {/* Review Actions */}
-                {isInQueue && (
-                  <div className="mt-4 pt-4 border-t-[2px] border-cloud space-y-3">
-                    {/* Quick actions */}
-                    <div className="flex flex-wrap gap-2">
-                      {article.status === "submitted" && (
-                        <button
-                          onClick={() => handleAction(article._id, "start-review")}
-                          disabled={actionLoading === article._id}
-                          className="px-4 py-2 bg-lavender-light border-[2px] border-navy rounded-xl text-xs font-display font-bold text-navy hover:bg-lavender transition-all disabled:opacity-50"
-                        >
-                          Start Review
-                        </button>
+            {activeTab === "all" && (
+              <div className="md:col-span-3">
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value)}
+                  aria-label="Filter by status"
+                  className="w-full px-3 py-2.5 bg-[#F8F8F6] border-2 border-[#070707] text-sm font-medium text-[#070707] focus:outline-none focus:bg-white cursor-pointer"
+                >
+                  <option value="all">All Statuses</option>
+                  {Object.entries(PRESS_STATUS_META).map(([key, meta]) => (
+                    <option key={key} value={key}>
+                      {meta.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Queue Rows */}
+        {loading ? (
+          <div className="py-20 flex flex-col items-center justify-center gap-3">
+            <GearSpinner size={34} accentColor="#070707" />
+            <span className="font-mono text-xs uppercase tracking-[0.12em] text-[#070707]/55">
+              Loading submissions...
+            </span>
+          </div>
+        ) : filteredArticles.length === 0 ? (
+          <div className="bg-white border-2 border-[#070707] p-12 text-center">
+            <h3 className="font-display font-bold text-xl text-[#070707]">
+              {activeTab === "queue" ? "Review queue is all clear" : "No articles match this filter"}
+            </h3>
+            <p className="text-sm text-[#070707]/60 mt-2 max-w-md mx-auto">
+              {activeTab === "queue"
+                ? "Every submitted manuscript has been reviewed. Check Approved to publish ready pieces or browse All."
+                : "Try adjusting your search or category filter."}
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {filteredArticles.map((article) => {
+              const statusMeta = PRESS_STATUS_META[article.status] || PRESS_STATUS_META.draft;
+              const catAccent = getCategoryAccent(article.category);
+              const words = countWords(article.content);
+              const readMin = estimateReadTime(article.content);
+
+              return (
+                <div
+                  key={article._id}
+                  className="bg-white border-2 border-[#070707] hover:shadow-[4px_4px_0_0_#070707] transition-shadow overflow-hidden"
+                >
+                  <div className="flex flex-col md:flex-row">
+                    {/* Thumbnail */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedId(article._id);
+                        setNoteText("");
+                      }}
+                      className="md:w-56 lg:w-64 shrink-0 relative aspect-[16/9] md:aspect-auto bg-[#111111] border-b-2 md:border-b-0 md:border-r-2 border-[#070707] overflow-hidden text-left cursor-pointer group"
+                    >
+                      {article.coverImageUrl ? (
+                        <Image
+                          unoptimized
+                          src={article.coverImageUrl}
+                          alt={article.title}
+                          fill
+                          sizes="260px"
+                          className="object-cover transition-transform duration-500 group-hover:scale-[1.04]"
+                        />
+                      ) : (
+                        <div className="w-full h-full min-h-[140px] flex flex-col justify-between p-4 bg-[#141414] text-white relative">
+                          <div
+                            aria-hidden="true"
+                            className="absolute inset-x-0 top-0 h-1.5"
+                            style={{ backgroundColor: catAccent }}
+                          />
+                          <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-white/45">
+                            NO COVER
+                          </span>
+                          <span className="font-display font-bold text-base text-white/85 line-clamp-2">
+                            {article.title}
+                          </span>
+                        </div>
                       )}
-                      <button
-                        onClick={() => handleAction(article._id, "approve")}
-                        disabled={actionLoading === article._id}
-                        className="px-4 py-2 bg-teal border-[2px] border-navy rounded-xl text-xs font-display font-bold text-navy hover:bg-teal/80 transition-all disabled:opacity-50"
+                      <span
+                        className="absolute top-2.5 left-2.5 px-2 py-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.1em] text-white border border-black/40"
+                        style={{ backgroundColor: catAccent }}
                       >
-                        Approve
-                      </button>
-                      <Link
-                        href={`/dashboard/press/${article._id}`}
-                        className="px-4 py-2 bg-snow border-[2px] border-navy rounded-xl text-xs font-display font-bold text-navy hover:bg-ghost transition-all"
-                      >
-                        Read Full Article
-                      </Link>
-                    </div>
+                        {getCategoryLabel(article.category)}
+                      </span>
+                    </button>
 
-                    {/* Feedback input for revision / rejection */}
-                    <div className="bg-ghost rounded-2xl p-4 border-[2px] border-navy/10">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-slate mb-2">Send feedback to author</p>
-                      <textarea
-                        value={fb}
-                        onChange={(e) => setFeedbackText((prev) => ({ ...prev, [article._id]: e.target.value }))}
-                        placeholder="Write feedback or revision notes..."
-                        rows={2}
-                        className="w-full px-3 py-2 bg-snow border-[2px] border-navy/20 rounded-xl text-sm text-navy placeholder:text-slate/50 focus:outline-none focus:border-navy resize-none mb-2"
-                      />
-                      <div className="flex gap-2">
+                    {/* Details */}
+                    <div className="flex-1 min-w-0 p-5 flex flex-col justify-between gap-4">
+                      <div>
+                        <div className="flex flex-wrap items-center gap-2 mb-2">
+                          <span
+                            className="inline-flex items-center gap-1.5 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] border"
+                            style={{
+                              backgroundColor: statusMeta.bg,
+                              color: statusMeta.text,
+                              borderColor: statusMeta.border,
+                            }}
+                          >
+                            <span className="w-1.5 h-1.5" style={{ backgroundColor: statusMeta.dot }} />
+                            {statusMeta.label}
+                          </span>
+
+                          <span className="font-mono text-[11px] text-[#070707]/60">
+                            By <strong className="text-[#070707]">{article.authorName}</strong>
+                          </span>
+                          <span className="text-[#070707]/25">·</span>
+                          <span className="font-mono text-[11px] text-[#070707]/55">
+                            {words} words · {readMin} min
+                          </span>
+                          {article.submittedAt && (
+                            <>
+                              <span className="text-[#070707]/25 hidden sm:inline">·</span>
+                              <span className="font-mono text-[11px] text-[#070707]/50 hidden sm:inline">
+                                Submitted {formatRelativeTime(article.submittedAt)}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
                         <button
+                          type="button"
                           onClick={() => {
-                            if (!fb.trim()) { toast.error("Please write feedback first"); return; }
-                            handleAction(article._id, "request-revision", { message: fb });
+                            setSelectedId(article._id);
+                            setNoteText("");
                           }}
-                          disabled={actionLoading === article._id || !fb.trim()}
-                          className="px-3 py-1.5 bg-sunny border-[2px] border-navy rounded-xl text-xs font-display font-bold text-navy hover:bg-sunny/80 transition-all disabled:opacity-50"
+                          className="text-left font-display font-bold text-xl text-[#070707] hover:text-[#F02B42] transition-colors leading-snug cursor-pointer"
                         >
-                          Request Revision
+                          {article.title}
                         </button>
-                        <button
-                          onClick={() => {
-                            if (!fb.trim()) { toast.error("Please provide a reason"); return; }
-                            handleAction(article._id, "reject", { message: fb });
-                          }}
-                          disabled={actionLoading === article._id || !fb.trim()}
-                          className="px-3 py-1.5 bg-coral border-[2px] border-navy rounded-xl text-xs font-display font-bold text-snow hover:bg-coral/80 transition-all disabled:opacity-50"
-                        >
-                          Reject
-                        </button>
-                        <button
-                          onClick={() => {
-                            if (!fb.trim()) { toast.error("Please write feedback"); return; }
-                            handleAction(article._id, "feedback", { message: fb });
-                          }}
-                          disabled={actionLoading === article._id || !fb.trim()}
-                          className="px-3 py-1.5 bg-snow border-[2px] border-navy/30 rounded-xl text-xs font-display font-bold text-navy hover:border-navy transition-all disabled:opacity-50"
-                        >
-                          Add Comment
-                        </button>
+
+                        {article.excerpt && (
+                          <p className="text-sm text-[#070707]/65 mt-1.5 line-clamp-2 leading-relaxed">
+                            {article.excerpt}
+                          </p>
+                        )}
+                      </div>
+
+                      {/* Bottom row */}
+                      <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-[#070707]/10">
+                        <div className="flex items-center gap-3 font-mono text-[11px] text-[#070707]/55">
+                          {article.feedback?.length > 0 && (
+                            <span>
+                              {article.feedback.length} note{article.feedback.length === 1 ? "" : "s"}
+                            </span>
+                          )}
+                          {article.status === "published" && (
+                            <>
+                              <span>{article.viewCount} views</span>
+                              <span>♥ {article.likeCount}</span>
+                            </>
+                          )}
+                        </div>
+
+                        {/* Quick Actions */}
+                        <div className="inline-flex items-center gap-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedId(article._id);
+                              setNoteText("");
+                            }}
+                            className={`${TACTILE_DARK} ${
+                              (article.status === "approved" && access?.canPublish) ||
+                              article.status === "published"
+                                ? "nd-tactile-join-left"
+                                : ""
+                            } px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer`}
+                          >
+                            Read &amp; Review →
+                          </button>
+
+                          {article.status === "approved" && access?.canPublish && (
+                            <button
+                              type="button"
+                              disabled={Boolean(acting)}
+                              onClick={() => performAction(article._id, "publish")}
+                              className={`${TACTILE_LIME} nd-tactile-join-right px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                            >
+                              Publish Live
+                            </button>
+                          )}
+
+                          {article.status === "published" && (
+                            <Link
+                              href={`/blog/${article.slug}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className={`${TACTILE_TEAL} nd-tactile-join-right px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em]`}
+                            >
+                              Live ↗
+                            </Link>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+        </div>
+      </section>
+
+      {/* ═══ SLIDE-OVER FULL-ARTICLE READER & DECISION DRAWER ═══ */}
+      {selectedArticle && (
+        <div className="fixed inset-0 z-[95] flex justify-end">
+          <div
+            className="absolute inset-0 bg-[#070707]/65 backdrop-blur-[2px]"
+            onClick={() => !acting && setSelectedId(null)}
+          />
+
+          <aside
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Reviewing ${selectedArticle.title}`}
+            className="relative w-full max-w-3xl bg-white border-l-2 border-[#070707] h-full flex flex-col shadow-[-8px_0_32px_rgba(0,0,0,0.28)]"
+          >
+            {/* Sticky Drawer Top Bar */}
+            <div className="shrink-0 bg-[#070707] text-white px-5 py-3.5 border-b-2 border-[#070707] flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] border shrink-0"
+                  style={{
+                    backgroundColor: (PRESS_STATUS_META[selectedArticle.status] || PRESS_STATUS_META.draft).bg,
+                    color: (PRESS_STATUS_META[selectedArticle.status] || PRESS_STATUS_META.draft).text,
+                    borderColor: (PRESS_STATUS_META[selectedArticle.status] || PRESS_STATUS_META.draft).border,
+                  }}
+                >
+                  {(PRESS_STATUS_META[selectedArticle.status] || PRESS_STATUS_META.draft).shortLabel}
+                </span>
+                <span className="font-mono text-[11px] text-white/65 truncate">
+                  {selectedArticle.authorName} · {countWords(selectedArticle.content)} words
+                </span>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                {/* Queue Prev / Next Navigation */}
+                {filteredArticles.length > 1 && selectedIdxInFiltered >= 0 && (
+                  <div className="inline-flex items-center border border-white/20">
+                    <button
+                      type="button"
+                      disabled={selectedIdxInFiltered <= 0}
+                      onClick={() => {
+                        const prev = filteredArticles[selectedIdxInFiltered - 1];
+                        if (prev) {
+                          setSelectedId(prev._id);
+                          setNoteText("");
+                        }
+                      }}
+                      title="Previous article in queue"
+                      className="px-2.5 py-1 font-mono text-xs text-white/80 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    >
+                      ←
+                    </button>
+                    <span className="px-2 font-mono text-[10px] text-white/55 border-x border-white/20">
+                      {selectedIdxInFiltered + 1}/{filteredArticles.length}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={selectedIdxInFiltered >= filteredArticles.length - 1}
+                      onClick={() => {
+                        const next = filteredArticles[selectedIdxInFiltered + 1];
+                        if (next) {
+                          setSelectedId(next._id);
+                          setNoteText("");
+                        }
+                      }}
+                      title="Next article in queue"
+                      className="px-2.5 py-1 font-mono text-xs text-white/80 hover:bg-white/10 disabled:opacity-30 cursor-pointer"
+                    >
+                      →
+                    </button>
+                  </div>
                 )}
 
-                {/* Approved actions */}
-                {isApproved && (
-                  <div className="mt-4 pt-4 border-t-[2px] border-cloud flex flex-wrap gap-2">
-                    <button
-                      onClick={() => handleAction(article._id, "publish")}
-                      disabled={actionLoading === article._id}
-                      className="px-4 py-2 bg-lime border-[3px] border-navy rounded-xl text-xs font-display font-bold text-navy press-3 press-navy transition-all disabled:opacity-50"
+                <Link
+                  href={`/dashboard/press/${selectedArticle._id}`}
+                  className="px-2.5 py-1 border border-white/25 font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-white/85 hover:text-white hover:border-white transition-colors"
+                >
+                  Full Page ↗
+                </Link>
+
+                <button
+                  type="button"
+                  onClick={() => !acting && setSelectedId(null)}
+                  disabled={Boolean(acting)}
+                  aria-label="Close review reader"
+                  className="w-8 h-8 flex items-center justify-center border border-white/25 text-white/80 hover:text-white hover:border-white transition-colors cursor-pointer disabled:opacity-40"
+                >
+                  ×
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Article Content */}
+            <div
+              data-lenis-prevent
+              className="flex-1 min-h-0 overflow-y-auto minimal-scroll px-5 sm:px-8 py-7 space-y-6 bg-white"
+            >
+              {/* Category + Headline + Excerpt */}
+              <div>
+                <div className="flex flex-wrap items-center gap-2 mb-3">
+                  <span
+                    className="px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white"
+                    style={{ backgroundColor: getCategoryAccent(selectedArticle.category) }}
+                  >
+                    {getCategoryLabel(selectedArticle.category)}
+                  </span>
+                  <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#070707]/50">
+                    ~{estimateReadTime(selectedArticle.content)} min read
+                  </span>
+                  {selectedArticle.submittedAt && (
+                    <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#070707]/45">
+                      · Submitted {formatShortDate(selectedArticle.submittedAt)}
+                    </span>
+                  )}
+                </div>
+
+                <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#070707] tracking-[-0.025em] leading-tight">
+                  {selectedArticle.title}
+                </h2>
+
+                {selectedArticle.excerpt && (
+                  <p className="mt-3 text-base text-[#070707]/65 leading-relaxed">
+                    {selectedArticle.excerpt}
+                  </p>
+                )}
+              </div>
+
+              {/* Cover Photo */}
+              {selectedArticle.coverImageUrl && (
+                <div className="relative aspect-[16/9] w-full bg-[#EAEAEA] border-2 border-[#070707] overflow-hidden">
+                  <Image
+                    unoptimized
+                    src={selectedArticle.coverImageUrl}
+                    alt={selectedArticle.title}
+                    fill
+                    sizes="(max-width: 768px) 100vw, 720px"
+                    className="object-cover"
+                  />
+                </div>
+              )}
+
+              {/* Full Formatted Prose */}
+              <article
+                style={{ ["--article-accent" as string]: drawerSignal.deepHex }}
+                className="prose prose-sm sm:prose-base max-w-none leading-[1.8] text-[#171717]
+                  [&_h2]:font-display [&_h2]:font-bold [&_h2]:text-[#070707] [&_h2]:text-xl sm:[&_h2]:text-2xl [&_h2]:mt-7 [&_h2]:mb-2.5
+                  [&_h3]:font-display [&_h3]:font-bold [&_h3]:text-[#070707] [&_h3]:text-lg [&_h3]:mt-5 [&_h3]:mb-2
+                  [&_p]:mb-4
+                  [&_blockquote]:border-l-[3px] [&_blockquote]:border-[var(--article-accent)] [&_blockquote]:pl-4 [&_blockquote]:italic [&_blockquote]:text-[#070707]/75 [&_blockquote]:my-5
+                  [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5
+                  [&_a]:text-[var(--article-accent)] [&_a]:underline"
+                dangerouslySetInnerHTML={{ __html: sanitizedDrawerHtml }}
+              />
+
+              {/* Tags */}
+              {selectedArticle.tags && selectedArticle.tags.length > 0 && (
+                <div className="pt-4 border-t border-[#070707]/12 flex flex-wrap gap-1.5">
+                  {selectedArticle.tags.map((tag) => (
+                    <span
+                      key={tag}
+                      className="px-2.5 py-1 bg-[#F5F5F3] border border-[#070707]/15 font-mono text-[10px] font-bold text-[#070707]/75"
                     >
-                      Publish to Blog
-                    </button>
+                      #{tag}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Previous Feedback History */}
+              {selectedArticle.feedback && selectedArticle.feedback.length > 0 && (
+                <div className="pt-5 border-t-2 border-[#070707]">
+                  <h3 className="font-mono text-[11px] font-bold uppercase tracking-[0.12em] text-[#070707] mb-3">
+                    Editorial Notes History ({selectedArticle.feedback.length})
+                  </h3>
+                  <div className="space-y-2.5">
+                    {[...selectedArticle.feedback].reverse().map((fb) => (
+                      <div key={fb.id} className="bg-[#FAFAF8] border border-[#070707]/20 p-3.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <span className="font-bold text-[#070707]">{fb.reviewerName}</span>
+                          <span className="font-mono text-[10px] text-[#070707]/45">
+                            {formatShortDate(fb.createdAt)}
+                          </span>
+                        </div>
+                        <p className="text-[#070707]/80 leading-relaxed whitespace-pre-wrap">
+                          {fb.message}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Sticky Bottom Editorial Decision Dock */}
+            <div className="shrink-0 bg-[#F5F5F3] border-t-2 border-[#070707] px-5 py-4 space-y-3">
+              {access?.canReview && (
+                <div>
+                  <label className="block font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[#070707]/65 mb-1.5">
+                    Editorial Note / Revision Guidance
+                  </label>
+                  <textarea
+                    rows={2}
+                    value={noteText}
+                    onChange={(e) => setNoteText(e.target.value)}
+                    placeholder="Write feedback for the author (required for Request Revision, Reject, or Add Note)..."
+                    className="w-full px-3 py-2 bg-white border-2 border-[#070707] text-xs sm:text-sm text-[#070707] placeholder:text-[#070707]/35 focus:outline-none resize-none"
+                  />
+                </div>
+              )}
+
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  {/* Submitted / In Review actions */}
+                  {selectedArticle.status === "submitted" && access?.canReview && (
                     <button
-                      onClick={() => setActionConfirm({ isOpen: true, id: article._id, action: "archive", label: "Archive" })}
-                      disabled={actionLoading === article._id}
-                      className="px-4 py-2 bg-snow border-[2px] border-navy/30 rounded-xl text-xs font-display font-bold text-slate hover:text-navy hover:border-navy transition-all disabled:opacity-50"
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => performAction(selectedArticle._id, "start-review")}
+                      className={`${TACTILE_LAVENDER} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5`}
+                    >
+                      {acting === "start-review" && <GearSpinner size={12} accentColor="#FFFFFF" />}
+                      Start Review
+                    </button>
+                  )}
+
+                  {(selectedArticle.status === "submitted" || selectedArticle.status === "in_review") &&
+                    access?.canReview && (
+                      <>
+                        <button
+                          type="button"
+                          disabled={Boolean(acting)}
+                          onClick={() => performAction(selectedArticle._id, "approve")}
+                          className={`${TACTILE_LIME} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5`}
+                        >
+                          {acting === "approve" && <GearSpinner size={12} accentColor="#070707" />}
+                          Approve
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(acting)}
+                          onClick={() => performAction(selectedArticle._id, "request-revision")}
+                          className={`${TACTILE_SUNNY} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5`}
+                        >
+                          {acting === "request-revision" && <GearSpinner size={12} accentColor="#070707" />}
+                          Request Revision
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(acting)}
+                          onClick={() => performAction(selectedArticle._id, "reject")}
+                          className={`${TACTILE_CRIMSON} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5`}
+                        >
+                          {acting === "reject" && <GearSpinner size={12} accentColor="#FFFFFF" />}
+                          Reject
+                        </button>
+                      </>
+                    )}
+
+                  {/* Approved actions */}
+                  {selectedArticle.status === "approved" && access?.canPublish && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => performAction(selectedArticle._id, "publish")}
+                      className={`${TACTILE_LIME} px-4 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5`}
+                    >
+                      {acting === "publish" && <GearSpinner size={12} accentColor="#070707" />}
+                      Publish Live
+                    </button>
+                  )}
+
+                  {/* Published actions */}
+                  {selectedArticle.status === "published" && (
+                    <>
+                      <Link
+                        href={`/blog/${selectedArticle.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={`${TACTILE_TEAL} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em]`}
+                      >
+                        View Live ↗
+                      </Link>
+                      {access?.canPublish && (
+                        <button
+                          type="button"
+                          disabled={Boolean(acting)}
+                          onClick={() => performAction(selectedArticle._id, "unpublish")}
+                          className={`${TACTILE_LIGHT} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
+                        >
+                          Unpublish
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+
+                {/* Secondary actions: Add Note / Archive */}
+                <div className="flex items-center gap-2">
+                  {access?.canReview && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting) || !noteText.trim()}
+                      onClick={() => performAction(selectedArticle._id, "feedback")}
+                      className={`${TACTILE_LIGHT} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-40`}
+                    >
+                      Add Note
+                    </button>
+                  )}
+                  {access?.canManage && selectedArticle.status !== "archived" && (
+                    <button
+                      type="button"
+                      disabled={Boolean(acting)}
+                      onClick={() => performAction(selectedArticle._id, "archive")}
+                      className={`${TACTILE_DARK} px-3.5 py-2 font-mono text-[11px] font-bold uppercase tracking-[0.08em] cursor-pointer disabled:opacity-50`}
                     >
                       Archive
                     </button>
-                  </div>
-                )}
-
-                {/* Published actions */}
-                {isPublished && (
-                  <div className="mt-4 pt-4 border-t-[2px] border-cloud flex items-center justify-between">
-                    <div className="flex items-center gap-4 text-xs text-slate">
-                      <span className="flex items-center gap-1">
-                        <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M10 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z" /><path fillRule="evenodd" d="M.664 10.59a1.651 1.651 0 010-1.186A10.004 10.004 0 0110 3c4.257 0 7.893 2.66 9.336 6.41.147.381.146.804 0 1.186A10.004 10.004 0 0110 17c-4.257 0-7.893-2.66-9.336-6.41z" clipRule="evenodd" /></svg>
-                        {article.viewCount} views
-                      </span>
-                      <span className="flex items-center gap-1">
-                        <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20"><path d="M9.653 16.915l-.005-.003-.019-.01a20.759 20.759 0 01-1.162-.682 22.045 22.045 0 01-2.582-1.9C4.045 12.733 2 10.352 2 7.5a4.5 4.5 0 018-2.828A4.5 4.5 0 0118 7.5c0 2.852-2.044 5.233-3.885 6.82a22.049 22.049 0 01-3.744 2.582l-.019.01-.005.003h-.002a.723.723 0 01-.692 0l-.002-.001z" /></svg>
-                        {article.likeCount} likes
-                      </span>
-                    </div>
-                    <div className="flex gap-2">
-                      <Link
-                        href={`/blog/${article.slug}`}
-                        target="_blank"
-                        className="px-3 py-1.5 bg-teal-light border-[2px] border-navy rounded-xl text-xs font-display font-bold text-navy hover:bg-teal transition-all"
-                      >
-                        View
-                      </Link>
-                      <button
-                        onClick={() => setActionConfirm({ isOpen: true, id: article._id, action: "unpublish", label: "Unpublish" })}
-                        disabled={actionLoading === article._id}
-                        className="px-3 py-1.5 bg-snow border-[2px] border-navy/30 rounded-xl text-xs font-display font-bold text-slate hover:text-navy hover:border-navy transition-all disabled:opacity-50"
-                      >
-                        Unpublish
-                      </button>
-                      <button
-                        onClick={() => setActionConfirm({ isOpen: true, id: article._id, action: "archive", label: "Archive" })}
-                        disabled={actionLoading === article._id}
-                        className="px-3 py-1.5 bg-snow border-[2px] border-coral/50 rounded-xl text-xs font-display font-bold text-coral hover:bg-coral-light transition-all disabled:opacity-50"
-                      >
-                        Archive
-                      </button>
-                    </div>
-                  </div>
-                )}
-
-                {/* Previous feedback */}
-                {article.feedback.length > 0 && (
-                  <div className="mt-3">
-                    <p className="text-[10px] font-bold uppercase tracking-wider text-slate mb-2">Previous Feedback ({article.feedback.length})</p>
-                    <div className="space-y-2 max-h-40 overflow-y-auto">
-                      {article.feedback.slice(-3).map((fb, idx) => (
-                        <div key={fb.id || idx} className="bg-ghost border border-navy/5 rounded-xl p-2.5 text-xs">
-                          <span className="font-bold text-navy">{fb.reviewerName}</span>
-                          <span className="text-slate ml-2">{new Date(fb.createdAt).toLocaleDateString("en-NG", { month: "short", day: "numeric" })}</span>
-                          <p className="text-navy/70 mt-1 whitespace-pre-wrap">{fb.message}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                  )}
+                </div>
               </div>
-            );
-          })}
+            </div>
+          </aside>
         </div>
       )}
-
-      <Pagination page={artPage} totalPages={Math.ceil(articles.length / ART_PAGE_SIZE)} onPage={setArtPage} className="mt-4" />
-    </div>
-    )}
-
-    <ConfirmModal
-      isOpen={actionConfirm.isOpen}
-      onClose={() => !actionLoading && setActionConfirm({ isOpen: false, id: "", action: "", label: "" })}
-      onConfirm={async () => {
-        await handleAction(actionConfirm.id, actionConfirm.action);
-        setActionConfirm({ isOpen: false, id: "", action: "", label: "" });
-      }}
-      title={`${actionConfirm.label} Article`}
-      message={`Are you sure you want to ${actionConfirm.action} this article?`}
-      confirmLabel={actionConfirm.label}
-      variant={actionConfirm.action === "archive" ? "danger" : "warning"}
-      isLoading={actionLoading === actionConfirm.id}
-    />
-    </div>
-    </div>
+    </main>
   );
 }

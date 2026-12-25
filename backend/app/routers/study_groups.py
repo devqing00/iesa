@@ -10,7 +10,7 @@ from typing import Optional, List, Literal
 import os
 import asyncio
 
-from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, field_validator
 from bson import ObjectId
 import re
@@ -1094,40 +1094,19 @@ async def send_group_invites(
             continue
 
         display_name = f"{target.get('firstName', '')} {target.get('lastName', '')}".strip() or "Student"
-        group_name = escape(doc.get("name", "Study Group"))
         frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
         invite_url = f"{frontend_url}{invite_link}"
         join_instruction = "request access" if visibility == "private" else "join"
-        subject = f"IESA Study Group Invite — {doc.get('name', 'Study Group')}"
-        html = f"""<!DOCTYPE html>
-        <html lang="en">
-        <head>
-          <meta charset="utf-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <style>
-            body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-            a {{ color: #0F172A; }}
-          </style>
-        </head>
-        <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-          <div style="max-width:580px;margin:0 auto;text-align:left;">
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hi {escape(display_name)},</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">You have been invited to {join_instruction} the study group <strong>{group_name}</strong> on the IESA student portal.</p>
-
-            <div style="margin-top:24px;">
-              <a href="{invite_url}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Accept &amp; Open Invite &rarr;</a>
-            </div>
-
-            <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-              <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                Department of Industrial &amp; Production Engineering
-              </p>
-            </div>
-          </div>
-        </body>
-        </html>
-        """
+        from app.core.email import EmailTemplate
+        subject, html = email_service._render_template(
+            EmailTemplate.STUDY_GROUP_INVITE,
+            {
+                "name": display_name,
+                "group_name": doc.get("name", "Study Group"),
+                "join_instruction": join_instruction,
+                "invite_url": invite_url,
+            },
+        )
 
         for recipient in recipient_emails:
             email_queued += 1
@@ -1195,6 +1174,7 @@ async def leave_study_group(
 
 @router.delete("/{group_id}")
 async def delete_study_group(
+    request: Request,
     group_id: str,
     user: dict = Depends(get_current_user),
 ):
@@ -1220,6 +1200,17 @@ async def delete_study_group(
         raise HTTPException(status_code=403, detail="Only the creator or admin can delete this group")
 
     await db[COLLECTION].delete_one({"_id": ObjectId(group_id)})
+    if doc["createdBy"] != user_id and current_role == "admin":
+        from ..core.audit import AuditLogger
+        await AuditLogger.log_from_request(
+            request=request,
+            current_user=user,
+            action=AuditLogger.STUDY_GROUP_DELETED,
+            resource_type="study_group",
+            resource_id=group_id,
+            resource_label=doc.get("name"),
+            details={"name": doc.get("name"), "courseCode": doc.get("courseCode"), "ownerId": doc.get("createdBy")},
+        )
     return {"message": "Study group deleted"}
 
 

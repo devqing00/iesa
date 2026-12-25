@@ -1,18 +1,42 @@
 "use client";
 
 import { useState, useEffect, useCallback, useMemo, useRef, Suspense } from "react";
+import Link from "next/link";
+import {
+  Cake,
+  Download,
+  Eye,
+  Mail,
+  Pencil,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { useSearchParams } from "next/navigation";
-import FullScreenLoader from "@/components/ui/FullScreenLoader";
-import { toast } from "sonner";
 import { throwApiError, getErrorMessage } from "@/lib/adminApiError";
 import Pagination from "@/components/ui/Pagination";
-import { Modal, ConfirmModal } from "@/components/ui/Modal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 import { withAuth, PermissionGate } from "@/lib/withAuth";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  ADMIN_SELECT,
+  AdminConfirmModal,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 
-/* ─── Types ──────────────────────────────── */
+/* ─── Types ─────────────────────────────────────────────────── */
 
 interface User {
   _id: string;
@@ -38,31 +62,13 @@ interface User {
   authProvider?: string;
 }
 
-interface BirthdayUser {
-  id: string;
-  firstName: string;
-  lastName: string;
-  email: string;
-  gender?: "male" | "female";
-  matricNumber?: string;
-  currentLevel?: string;
-  department?: string;
-  activeRoles?: string[];
-  daysUntil: number;
-  birthdayMonth: number;
-  birthdayDay: number;
-  nextBirthday: string;
-}
-
 interface RoleAssignment {
   userId: string;
   position: string;
   societyId?: string | null;
   societyName?: string | null;
   isActive?: boolean;
-  session?: {
-    isActive?: boolean;
-  };
+  session?: { isActive?: boolean };
 }
 
 interface AssignedRoleTag {
@@ -80,30 +86,30 @@ const POSITION_LABELS: Record<string, string> = {
   social_director: "Social Director",
   sports_secretary: "Sports Secretary",
   assistant_sports_secretary: "Asst. Sports Secretary",
-  pro: "Public Relations Officer",
+  pro: "PRO",
   financial_secretary: "Financial Secretary",
   class_rep_100L: "100L Class Rep",
   class_rep_200L: "200L Class Rep",
   class_rep_300L: "300L Class Rep",
   class_rep_400L: "400L Class Rep",
   class_rep_500L: "500L Class Rep",
-  asst_class_rep_100L: "100L Asst. Class Rep",
-  asst_class_rep_200L: "200L Asst. Class Rep",
-  asst_class_rep_300L: "300L Asst. Class Rep",
-  asst_class_rep_400L: "400L Asst. Class Rep",
-  asst_class_rep_500L: "500L Asst. Class Rep",
-  freshers_coordinator: "Freshers Coordinator",
+  asst_class_rep_100L: "100L Asst. Rep",
+  asst_class_rep_200L: "200L Asst. Rep",
+  asst_class_rep_300L: "300L Asst. Rep",
+  asst_class_rep_400L: "400L Asst. Rep",
+  asst_class_rep_500L: "500L Asst. Rep",
+  freshers_coordinator: "Freshers Coord.",
   academic_lead: "Academic Lead",
-  committee_academic_member: "Academic Team Member",
+  committee_academic_member: "Academic Member",
   timp_lead: "TIMP Lead",
-  iepod_hub_director: "IEPOD Hub Director",
-  iepod_hub_lead: "IEPOD Hub Lead",
-  iepod_conference_lead: "IEPOD Conference Lead",
-  iepod_program_coordinator: "IEPOD Program Coordinator",
-  iepod_communications_officer: "IEPOD Communications Officer",
-  iepod_communications_officer_1: "IEPOD Communications Officer 1",
-  admin: "Administrator",
-  super_admin: "Super Administrator",
+  iepod_hub_director: "IEPOD Director",
+  iepod_hub_lead: "IEPOD Lead",
+  iepod_conference_lead: "Conference Lead",
+  iepod_program_coordinator: "Program Coord.",
+  iepod_communications_officer: "Comms Officer",
+  iepod_communications_officer_1: "Comms Officer 1",
+  admin: "Admin",
+  super_admin: "Super Admin",
 };
 
 const EXEC_POSITIONS = new Set([
@@ -131,28 +137,77 @@ function getRoleAssignmentLabel(role: Pick<RoleAssignment, "position" | "society
   return base;
 }
 
-function getPositionBadge(position: string): string {
-  if (position === "admin" || position === "super_admin") return "bg-lavender-light text-lavender";
-  if (position === "timp_lead") return "bg-teal-light text-teal";
-  if (position.startsWith("iepod_")) return "bg-coral-light text-coral";
-  if (position.startsWith("class_rep_") || position.startsWith("asst_class_rep_") || position === "freshers_coordinator") return "bg-sunny-light text-navy";
-  if (position.includes("head") || position.endsWith("_lead") || position === "academic_lead") return "bg-lime-light text-navy";
-  if (position.includes("member")) return "bg-cloud text-navy/70";
-  if (EXEC_POSITIONS.has(position)) return "bg-coral-light text-coral";
-  return "bg-cloud text-navy/60";
+function getPositionBadgeClass(position: string): string {
+  if (position === "admin" || position === "super_admin") {
+    return "border-[#8E74D1]/50 bg-[#8E74D1]/15 text-[#C4B5FD]";
+  }
+  if (position === "timp_lead") {
+    return "border-[#3EA898]/50 bg-[#3EA898]/15 text-[#7DE2D1]";
+  }
+  if (position.startsWith("iepod_") || EXEC_POSITIONS.has(position)) {
+    return "border-[#F02B42]/50 bg-[#F02B42]/15 text-[#FF8594]";
+  }
+  if (
+    position.startsWith("class_rep_") ||
+    position.startsWith("asst_class_rep_") ||
+    position === "freshers_coordinator"
+  ) {
+    return "border-[#E0B434]/50 bg-[#E0B434]/15 text-[#F6D570]";
+  }
+  if (position.includes("head") || position.endsWith("_lead") || position === "academic_lead") {
+    return "border-[#84CC3D]/50 bg-[#84CC3D]/15 text-[#B4EC77]";
+  }
+  return "border-white/15 bg-white/[0.06] text-white/75";
 }
 
-function formatBirthdayDate(month: number, day: number): string {
-  const date = new Date(2024, month - 1, day);
-  return date.toLocaleDateString("en-NG", { month: "short", day: "numeric" });
+function DarkToggleRow({
+  label,
+  hint,
+  checked,
+  onToggle,
+}: {
+  label: string;
+  hint: string;
+  checked: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onToggle}
+      role="switch"
+      aria-checked={checked}
+      className={`w-full flex items-center justify-between gap-4 border px-4 py-3 text-left transition-colors cursor-pointer ${
+        checked
+          ? "border-[#3EA898]/60 bg-[#3EA898]/12"
+          : "border-white/12 bg-[#0B0B0E] hover:border-white/25"
+      }`}
+    >
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-white">{label}</p>
+        <p className="font-mono text-[10px] text-white/45 mt-0.5">{hint}</p>
+      </div>
+      <span
+        className={`relative h-5 w-10 shrink-0 border transition-colors ${
+          checked ? "bg-[#3EA898] border-[#3EA898]" : "bg-white/10 border-white/20"
+        }`}
+      >
+        <span
+          className={`absolute top-0.5 h-3.5 w-3.5 bg-white transition-all ${
+            checked ? "left-[20px]" : "left-0.5"
+          }`}
+        />
+      </span>
+    </button>
+  );
 }
 
-/* ─── Component ──────────────────────────── */
+/* ─── Component ─────────────────────────────────────────────── */
 
 function AdminUsersPage() {
   const { getAccessToken } = useAuth();
-  const searchParams = useSearchParams();
   const { showHelp, openHelp, closeHelp } = useToolHelp("admin-users");
+
   const [searchQuery, setSearchQuery] = useState("");
   const [roleFilter, setRoleFilter] = useState("all");
   const [deptFilter, setDeptFilter] = useState("all");
@@ -166,7 +221,7 @@ function AdminUsersPage() {
   const [totalUsers, setTotalUsers] = useState(0);
   const ITEMS_PER_PAGE = 15;
 
-  /* ── Edit modal state ─── */
+  /* ── Edit modal state ── */
   const [editUser, setEditUser] = useState<User | null>(null);
   const [editRole, setEditRole] = useState<"student" | "exco" | "admin">("student");
   const [editLevel, setEditLevel] = useState("");
@@ -189,36 +244,10 @@ function AdminUsersPage() {
   const [viewLoading, setViewLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<User | null>(null);
   const [deleting, setDeleting] = useState(false);
-
   const [confirmBatchOnboarding, setConfirmBatchOnboarding] = useState(false);
   const [batchOnboardingLoading, setBatchOnboardingLoading] = useState(false);
-
-  // ── Tab ──────────────────────────────────────
-  const [activeTab, setActiveTab] = useState<"users" | "birthdays">("users");
-
-  useEffect(() => {
-    const tabParam = searchParams.get("tab");
-    if (tabParam && ["users", "birthdays"].includes(tabParam)) {
-      setActiveTab(tabParam as any);
-    }
-  }, [searchParams]);
-  const [usersFiltersOpen, setUsersFiltersOpen] = useState(false);
-  const [birthdaysFiltersOpen, setBirthdaysFiltersOpen] = useState(false);
-  const usersFiltersRef = useRef<HTMLDivElement>(null);
-  const birthdaysFiltersRef = useRef<HTMLDivElement>(null);
-
-  // ── Birthdays ────────────────────────────────
-  const BD_PER_PAGE = 20;
-  const [bdSearch, setBdSearch] = useState("");
-  const [bdDept, setBdDept] = useState("all");
-  const [bdDaysAhead, setBdDaysAhead] = useState(90);
-  const [bdLevel, setBdLevel] = useState("all");
-  const [bdSortBy, setBdSortBy] = useState<"time" | "name" | "level">("time");
-  const [bdSortOrder, setBdSortOrder] = useState<"asc" | "desc">("asc");
-  const [bdItems, setBdItems] = useState<BirthdayUser[]>([]);
-  const [bdLoading, setBdLoading] = useState(false);
-  const [bdTotal, setBdTotal] = useState(0);
-  const [bdPage, setBdPage] = useState(1);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const [activePositionsByUserId, setActivePositionsByUserId] = useState<Record<string, AssignedRoleTag[]>>({});
   const [exportingUsersPdf, setExportingUsersPdf] = useState(false);
 
@@ -243,13 +272,8 @@ function AdminUsersPage() {
       if (response.ok) {
         const data = await response.json();
         const items = data.items ?? data;
-        const total = data.total ?? items.length;
-        const mappedData = items.map((item: User & { _id?: string }) => ({
-          ...item,
-          id: item.id || item._id,
-        }));
-        setUsers(mappedData);
-        setTotalUsers(total);
+        setUsers(items.map((item: User & { _id?: string }) => ({ ...item, id: item.id || item._id })));
+        setTotalUsers(data.total ?? items.length);
       }
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to load users"));
@@ -259,8 +283,8 @@ function AdminUsersPage() {
   }, [getAccessToken, page, roleFilter, deptFilter, levelFilter, statusFilter, sortBy, sortOrder, searchQuery]);
 
   useEffect(() => {
-    const debounce = setTimeout(() => fetchUsers(), searchQuery ? 300 : 0);
-    return () => clearTimeout(debounce);
+    const t = setTimeout(() => fetchUsers(), searchQuery ? 300 : 0);
+    return () => clearTimeout(t);
   }, [fetchUsers, searchQuery]);
 
   const fetchRoleAssignments = useCallback(async () => {
@@ -275,15 +299,14 @@ function AdminUsersPage() {
       }
       const roles: RoleAssignment[] = await response.json();
       const mapped: Record<string, AssignedRoleTag[]> = {};
-
       for (const role of roles) {
         if (!role?.userId || !role?.position) continue;
-        if (role.isActive === false) continue;
-        if (role.session?.isActive === false) continue;
+        if (role.isActive === false || role.session?.isActive === false) continue;
         if (!mapped[role.userId]) mapped[role.userId] = [];
-        const roleKey = role.position === "iepod_hub_lead"
-          ? `${role.position}:${role.societyId || role.societyName || "__unspecified__"}`
-          : role.position;
+        const roleKey =
+          role.position === "iepod_hub_lead"
+            ? `${role.position}:${role.societyId || role.societyName || "__unspecified__"}`
+            : role.position;
         if (!mapped[role.userId].some((entry) => entry.key === roleKey)) {
           mapped[role.userId].push({
             key: roleKey,
@@ -292,7 +315,6 @@ function AdminUsersPage() {
           });
         }
       }
-
       setActivePositionsByUserId(mapped);
     } catch {
       setActivePositionsByUserId({});
@@ -300,128 +322,61 @@ function AdminUsersPage() {
   }, [getAccessToken]);
 
   useEffect(() => {
-    fetchRoleAssignments();
+    void fetchRoleAssignments();
   }, [fetchRoleAssignments]);
 
   useEffect(() => {
-    const fetchActiveSessionSecondYear = async () => {
+    (async () => {
       try {
         const token = await getAccessToken();
-        const response = await fetch(getApiUrl("/api/v1/sessions/"), {
+        const res = await fetch(getApiUrl("/api/v1/sessions/"), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
-        if (!response.ok) return;
-        const sessions: Array<{ name?: string; isActive?: boolean }> = await response.json();
+        if (!res.ok) return;
+        const sessions: Array<{ name?: string; isActive?: boolean }> = await res.json();
         const active = sessions.find((s) => s.isActive && typeof s.name === "string");
-        if (!active?.name) return;
-        const secondYear = Number(active.name.split("/")[1]);
-        if (!Number.isNaN(secondYear)) {
-          setActiveSessionSecondYear(secondYear);
-        }
+        const secondYear = active?.name ? Number(active.name.split("/")[1]) : NaN;
+        if (!Number.isNaN(secondYear)) setActiveSessionSecondYear(secondYear);
       } catch {
-        // leave null and fall back to manual independent edits
+        // leave null
+      }
+    })();
+  }, [getAccessToken]);
+
+  useEffect(() => {
+    const onDocDown = (e: MouseEvent) => {
+      if (filtersRef.current && !filtersRef.current.contains(e.target as Node)) {
+        setFiltersOpen(false);
       }
     };
-
-    void fetchActiveSessionSecondYear();
-  }, [getAccessToken]);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersOpen(false);
+    };
+    if (filtersOpen) {
+      document.addEventListener("mousedown", onDocDown);
+      document.addEventListener("keydown", onKey);
+    }
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [filtersOpen]);
 
   const deriveAdmissionYearFromLevel = (level: string): string => {
     if (!activeSessionSecondYear) return "";
     const levelNum = Number(level.replace(/L$/i, ""));
     if (![100, 200, 300, 400, 500].includes(levelNum)) return "";
-    const admissionYear = activeSessionSecondYear - (levelNum / 100 - 1);
-    if (admissionYear < 2000 || admissionYear > 2030) return "";
-    return String(admissionYear);
+    const yr = activeSessionSecondYear - (levelNum / 100 - 1);
+    return yr >= 2000 && yr <= 2030 ? String(yr) : "";
   };
 
-  const deriveLevelFromAdmissionYear = (admissionYearText: string): string => {
+  const deriveLevelFromAdmissionYear = (val: string): string => {
     if (!activeSessionSecondYear) return "";
-    const admissionYear = Number(admissionYearText);
-    if (Number.isNaN(admissionYear)) return "";
-    const clamped = Math.max(100, Math.min(500, (activeSessionSecondYear - admissionYear) * 100 + 100));
-    if (![100, 200, 300, 400, 500].includes(clamped)) return "";
-    return `${clamped}L`;
+    const yr = Number(val);
+    if (Number.isNaN(yr)) return "";
+    const clamped = Math.max(100, Math.min(500, (activeSessionSecondYear - yr) * 100 + 100));
+    return [100, 200, 300, 400, 500].includes(clamped) ? `${clamped}L` : "";
   };
-
-  const handleEditLevelChange = (value: string) => {
-    setEditLevel(value);
-    const nextAdmission = deriveAdmissionYearFromLevel(value);
-    if (nextAdmission) setEditAdmissionYear(nextAdmission);
-  };
-
-  const handleEditAdmissionYearChange = (value: string) => {
-    setEditAdmissionYear(value);
-    if (!value.trim()) return;
-    const nextLevel = deriveLevelFromAdmissionYear(value);
-    if (nextLevel) setEditLevel(nextLevel);
-  };
-
-  useEffect(() => {
-    function handleClickOutside(event: MouseEvent) {
-      const target = event.target as Node;
-
-      if (usersFiltersRef.current && !usersFiltersRef.current.contains(target)) {
-        setUsersFiltersOpen(false);
-      }
-
-      if (birthdaysFiltersRef.current && !birthdaysFiltersRef.current.contains(target)) {
-        setBirthdaysFiltersOpen(false);
-      }
-    }
-
-    function handleEscape(event: KeyboardEvent) {
-      if (event.key === "Escape") {
-        setUsersFiltersOpen(false);
-        setBirthdaysFiltersOpen(false);
-      }
-    }
-
-    if (usersFiltersOpen || birthdaysFiltersOpen) {
-      document.addEventListener("mousedown", handleClickOutside);
-      document.addEventListener("keydown", handleEscape);
-    }
-
-    return () => {
-      document.removeEventListener("mousedown", handleClickOutside);
-      document.removeEventListener("keydown", handleEscape);
-    };
-  }, [usersFiltersOpen, birthdaysFiltersOpen]);
-
-  const fetchBirthdays = useCallback(async () => {
-    setBdLoading(true);
-    try {
-      const token = await getAccessToken();
-      const params = new URLSearchParams();
-      params.set("limit", String(BD_PER_PAGE));
-      params.set("skip", String((bdPage - 1) * BD_PER_PAGE));
-      params.set("days_ahead", String(bdDaysAhead));
-      if (bdDept !== "all") params.set("department", bdDept);
-      if (bdLevel !== "all") params.set("level", bdLevel);
-      params.set("sort_by", bdSortBy);
-      params.set("sort_order", bdSortOrder);
-      if (bdSearch.trim()) params.set("search", bdSearch.trim());
-      const res = await fetch(getApiUrl(`/api/v1/users/birthdays?${params.toString()}`), {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
-      });
-      if (!res.ok) throw new Error("Failed to load birthdays");
-      const data = await res.json();
-      setBdItems(data.items ?? []);
-      setBdTotal(data.total ?? 0);
-    } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to load birthdays"));
-    } finally {
-      setBdLoading(false);
-    }
-  }, [getAccessToken, bdPage, bdDaysAhead, bdDept, bdLevel, bdSortBy, bdSortOrder, bdSearch]);
-
-  useEffect(() => {
-    if (activeTab !== "birthdays") return;
-    const debounce = setTimeout(() => fetchBirthdays(), bdSearch ? 300 : 0);
-    return () => clearTimeout(debounce);
-  }, [fetchBirthdays, bdSearch, activeTab]);
-
-  const totalPages = Math.ceil(totalUsers / ITEMS_PER_PAGE);
 
   const exportUsersPDF = async () => {
     setExportingUsersPdf(true);
@@ -436,11 +391,10 @@ function AdminUsersPage() {
       params.set("sort_order", sortOrder);
       if (searchQuery.trim()) params.set("search", searchQuery.trim());
 
-      const res = await fetch(getApiUrl(`/api/v1/users/export/pdf?${params.toString()}`), {
+      const res = await fetch(getApiUrl(`/api/v1/users/export/pdf?${params}`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) await throwApiError(res, "export users PDF");
-
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -455,52 +409,26 @@ function AdminUsersPage() {
       setExportingUsersPdf(false);
     }
   };
-  const bdTotalPages = Math.ceil(bdTotal / BD_PER_PAGE);
-  const todayCount = useMemo(() => bdItems.filter((b) => b.daysUntil === 0).length, [bdItems]);
 
-  // Reset to page 1 when filter/search changes
-  const handleSearch = (v: string) => { setSearchQuery(v); setPage(1); };
-  const handleRoleFilter = (v: string) => { setRoleFilter(v); setPage(1); };
-  const handleDeptFilter = (v: string) => { setDeptFilter(v); setPage(1); };
-  const handleLevelFilter = (v: string) => { setLevelFilter(v); setPage(1); };
-  const handleStatusFilter = (v: string) => { setStatusFilter(v); setPage(1); };
-  const handleSortBy = (v: "time" | "name" | "level") => { setSortBy(v); setPage(1); };
-  const handleSortOrder = (v: "asc" | "desc") => { setSortOrder(v); setPage(1); };
-  const handleBdSearch = (v: string) => { setBdSearch(v); setBdPage(1); };
-  const handleBdDept = (v: string) => { setBdDept(v); setBdPage(1); };
-  const handleBdRange = (v: string) => { setBdDaysAhead(Number(v)); setBdPage(1); };
-  const handleBdLevel = (v: string) => { setBdLevel(v); setBdPage(1); };
-  const handleBdSortBy = (v: "time" | "name" | "level") => { setBdSortBy(v); setBdPage(1); };
-  const handleBdSortOrder = (v: "asc" | "desc") => { setBdSortOrder(v); setBdPage(1); };
-
-  const activeUsers = users.filter((u) => u.isActive !== false).length;
-  const externalCount = users.filter((u) => u.department && u.department !== "Industrial Engineering").length;
-
-  /* ── Edit modal handlers ─── */
-  const openEdit = (user: User) => {
+  const openEdit = (u: User) => {
     setSelectedUser(null);
-    setEditUser(user);
-    setEditRole((user.role === "admin" || user.role === "exco") ? user.role : "student");
-    setEditLevel(user.currentLevel || "");
-    setEditAdmissionYear(user.admissionYear ? String(user.admissionYear) : "");
-    setEditIsActive(user.isActive !== false);
-    setEditFirstName(user.firstName || "");
-    setEditLastName(user.lastName || "");
-    setEditEmail(user.email || "");
-    setEditMatricNumber(user.matricNumber || "");
-    setEditPhone(user.phone || "");
-    const isIPE = !user.department || user.department === "Industrial Engineering";
+    setEditUser(u);
+    setEditRole(u.role === "admin" || u.role === "exco" ? u.role : "student");
+    setEditLevel(u.currentLevel || "");
+    setEditAdmissionYear(u.admissionYear ? String(u.admissionYear) : "");
+    setEditIsActive(u.isActive !== false);
+    setEditFirstName(u.firstName || "");
+    setEditLastName(u.lastName || "");
+    setEditEmail(u.email || "");
+    setEditMatricNumber(u.matricNumber || "");
+    setEditPhone(u.phone || "");
+    const isIPE = !u.department || u.department === "Industrial Engineering";
     setEditStudentType(isIPE ? "ipe" : "external");
-    setEditDepartment(user.department || "Industrial Engineering");
-    setEditGender(user.gender || "");
-    setEditDateOfBirth(user.dateOfBirth ? String(user.dateOfBirth).split("T")[0] : "");
-    setEditEmailVerified(!!user.emailVerified);
-    setEditHasCompletedOnboarding(!!user.hasCompletedOnboarding);
-  };
-
-  const closeEdit = () => {
-    setEditUser(null);
-    setSaving(false);
+    setEditDepartment(u.department || "Industrial Engineering");
+    setEditGender(u.gender || "");
+    setEditDateOfBirth(u.dateOfBirth ? String(u.dateOfBirth).split("T")[0] : "");
+    setEditEmailVerified(!!u.emailVerified);
+    setEditHasCompletedOnboarding(!!u.hasCompletedOnboarding);
   };
 
   const handleSave = async () => {
@@ -508,10 +436,9 @@ function AdminUsersPage() {
     setSaving(true);
     const token = await getAccessToken();
     const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) headers["Authorization"] = `Bearer ${token}`;
+    if (token) headers.Authorization = `Bearer ${token}`;
 
     try {
-      // 0. Update editable profile details if changed
       const originalDob = editUser.dateOfBirth ? String(editUser.dateOfBirth).split("T")[0] : "";
       const profileChanged =
         editFirstName !== (editUser.firstName || "") ||
@@ -527,66 +454,60 @@ function AdminUsersPage() {
         (editStudentType === "external") !== !!editUser.isExternalStudent;
 
       if (profileChanged) {
-        const profilePayload = {
-          firstName: editFirstName.trim(),
-          lastName: editLastName.trim(),
-          email: editEmail.trim().toLowerCase(),
-          matricNumber: editMatricNumber.trim() || null,
-          phone: editPhone.trim() || null,
-          department: editDepartment.trim() || "Industrial Engineering",
-          gender: editGender || null,
-          isExternalStudent: editStudentType === "external",
-          dateOfBirth: editDateOfBirth || null,
-          emailVerified: editEmailVerified,
-          hasCompletedOnboarding: editHasCompletedOnboarding,
-        };
-        const res = await fetch(
-          getApiUrl(`/api/v1/users/${editUser._id}/profile-info`),
-          { method: "PATCH", headers, body: JSON.stringify(profilePayload) }
-        );
+        const res = await fetch(getApiUrl(`/api/v1/users/${editUser._id}/profile-info`), {
+          method: "PATCH",
+          headers,
+          body: JSON.stringify({
+            firstName: editFirstName.trim(),
+            lastName: editLastName.trim(),
+            email: editEmail.trim().toLowerCase(),
+            matricNumber: editMatricNumber.trim() || null,
+            phone: editPhone.trim() || null,
+            department: editDepartment.trim() || "Industrial Engineering",
+            gender: editGender || null,
+            isExternalStudent: editStudentType === "external",
+            dateOfBirth: editDateOfBirth || null,
+            emailVerified: editEmailVerified,
+            hasCompletedOnboarding: editHasCompletedOnboarding,
+          }),
+        });
         if (!res.ok) await throwApiError(res, "update user profile details");
       }
 
-      // 1. Update academic info if changed
       const academicChanged =
         editLevel !== (editUser.currentLevel || "") ||
         editAdmissionYear !== (editUser.admissionYear ? String(editUser.admissionYear) : "");
-
       if (academicChanged) {
         const params = new URLSearchParams();
         if (editLevel) params.set("current_level", editLevel);
         if (editAdmissionYear) params.set("admission_year", editAdmissionYear);
-        const res = await fetch(
-          getApiUrl(`/api/v1/users/${editUser._id}/academic-info?${params}`),
-          { method: "PATCH", headers }
-        );
+        const res = await fetch(getApiUrl(`/api/v1/users/${editUser._id}/academic-info?${params}`), {
+          method: "PATCH",
+          headers,
+        });
         if (!res.ok) await throwApiError(res, "update academic info");
       }
 
-      // 1b. Update role if changed
-      const roleChanged = editRole !== (editUser.role || "student");
-      if (roleChanged) {
-        const res = await fetch(
-          getApiUrl(`/api/v1/users/${editUser._id}/role?new_role=${editRole}`),
-          { method: "PATCH", headers }
-        );
+      if (editRole !== (editUser.role || "student")) {
+        const res = await fetch(getApiUrl(`/api/v1/users/${editUser._id}/role?new_role=${editRole}`), {
+          method: "PATCH",
+          headers,
+        });
         if (!res.ok) await throwApiError(res, "update user role");
       }
 
-      // 2. Toggle status if changed
-      const statusChanged = editIsActive !== (editUser.isActive !== false);
-      if (statusChanged) {
-        const res = await fetch(
-          getApiUrl(`/api/v1/users/${editUser._id}/status?is_active=${editIsActive}`),
-          { method: "PATCH", headers }
-        );
+      if (editIsActive !== (editUser.isActive !== false)) {
+        const res = await fetch(getApiUrl(`/api/v1/users/${editUser._id}/status?is_active=${editIsActive}`), {
+          method: "PATCH",
+          headers,
+        });
         if (!res.ok) await throwApiError(res, "update user status");
       }
 
-      toast.success("User updated successfully");
-      closeEdit();
-      fetchUsers();
-      fetchRoleAssignments();
+      toast.success("User updated");
+      setEditUser(null);
+      void fetchUsers();
+      void fetchRoleAssignments();
     } catch (err) {
       toast.error(getErrorMessage(err, "Update failed"));
     } finally {
@@ -594,20 +515,20 @@ function AdminUsersPage() {
     }
   };
 
-  const openUserDetails = async (user: User) => {
-    setSelectedUser(user);
+  const openUserDetails = async (u: User) => {
+    setSelectedUser(u);
     setViewLoading(true);
     try {
       const token = await getAccessToken();
-      const response = await fetch(getApiUrl(`/api/v1/users/${user._id}`), {
+      const res = await fetch(getApiUrl(`/api/v1/users/${u._id}`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!response.ok) {
-        await throwApiError(response, "load user details");
+      if (!res.ok) {
+        await throwApiError(res, "load user details");
         return;
       }
-      const data = await response.json();
-      setSelectedUser((prev) => ({ ...(prev || user), ...data, id: data.id || data._id }));
+      const data = await res.json();
+      setSelectedUser((prev) => ({ ...(prev || u), ...data, id: data.id || data._id }));
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to load user details"));
     } finally {
@@ -620,22 +541,18 @@ function AdminUsersPage() {
     setDeleting(true);
     try {
       const token = await getAccessToken();
-      const headers: Record<string, string> = {};
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      const response = await fetch(getApiUrl(`/api/v1/users/${deleteTarget._id}`), {
+      const res = await fetch(getApiUrl(`/api/v1/users/${deleteTarget._id}`), {
         method: "DELETE",
-        headers,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!response.ok) {
-        await throwApiError(response, "delete user");
+      if (!res.ok) {
+        await throwApiError(res, "delete user");
         return;
       }
-
-      toast.success("User deleted successfully");
+      toast.success("User deleted");
       setDeleteTarget(null);
       setSelectedUser((prev) => (prev?._id === deleteTarget._id ? null : prev));
-      fetchUsers();
+      void fetchUsers();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete user"));
     } finally {
@@ -647,961 +564,640 @@ function AdminUsersPage() {
     setBatchOnboardingLoading(true);
     try {
       const token = await getAccessToken();
-      const headers: Record<string, string> = {};
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      const response = await fetch(getApiUrl("/api/v1/users/batch-onboarding-emails"), {
+      const res = await fetch(getApiUrl("/api/v1/users/batch-onboarding-emails"), {
         method: "POST",
-        headers,
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (!response.ok) {
-        await throwApiError(response, "send batch emails");
+      if (!res.ok) {
+        await throwApiError(res, "send batch emails");
         return;
       }
-      const data = await response.json();
-      toast.success(data.message || "Batch emails sent successfully");
+      const data = await res.json();
+      toast.success(data.message || "Reminder emails sent");
       setConfirmBatchOnboarding(false);
     } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to send batch emails"));
+      toast.error(getErrorMessage(err, "Failed to send reminders"));
     } finally {
       setBatchOnboardingLoading(false);
     }
   };
 
+  const totalPages = Math.ceil(totalUsers / ITEMS_PER_PAGE);
+  const activeOnPage = useMemo(() => users.filter((u) => u.isActive !== false).length, [users]);
+  const externalOnPage = useMemo(
+    () => users.filter((u) => u.department && u.department !== "Industrial Engineering").length,
+    [users],
+  );
+
+  const activeFiltersCount =
+    (roleFilter !== "all" ? 1 : 0) +
+    (deptFilter !== "all" ? 1 : 0) +
+    (levelFilter !== "all" ? 1 : 0) +
+    (statusFilter !== "all" ? 1 : 0);
+
+  const resetFilters = () => {
+    setRoleFilter("all");
+    setDeptFilter("all");
+    setLevelFilter("all");
+    setStatusFilter("all");
+    setSortBy("time");
+    setSortOrder("desc");
+    setSearchQuery("");
+    setPage(1);
+  };
+
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
+    <div className="flex flex-col gap-4 lg:gap-5">
       <ToolHelpModal toolId="admin-users" isOpen={showHelp} onClose={closeHelp} />
-      <div className="flex justify-end mb-3">
-        <HelpButton onClick={openHelp} />
-      </div>
-      {/* ── Header ─────────────────────────────────── */}
-      <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
-        <div>
-          <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate mb-1">
-            Administration
+
+      <AdminPageHeader
+        kicker="PEOPLE & GOVERNANCE · DIRECTORY"
+        title="Users Directory."
+        subtitle="Inspect accounts, edit academic profiles, verify onboarding, and export clean rosters."
+        action={
+          <div className="flex flex-wrap items-center">
+            <PermissionGate permission="user:export">
+              <button
+                type="button"
+                onClick={exportUsersPDF}
+                disabled={exportingUsersPdf}
+                className={`${TACTILE_SNOW} nd-tactile-join-left px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer`}
+              >
+                {exportingUsersPdf ? (
+                  <GearSpinner size={14} tone="dark" label="Exporting" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" />
+                )}
+                <span>Export PDF</span>
+              </button>
+            </PermissionGate>
+            <PermissionGate permission="user:edit_role">
+              <button
+                type="button"
+                onClick={() => setConfirmBatchOnboarding(true)}
+                className={`${TACTILE_CRIMSON} nd-tactile-join-mid px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-2 cursor-pointer`}
+              >
+                <Mail className="h-3.5 w-3.5" />
+                <span>Remind Incomplete</span>
+              </button>
+            </PermissionGate>
+            <Link
+              href="/admin/users/birthdays"
+              className={`${TACTILE_GHOST} nd-tactile-join-mid px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-1.5`}
+            >
+              <Cake className="h-3.5 w-3.5" />
+              <span>Birthdays</span>
+            </Link>
+            <button
+              type="button"
+              onClick={openHelp}
+              className={`${TACTILE_GHOST} nd-tactile-join-right px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Guide
+            </button>
+          </div>
+        }
+        metrics={[
+          {
+            label: "TOTAL ACCOUNTS",
+            value: totalUsers.toLocaleString("en-US"),
+            sublabel: activeFiltersCount > 0 ? "Matching active filters" : "Across portal",
+            accentColor: "#F02B42",
+          },
+          {
+            label: "ACTIVE ON PAGE",
+            value: activeOnPage.toLocaleString("en-US"),
+            delta: `${users.length} SHOWN`,
+            sublabel: "Accounts able to sign in",
+            accentColor: "#84CC3D",
+          },
+          {
+            label: "EXTERNAL STUDENTS",
+            value: externalOnPage.toLocaleString("en-US"),
+            sublabel: "Non-IPE on current page",
+            accentColor: "#3EA898",
+          },
+          {
+            label: "PAGE WINDOW",
+            value: `${page}/${Math.max(1, totalPages)}`,
+            delta: activeFiltersCount > 0 ? `${activeFiltersCount} FILTERS` : "ALL",
+            sublabel: `${ITEMS_PER_PAGE} accounts per page`,
+            accentColor: "#E0B434",
+          },
+        ]}
+      />
+
+      {/* ── Workspace Sheet ── */}
+      <section className={`${ADMIN_PANEL} space-y-5`}>
+        <div
+          className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-dashed border-white/15 pb-4"
+          ref={filtersRef}
+        >
+          <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-white/55">
+            {totalUsers.toLocaleString("en-US")} Registered Accounts
           </p>
-          <h1 className="font-display font-black text-3xl md:text-4xl text-navy">
-            <span className="brush-highlight">User</span> Management
-          </h1>
-          <p className="text-navy/60 text-sm mt-1">
-            Manage all users and their permissions
-          </p>
-        </div>
-        <div className="flex gap-1 p-1 bg-ghost border-[3px] border-navy rounded-2xl">
-          <button
-            onClick={() => {
-              setActiveTab("users");
-              setBirthdaysFiltersOpen(false);
-            }}
-            className={`px-5 py-2 rounded-[10px] text-sm font-bold transition-all ${
-              activeTab === "users" ? "bg-navy text-lime" : "text-navy hover:bg-cloud"
-            }`}
-          >
-            All Users
-          </button>
-          <button
-            onClick={() => {
-              setActiveTab("birthdays");
-              setUsersFiltersOpen(false);
-            }}
-            className={`px-5 py-2 rounded-[10px] text-sm font-bold transition-all ${
-              activeTab === "birthdays" ? "bg-sunny border-2 border-navy text-navy" : "text-navy hover:bg-cloud"
-            }`}
-          >
-            Birthdays
-          </button>
-        </div>
-      </div>
 
-      {activeTab === "users" && (<>
-      {/* ── Stats Bento Grid ───────────────────────── */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        {/* Total Users — lime accent */}
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 press-4 press-black hover:-translate-y-1 transition-all">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Total</p>
-            <div className="w-10 h-10 rounded-xl bg-lime border-[3px] border-navy flex items-center justify-center">
-              <svg aria-hidden="true" className="w-5 h-5 text-navy" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM6.31 15.117A6.745 6.745 0 0 1 12 12a6.745 6.745 0 0 1 6.709 7.498.75.75 0 0 1-.372.568A12.696 12.696 0 0 1 12 21.75c-2.305 0-4.47-.612-6.337-1.684a.75.75 0 0 1-.372-.568 6.787 6.787 0 0 1 1.019-4.38Z" clipRule="evenodd" />
-              </svg>
-            </div>
-          </div>
-          <div className="font-display font-black text-4xl text-navy">{totalUsers}</div>
-          <span className="text-navy/60 text-xs">Registered users</span>
-        </div>
-
-        {/* Active Users — teal accent */}
-        <div className="bg-teal border-[3px] border-navy rounded-3xl p-6 shadow-[4px_4px_0_0_#000] rotate-[0.5deg] hover:rotate-0 transition-all">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-snow/60">Active</p>
-            <div className="w-10 h-10 rounded-xl bg-snow/20 flex items-center justify-center">
-              <svg aria-hidden="true" className="w-5 h-5 text-snow" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm13.36-1.814a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" />
-              </svg>
-            </div>
-          </div>
-          <div className="font-display font-black text-4xl text-snow">{activeUsers}</div>
-          <span className="text-snow/70 text-xs">Currently active</span>
-        </div>
-
-        {/* External Students — snow card */}
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 press-4 press-black hover:-translate-y-1 transition-all">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate">External</p>
-            <div className="w-10 h-10 rounded-xl bg-lavender-light flex items-center justify-center">
-              <svg aria-hidden="true" className="w-5 h-5 text-lavender" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 21a9.004 9.004 0 0 0 8.716-6.747M12 21a9.004 9.004 0 0 1-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 0 1 7.843 4.582M12 3a8.997 8.997 0 0 0-7.843 4.582m15.686 0A11.953 11.953 0 0 1 12 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0 1 21 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0 1 12 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 0 1 3 12c0-1.605.42-3.113 1.157-4.418" />
-              </svg>
-            </div>
-          </div>
-          <div className="font-display font-black text-4xl text-navy">{externalCount}</div>
-          <span className="text-navy/60 text-xs">External students (this page)</span>
-        </div>
-      </div>
-
-      {/* ── Filters & Search ───────────────────────── */}
-      <div className="relative" ref={usersFiltersRef}>
-        <div className="flex flex-col md:flex-row gap-3">
-          <div className="flex-1">
-            <div className="relative">
-              <svg aria-hidden="true" className="absolute left-4 top-1/2 -translate-y-1/2 h-4 w-4 text-slate" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M10.5 3.75a6.75 6.75 0 1 0 0 13.5 6.75 6.75 0 0 0 0-13.5ZM2.25 10.5a8.25 8.25 0 1 1 14.59 5.28l4.69 4.69a.75.75 0 1 1-1.06 1.06l-4.69-4.69A8.25 8.25 0 0 1 2.25 10.5Z" clipRule="evenodd" />
-              </svg>
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1 sm:w-72">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/35" />
               <input
                 type="text"
-                placeholder="Search users..."
                 value={searchQuery}
-                onChange={(e) => handleSearch(e.target.value)}
-                className="w-full pl-11 pr-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate transition-colors"
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setPage(1);
+                }}
+                placeholder="Search name, email, matric..."
+                className={`${ADMIN_INPUT} pl-9`}
               />
             </div>
+            <button
+              type="button"
+              onClick={() => setFiltersOpen((v) => !v)}
+              aria-expanded={filtersOpen}
+              className={`inline-flex items-center justify-center gap-2 border px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                filtersOpen || activeFiltersCount > 0
+                  ? "border-[#F02B42] bg-[#F02B42]/15 text-white"
+                  : "border-white/15 bg-white/[0.04] text-white/75 hover:border-white/40"
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filters{activeFiltersCount > 0 ? ` (${activeFiltersCount})` : ""}</span>
+            </button>
+            {activeFiltersCount > 0 && (
+              <button
+                type="button"
+                onClick={resetFilters}
+                className="inline-flex items-center justify-center gap-1.5 border border-white/15 px-3 py-2.5 font-mono text-[10px] uppercase tracking-[0.1em] text-white/65 hover:text-white cursor-pointer"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setUsersFiltersOpen((prev) => !prev)}
-            className="px-5 py-3 bg-snow border-[3px] border-navy rounded-2xl text-navy text-sm font-bold press-3 press-black"
-            aria-expanded={usersFiltersOpen}
-          >
-            Filters
-          </button>
-
-          <PermissionGate permission="user:manage">
-            <button
-              onClick={() => setConfirmBatchOnboarding(true)}
-              className="px-5 py-3 bg-teal border-[3px] border-navy rounded-2xl text-snow text-sm font-bold flex items-center gap-2 press-3 press-navy transition-all"
-              title="Send onboarding reminders to incomplete profiles"
-            >
-              Remind Onboarding
-            </button>
-          </PermissionGate>
-
-          <PermissionGate permission="user:export">
-          <div className="flex items-center gap-2">
-            <button
-              onClick={() => {
-                const headers = ["Name", "Email", "Department", "Role", "Status"];
-                const rows = users.map((u) => [
-                  `${u.firstName} ${u.lastName}`,
-                  u.email,
-                  u.department === "Industrial Engineering" ? "IPE" : (u.department || "External"),
-                  (() => {
-                    const uid = u._id || u.id || "";
-                    const assigned = activePositionsByUserId[uid] || [];
-                    if (assigned.length > 0) return assigned.map((item) => item.label).join(" | ");
-                    if (u.role === "admin") return "admin";
-                    if (u.role === "exco") return "exco";
-                    return "student";
-                  })(),
-                  u.isActive !== false ? "Active" : "Inactive",
-                ]);
-                const csv = [headers, ...rows].map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
-                const blob = new Blob([csv], { type: "text/csv" });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement("a");
-                a.href = url;
-                a.download = `iesa-users-${new Date().toISOString().split("T")[0]}.csv`;
-                a.click();
-                URL.revokeObjectURL(url);
-              }}
-              className="px-5 py-3 bg-navy border-[3px] border-lime rounded-2xl text-snow text-sm font-bold flex items-center gap-2 press-3 press-lime transition-all"
-              title="Export filtered users as CSV"
-            >
-              <svg aria-hidden="true" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              Export CSV
-            </button>
-            <button
-              onClick={exportUsersPDF}
-              disabled={exportingUsersPdf}
-              className="px-5 py-3 bg-lime border-[3px] border-navy rounded-2xl text-navy text-sm font-bold flex items-center gap-2 press-3 press-navy transition-all disabled:opacity-50"
-              title="Export filtered users as PDF"
-            >
-              <svg aria-hidden="true" className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-              </svg>
-              {exportingUsersPdf ? "Exporting..." : "Export PDF"}
-            </button>
-          </div>
-          </PermissionGate>
-        </div>
-
-        {usersFiltersOpen && (
-          <div className="absolute right-0 top-[calc(100%+0.5rem)] z-20 w-full md:w-[760px] bg-snow border-[3px] border-navy rounded-3xl p-4 shadow-[5px_5px_0_0_#000]">
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-              <select
-                value={roleFilter}
-                onChange={(e) => handleRoleFilter(e.target.value)}
-                aria-label="Filter by role"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="all">All Roles</option>
-                <option value="student">Students Only</option>
-                <option value="admin">Admins</option>
-                <option value="exco">Exco (Account Role)</option>
-              </select>
-
-              <select
-                value={deptFilter}
-                onChange={(e) => handleDeptFilter(e.target.value)}
-                aria-label="Filter by department"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="all">All Departments</option>
-                <option value="ipe">IPE Students</option>
-                <option value="external">External Students</option>
-              </select>
-
-              <select
-                value={levelFilter}
-                onChange={(e) => handleLevelFilter(e.target.value)}
-                aria-label="Filter by level"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="all">All Levels</option>
-                <option value="100L">100L</option>
-                <option value="200L">200L</option>
-                <option value="300L">300L</option>
-                <option value="400L">400L</option>
-                <option value="500L">500L</option>
-              </select>
-
-              <select
-                value={statusFilter}
-                onChange={(e) => handleStatusFilter(e.target.value)}
-                aria-label="Filter by status"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="all">All Status</option>
-                <option value="active">Active</option>
-                <option value="inactive">Inactive</option>
-              </select>
-
-              <select
-                value={sortBy}
-                onChange={(e) => handleSortBy(e.target.value as "time" | "name" | "level")}
-                aria-label="Sort by"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="time">Sort: Time</option>
-                <option value="name">Sort: Name</option>
-                <option value="level">Sort: Level</option>
-              </select>
-
-              <select
-                value={sortOrder}
-                onChange={(e) => handleSortOrder(e.target.value as "asc" | "desc")}
-                aria-label="Sort order"
-                className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm appearance-none cursor-pointer"
-              >
-                <option value="desc">Descending</option>
-                <option value="asc">Ascending</option>
-              </select>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ── Table Section ──────────────────────────── */}
-      <div>
-        <div className="flex justify-between items-center mb-4">
-          <h2 className="font-display font-black text-lg text-navy">User Directory</h2>
-          <span className="px-3 py-1 rounded-md bg-cloud text-navy/60 text-xs font-bold">
-            {totalUsers} total {totalPages > 1 && `· page ${page}/${totalPages}`}
-          </span>
-        </div>
-
-        <div className="relative bg-snow border-[3px] border-navy rounded-3xl overflow-hidden shadow-[4px_4px_0_0_#000]">
-          {loading && (
-            <div className="absolute inset-0 z-10 bg-snow/70 backdrop-blur-[1px] flex items-center justify-center">
-              <div className="w-8 h-8 border-[3px] border-navy border-t-transparent rounded-full animate-spin" />
+          {filtersOpen && (
+            <div className="absolute right-0 top-[calc(100%+8px)] z-30 w-full sm:w-[460px] bg-[#141418] border border-white/20 p-4 shadow-[0_20px_50px_rgba(0,0,0,0.75)] grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className={ADMIN_LABEL}>Account Role</label>
+                <select value={roleFilter} onChange={(e) => { setRoleFilter(e.target.value); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="all">All Roles</option>
+                  <option value="student">Student</option>
+                  <option value="exco">Exco</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <div>
+                <label className={ADMIN_LABEL}>Department</label>
+                <select value={deptFilter} onChange={(e) => { setDeptFilter(e.target.value); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="all">All Departments</option>
+                  <option value="ipe">IPE Students</option>
+                  <option value="external">External Students</option>
+                </select>
+              </div>
+              <div>
+                <label className={ADMIN_LABEL}>Level</label>
+                <select value={levelFilter} onChange={(e) => { setLevelFilter(e.target.value); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="all">All Levels</option>
+                  {["100L", "200L", "300L", "400L", "500L"].map((lvl) => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className={ADMIN_LABEL}>Status</label>
+                <select value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="all">All Statuses</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+              </div>
+              <div>
+                <label className={ADMIN_LABEL}>Sort By</label>
+                <select value={sortBy} onChange={(e) => { setSortBy(e.target.value as "time" | "name" | "level"); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="time">Join Date</option>
+                  <option value="name">Name</option>
+                  <option value="level">Level</option>
+                </select>
+              </div>
+              <div>
+                <label className={ADMIN_LABEL}>Order</label>
+                <select value={sortOrder} onChange={(e) => { setSortOrder(e.target.value as "asc" | "desc"); setPage(1); }} className={ADMIN_SELECT}>
+                  <option value="desc">Descending</option>
+                  <option value="asc">Ascending</option>
+                </select>
+              </div>
             </div>
           )}
-          <div className="overflow-x-auto">
-            <table className="w-full">
+        </div>
+
+        <div className="relative min-h-[260px]">
+          {loading && (
+            <div className="absolute inset-0 z-20 bg-[#121215]/80 backdrop-blur-[1px] flex items-center justify-center">
+              <GearSpinner size={36} tone="light" accentColor="#F02B42" label="Loading users" />
+            </div>
+          )}
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto border border-white/[0.1]">
+            <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="border-b-[3px] border-navy bg-ghost">
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Name</th>
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate hidden md:table-cell">Email</th>
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate hidden lg:table-cell">Dept</th>
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Roles</th>
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate hidden md:table-cell">Status</th>
-                  <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Actions</th>
+                <tr className="bg-[#0B0B0E] border-b border-white/15">
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">User</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Academic</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Role &amp; Positions</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Status</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50 text-right">Actions</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-white/[0.07]">
                 {!loading && users.length === 0 ? (
                   <tr>
-                    <td colSpan={6} className="p-12 text-center">
-                      <div className="w-14 h-14 mx-auto rounded-2xl bg-cloud flex items-center justify-center mb-3">
-                        <svg aria-hidden="true" className="w-6 h-6 text-slate" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0Z" clipRule="evenodd" />
-                        </svg>
-                      </div>
-                      <p className="text-navy/60 text-sm font-medium">No users found</p>
+                    <td colSpan={5} className="py-16 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
+                      No users match your filters
                     </td>
                   </tr>
                 ) : (
-                  users.map((user) => (
-                    <tr
-                      key={user.id || user._id}
-                      className="border-b-[2px] border-cloud last:border-b-0 hover:bg-ghost/50 transition-colors cursor-pointer"
-                      onClick={() => openUserDetails(user)}
-                    >
-                      <td className="p-4">
-                        <div className="flex items-center gap-3">
-                          <div className="w-9 h-9 rounded-xl bg-lime-light border-[2px] border-navy/10 flex items-center justify-center text-xs font-bold text-navy shrink-0">
-                            {user.firstName[0]}{user.lastName[0]}
-                          </div>
-                          <div>
-                            <div className="font-bold text-navy text-sm">
-                              {user.firstName} {user.lastName}
-                            </div>
-                            {(user.currentLevel || user.level) && (
-                              <div className="text-xs text-slate mt-0.5">
-                                {String(user.currentLevel || user.level).replace(/L$/i, "").replace(/^null$/i, "?")} Level
-                                {user.gender ? ` • ${user.gender === "male" ? "Male" : "Female"}` : ""}
-                              </div>
-                            )}
-                            <div className="text-xs text-slate mt-0.5 md:hidden truncate max-w-[150px]">
-                              {user.email}
+                  users.map((u) => {
+                    const uid = u._id || u.id || "";
+                    const assigned = activePositionsByUserId[uid] || [];
+                    const isActive = u.isActive !== false;
+                    return (
+                      <tr key={uid} className="hover:bg-white/[0.03] transition-colors">
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="h-9 w-9 shrink-0 bg-white/[0.06] border border-white/15 flex items-center justify-center font-mono text-xs font-bold text-white/85">
+                              {(u.firstName?.[0] || "?")}{(u.lastName?.[0] || "")}
+                            </span>
+                            <div className="min-w-0">
+                              <p className="text-sm font-medium text-white truncate">
+                                {u.firstName} {u.lastName}
+                              </p>
+                              <p className="font-mono text-[11px] text-white/45 truncate">{u.email}</p>
                             </div>
                           </div>
-                        </div>
-                      </td>
-                      <td className="p-4 text-navy/60 text-sm hidden md:table-cell">{user.email}</td>
-                      <td className="p-4 hidden lg:table-cell">
-                        <span className={`inline-flex items-center px-3 py-1 rounded-md text-xs font-bold ${
-                          user.department === "Industrial Engineering"
-                            ? "bg-lime-light text-navy"
-                            : "bg-lavender-light text-lavender"
-                        }`}>
-                          {user.department === "Industrial Engineering" ? "IPE" : user.department || "External"}
-                        </span>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {(() => {
-                            const uid = user._id || user.id || "";
-                            const assigned = (activePositionsByUserId[uid] || []).filter(
-                              (entry) => !["student", "admin", "super_admin"].includes(entry.position)
-                            );
-                            const hasExecutivePosition = assigned.some((entry) => EXEC_POSITIONS.has(entry.position));
-
-                            const studentChip = (
-                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-lime-light text-navy">
-                                student
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <p className="text-xs font-medium text-white/85">
+                            {u.currentLevel || "—"}
+                            {u.matricNumber ? ` · ${u.matricNumber}` : ""}
+                          </p>
+                          <p className="font-mono text-[10px] text-white/45 truncate max-w-[180px]">
+                            {u.department || "Industrial Engineering"}
+                          </p>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="px-2 py-0.5 border border-white/15 bg-white/[0.05] font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] text-white/80">
+                              {u.role || "student"}
+                            </span>
+                            {assigned.slice(0, 2).map((tag) => (
+                              <span
+                                key={tag.key}
+                                className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold ${getPositionBadgeClass(tag.position)}`}
+                              >
+                                {tag.label}
                               </span>
-                            );
-
-                            const adminChip =
-                              user.role === "admin" || (activePositionsByUserId[uid] || []).some((entry) => entry.position === "admin" || entry.position === "super_admin")
-                                ? (
-                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-lavender-light text-lavender">
-                                    admin
-                                  </span>
-                                )
-                                : null;
-
-                            const excoChip =
-                              hasExecutivePosition
-                                  ? (
-                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-bold bg-coral-light text-coral">
-                                      exco
-                                    </span>
-                                  )
-                                  : null;
-
-                            return (
-                              <>
-                                {studentChip}
-                                {adminChip}
-                                {excoChip}
-                                {assigned.map((entry) => (
-                                  <span
-                                    key={entry.key}
-                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[10px] font-bold ${getPositionBadge(entry.position)}`}
-                                  >
-                                    {entry.label}
-                                  </span>
-                                ))}
-                              </>
-                            );
-                          })()}
-                        </div>
-                      </td>
-                      <td className="p-4 hidden md:table-cell">
-                        <span className={`inline-flex items-center px-3 py-1 rounded-md text-xs font-bold ${
-                          user.isActive !== false
-                            ? "bg-teal-light text-teal"
-                            : "bg-cloud text-slate"
-                        }`}>
-                          {user.isActive !== false ? "Active" : "Inactive"}
-                        </span>
-                      </td>
-                      <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openUserDetails(user);
-                            }}
-                            className="px-3 py-1.5 rounded-xl text-xs font-bold text-navy bg-ghost border-[2px] border-navy/20 hover:border-navy transition-all"
-                          >
-                            View
-                          </button>
-                          <PermissionGate anyPermission={["user:edit", "user:edit_academic", "user:edit_role"]}>
+                            ))}
+                            {assigned.length > 2 && (
+                              <span className="font-mono text-[9.5px] text-white/45">
+                                +{assigned.length - 2}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <span className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em]">
+                            <span
+                              className={`h-2 w-2 ${isActive ? "bg-[#84CC3D]" : "bg-[#F02B42]"}`}
+                            />
+                            <span className={isActive ? "text-[#B4EC77]" : "text-[#FF8594]"}>
+                              {isActive ? "Active" : "Inactive"}
+                            </span>
+                          </span>
+                        </td>
+                        <td className="px-4 py-3.5">
+                          <div className="flex items-center justify-end gap-1.5">
                             <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openEdit(user);
-                              }}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold text-navy/60 hover:text-navy hover:bg-cloud border-[2px] border-transparent hover:border-navy/10 transition-all"
+                              type="button"
+                              onClick={() => openUserDetails(u)}
+                              title="View details"
+                              aria-label={`View ${u.firstName} ${u.lastName}`}
+                              className="h-8 w-8 inline-flex items-center justify-center border border-white/15 text-white/65 hover:border-white hover:text-white transition-colors cursor-pointer"
                             >
-                              Edit
+                              <Eye className="h-3.5 w-3.5" />
                             </button>
-                          </PermissionGate>
-                          <PermissionGate permission="user:delete">
-                            <button
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setDeleteTarget(user);
-                              }}
-                              className="px-3 py-1.5 rounded-xl text-xs font-bold text-coral bg-coral-light border-[2px] border-coral/50 hover:bg-coral hover:text-snow transition-all"
-                            >
-                              Delete
-                            </button>
-                          </PermissionGate>
-                        </div>
-                      </td>
-                    </tr>
-                  ))
+                            <PermissionGate anyPermission={["user:edit", "user:edit_academic", "user:edit_role"]}>
+                              <button
+                                type="button"
+                                onClick={() => openEdit(u)}
+                                title="Edit user"
+                                aria-label={`Edit ${u.firstName} ${u.lastName}`}
+                                className="h-8 w-8 inline-flex items-center justify-center border border-white/15 text-white/65 hover:border-[#3EA898] hover:text-[#3EA898] transition-colors cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                            </PermissionGate>
+                            <PermissionGate permission="user:delete">
+                              <button
+                                type="button"
+                                onClick={() => setDeleteTarget(u)}
+                                title="Delete user"
+                                aria-label={`Delete ${u.firstName} ${u.lastName}`}
+                                className="h-8 w-8 inline-flex items-center justify-center border border-white/15 text-white/65 hover:border-[#F02B42] hover:text-[#F02B42] transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </PermissionGate>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
                 )}
               </tbody>
             </table>
           </div>
-        </div>
-        <Pagination page={page} totalPages={totalPages} onPage={setPage} className="mt-5" />
-      </div>
-      </>)}
 
-      {/* ── Birthdays Tab ────────────────────────── */}
-      {activeTab === "birthdays" && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div className="bg-snow border-[3px] border-navy rounded-3xl p-5 shadow-[4px_4px_0_0_#000]">
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Showing</p>
-              <p className="font-display font-black text-4xl text-navy mt-1">{bdTotal}</p>
-              <p className="text-xs text-slate">Within next {bdDaysAhead} days</p>
-            </div>
-            <div className="bg-lime border-[3px] border-navy rounded-3xl p-5 shadow-[4px_4px_0_0_#0F0F2D]">
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-navy/60">Today</p>
-              <p className="font-display font-black text-4xl text-navy mt-1">{todayCount}</p>
-              <p className="text-xs text-navy/70">Birthdays today</p>
-            </div>
-            <div className="bg-snow border-[3px] border-navy rounded-3xl p-5 shadow-[4px_4px_0_0_#000]">
-              <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Window</p>
-              <p className="font-display font-black text-4xl text-navy mt-1">{bdDaysAhead}</p>
-              <p className="text-xs text-slate">Days ahead</p>
-            </div>
-          </div>
-
-          <div className="relative" ref={birthdaysFiltersRef}>
-            <div className="flex flex-col md:flex-row gap-3">
-              <div className="flex-1">
-                <input
-                  type="text"
-                  placeholder="Search by name, email, or matric number..."
-                  value={bdSearch}
-                  onChange={(e) => handleBdSearch(e.target.value)}
-                  className="w-full px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-navy text-sm placeholder:text-slate"
-                />
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {!loading && users.length === 0 ? (
+              <div className="border border-dashed border-white/15 py-12 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
+                No users match your filters
               </div>
-              <button
-                type="button"
-                onClick={() => setBirthdaysFiltersOpen((prev) => !prev)}
-                className="px-5 py-3 bg-snow border-[3px] border-navy rounded-2xl text-navy text-sm font-bold press-3 press-black"
-                aria-expanded={birthdaysFiltersOpen}
-              >
-                Filters
-              </button>
-            </div>
-
-            {birthdaysFiltersOpen && (
-              <div className="absolute right-0 top-[calc(100%+0.5rem)] z-20 w-full md:w-[760px] bg-snow border-[3px] border-navy rounded-3xl p-4 shadow-[5px_5px_0_0_#000]">
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                  <select
-                    value={bdDept}
-                    onChange={(e) => handleBdDept(e.target.value)}
-                    aria-label="Filter by department"
-                    className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-sm text-navy"
-                  >
-                    <option value="all">All Departments</option>
-                    <option value="ipe">IPE Students</option>
-                    <option value="external">External Students</option>
-                  </select>
-                  <select
-                    value={String(bdDaysAhead)}
-                    onChange={(e) => handleBdRange(e.target.value)}
-                    aria-label="Date range"
-                    className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-sm text-navy"
-                  >
-                    <option value="30">Next 30 days</option>
-                    <option value="60">Next 60 days</option>
-                    <option value="90">Next 90 days</option>
-                    <option value="180">Next 180 days</option>
-                    <option value="365">Next 365 days</option>
-                  </select>
-                  <select
-                    value={bdLevel}
-                    onChange={(e) => handleBdLevel(e.target.value)}
-                    aria-label="Filter birthdays by level"
-                    className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-sm text-navy"
-                  >
-                    <option value="all">All Levels</option>
-                    <option value="100L">100L</option>
-                    <option value="200L">200L</option>
-                    <option value="300L">300L</option>
-                    <option value="400L">400L</option>
-                    <option value="500L">500L</option>
-                  </select>
-                  <select
-                    value={bdSortBy}
-                    onChange={(e) => handleBdSortBy(e.target.value as "time" | "name" | "level")}
-                    aria-label="Sort birthdays by"
-                    className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-sm text-navy"
-                  >
-                    <option value="time">Sort: Time</option>
-                    <option value="name">Sort: Name</option>
-                    <option value="level">Sort: Level</option>
-                  </select>
-                  <select
-                    value={bdSortOrder}
-                    onChange={(e) => handleBdSortOrder(e.target.value as "asc" | "desc")}
-                    aria-label="Birthday sort order"
-                    className="px-4 py-3 bg-ghost border-[3px] border-navy rounded-2xl text-sm text-navy"
-                  >
-                    <option value="asc">Ascending</option>
-                    <option value="desc">Descending</option>
-                  </select>
-                </div>
-              </div>
+            ) : (
+              users.map((u) => {
+                const uid = u._id || u.id || "";
+                const assigned = activePositionsByUserId[uid] || [];
+                const isActive = u.isActive !== false;
+                return (
+                  <div key={uid} className="bg-[#16161B] border border-white/[0.1] p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {u.firstName} {u.lastName}
+                        </p>
+                        <p className="font-mono text-[11px] text-white/45 truncate">{u.email}</p>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 font-mono text-[9px] font-bold uppercase ${
+                          isActive
+                            ? "bg-[#84CC3D]/15 text-[#B4EC77] border border-[#84CC3D]/40"
+                            : "bg-[#F02B42]/15 text-[#FF8594] border border-[#F02B42]/40"
+                        }`}
+                      >
+                        {isActive ? "Active" : "Off"}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-white/60">
+                      <span>{u.currentLevel || "—"}</span>
+                      <span>·</span>
+                      <span className="uppercase">{u.role}</span>
+                      {assigned[0] && (
+                        <span className={`px-1.5 py-0.5 border ${getPositionBadgeClass(assigned[0].position)}`}>
+                          {assigned[0].label}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2 pt-2 border-t border-dashed border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => openUserDetails(u)}
+                        className="flex-1 py-1.5 border border-white/15 font-mono text-[10px] uppercase tracking-[0.1em] text-white/75 hover:border-white cursor-pointer"
+                      >
+                        View
+                      </button>
+                      <PermissionGate anyPermission={["user:edit", "user:edit_academic", "user:edit_role"]}>
+                        <button
+                          type="button"
+                          onClick={() => openEdit(u)}
+                          className="flex-1 py-1.5 border border-[#3EA898]/50 font-mono text-[10px] uppercase tracking-[0.1em] text-[#7DE2D1] cursor-pointer"
+                        >
+                          Edit
+                        </button>
+                      </PermissionGate>
+                      <PermissionGate permission="user:delete">
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(u)}
+                          className="px-3 py-1.5 border border-[#F02B42]/40 font-mono text-[10px] uppercase text-[#FF8594] cursor-pointer"
+                        >
+                          Del
+                        </button>
+                      </PermissionGate>
+                    </div>
+                  </div>
+                );
+              })
             )}
           </div>
 
-          <div>
-            <div className="flex justify-between items-center mb-4">
-              <h2 className="font-display font-black text-lg text-navy">Birthday List</h2>
-              <span className="px-3 py-1 rounded-md bg-cloud text-navy/60 text-xs font-bold">
-                {bdTotal} total{bdTotalPages > 1 && ` · page ${bdPage}/${bdTotalPages}`}
-              </span>
-            </div>
-            <div className="relative bg-snow border-[3px] border-navy rounded-3xl overflow-hidden shadow-[4px_4px_0_0_#000]">
-              {bdLoading && (
-                <div className="absolute inset-0 z-10 bg-snow/70 backdrop-blur-[1px] flex items-center justify-center">
-                  <div className="w-8 h-8 border-[3px] border-navy border-t-transparent rounded-full animate-spin" />
-                </div>
-              )}
-              <div className="overflow-x-auto">
-                <table className="w-full">
-                  <thead>
-                    <tr className="border-b-[3px] border-navy bg-ghost">
-                      <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Student</th>
-                      <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate hidden md:table-cell">Email</th>
-                      <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate">Birthday</th>
-                      <th scope="col" className="text-left p-4 text-[10px] font-bold uppercase tracking-[0.12em] text-slate hidden lg:table-cell">Department</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {!bdLoading && bdItems.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="p-12 text-center text-sm text-slate">No birthdays found in this window.</td>
-                      </tr>
-                    ) : (
-                      bdItems.map((item) => {
-                        const dueLabel = item.daysUntil === 0 ? "Today" : item.daysUntil === 1 ? "Tomorrow" : `In ${item.daysUntil} days`;
-                        return (
-                          <tr key={item.id} className="border-b-2 border-cloud last:border-b-0 hover:bg-ghost/50 transition-colors">
-                            <td className="p-4">
-                              <div className="flex items-center gap-3">
-                                <div className="w-9 h-9 rounded-xl bg-lime-light border-2 border-navy/20 flex items-center justify-center text-xs font-bold text-navy shrink-0">
-                                  {item.firstName?.[0] || "?"}{item.lastName?.[0] || ""}
-                                </div>
-                                <div className="min-w-0">
-                                  <p className="text-sm font-bold text-navy truncate">{item.firstName} {item.lastName}</p>
-                                  <p className="text-xs text-slate truncate">
-                                    {item.currentLevel || "Student"}
-                                    {item.gender ? ` • ${item.gender === "male" ? "Male" : "Female"}` : ""}
-                                    {item.matricNumber ? ` • ${item.matricNumber}` : ""}
-                                  </p>
-                                  {item.activeRoles && item.activeRoles.length > 0 && (
-                                    <div className="flex flex-wrap gap-1 mt-1.5">
-                                      {item.activeRoles.slice(0, 3).map((roleLabel) => (
-                                        <span
-                                          key={roleLabel}
-                                          className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-cloud text-navy"
-                                          title={roleLabel}
-                                        >
-                                          {roleLabel}
-                                        </span>
-                                      ))}
-                                      {item.activeRoles.length > 3 && (
-                                        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-ghost text-slate">
-                                          +{item.activeRoles.length - 3} more
-                                        </span>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                              </div>
-                            </td>
-                            <td className="p-4 text-sm text-navy-muted hidden md:table-cell">{item.email}</td>
-                            <td className="p-4">
-                              <div className="flex flex-col">
-                                <span className="text-sm font-bold text-navy">{formatBirthdayDate(item.birthdayMonth, item.birthdayDay)}</span>
-                                <span className="text-xs text-slate">{dueLabel}</span>
-                              </div>
-                            </td>
-                            <td className="p-4 hidden lg:table-cell">
-                              <span className="inline-flex items-center px-3 py-1 rounded-md text-xs font-bold bg-cloud text-navy">
-                                {item.department || "—"}
-                              </span>
-                            </td>
-                          </tr>
-                        );
-                      })
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-            <Pagination page={bdPage} totalPages={bdTotalPages} onPage={setBdPage} className="mt-5" />
-          </div>
-        </>
-      )}
+          <Pagination variant="dark" page={page} totalPages={totalPages} onPage={setPage} className="mt-5" />
+        </div>
+      </section>
 
-      {/* ── Edit User Modal ──────────────────────── */}
-      <Modal
+      {/* ── Edit User Modal ── */}
+      <AdminModal
         isOpen={!!editUser}
-        onClose={closeEdit}
+        onClose={() => !saving && setEditUser(null)}
+        kicker="ACCOUNT EDITOR"
         title="Edit User"
         description={editUser ? `${editUser.firstName} ${editUser.lastName} · ${editUser.email}` : ""}
-        size="md"
+        accentColor="#3EA898"
+        size="lg"
         footer={
           <>
             <button
-              onClick={closeEdit}
-              className="px-5 py-2.5 rounded-xl text-sm font-bold text-navy border-[2px] border-navy/20 hover:bg-cloud transition-colors"
+              type="button"
+              onClick={() => setEditUser(null)}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
             >
               Cancel
             </button>
             <button
+              type="button"
               onClick={handleSave}
               disabled={saving}
-              className="px-5 py-2.5 bg-lime border-[3px] border-navy rounded-xl text-sm font-bold text-navy press-3 press-navy disabled:opacity-50"
+              className={`${TACTILE_SNOW} nd-tactile-join-right px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer`}
             >
-              {saving ? "Saving…" : "Save Changes"}
+              {saving && <GearSpinner size={14} tone="dark" label="Saving" />}
+              <span>{saving ? "Saving..." : "Save Changes"}</span>
             </button>
           </>
         }
       >
         <div className="space-y-6">
           <PermissionGate permission="user:edit">
-            <div>
-              <h3 className="font-display text-sm text-navy mb-3">Profile Information</h3>
-              <div className="grid grid-cols-2 gap-4">
+            <div className="space-y-3">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/45 border-b border-dashed border-white/15 pb-2">
+                Profile Information
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                 <div>
-                  <label htmlFor="edit-first-name" className="block text-xs font-bold text-slate mb-1.5">First Name</label>
-                  <input
-                    id="edit-first-name"
-                    type="text"
-                    value={editFirstName}
-                    onChange={(e) => setEditFirstName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  />
+                  <label className={ADMIN_LABEL}>First Name</label>
+                  <input type="text" value={editFirstName} onChange={(e) => setEditFirstName(e.target.value)} className={ADMIN_INPUT} />
                 </div>
                 <div>
-                  <label htmlFor="edit-last-name" className="block text-xs font-bold text-slate mb-1.5">Last Name</label>
-                  <input
-                    id="edit-last-name"
-                    type="text"
-                    value={editLastName}
-                    onChange={(e) => setEditLastName(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  />
+                  <label className={ADMIN_LABEL}>Last Name</label>
+                  <input type="text" value={editLastName} onChange={(e) => setEditLastName(e.target.value)} className={ADMIN_INPUT} />
                 </div>
-                <div className="col-span-2">
-                  <label htmlFor="edit-email" className="block text-xs font-bold text-slate mb-1.5">Email</label>
-                  <input
-                    id="edit-email"
-                    type="email"
-                    value={editEmail}
-                    onChange={(e) => setEditEmail(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  />
+                <div className="sm:col-span-2">
+                  <label className={ADMIN_LABEL}>Email</label>
+                  <input type="email" value={editEmail} onChange={(e) => setEditEmail(e.target.value)} className={ADMIN_INPUT} />
                 </div>
                 <div>
-                  <label htmlFor="edit-matric" className="block text-xs font-bold text-slate mb-1.5">Matric Number</label>
-                  <input
-                    id="edit-matric"
-                    type="text"
-                    value={editMatricNumber}
-                    onChange={(e) => setEditMatricNumber(e.target.value)}
-                    placeholder="e.g. 236123"
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm placeholder:text-slate"
-                  />
+                  <label className={ADMIN_LABEL}>Matric Number</label>
+                  <input type="text" value={editMatricNumber} onChange={(e) => setEditMatricNumber(e.target.value)} placeholder="e.g. 236123" className={ADMIN_INPUT} />
                 </div>
                 <div>
-                  <label htmlFor="edit-phone" className="block text-xs font-bold text-slate mb-1.5">Phone</label>
-                  <input
-                    id="edit-phone"
-                    type="text"
-                    value={editPhone}
-                    onChange={(e) => setEditPhone(e.target.value)}
-                    placeholder="e.g. 09123456789"
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm placeholder:text-slate"
-                  />
+                  <label className={ADMIN_LABEL}>Phone</label>
+                  <input type="text" value={editPhone} onChange={(e) => setEditPhone(e.target.value)} placeholder="e.g. 09123456789" className={ADMIN_INPUT} />
                 </div>
                 <div>
-                  <label htmlFor="edit-student-type" className="block text-xs font-bold text-slate mb-1.5">Student Type</label>
+                  <label className={ADMIN_LABEL}>Student Type</label>
                   <select
-                    id="edit-student-type"
                     value={editStudentType}
                     onChange={(e) => {
-                      const type = e.target.value as "ipe" | "external";
-                      setEditStudentType(type);
-                      if (type === "ipe") setEditDepartment("Industrial Engineering");
+                      const t = e.target.value as "ipe" | "external";
+                      setEditStudentType(t);
+                      if (t === "ipe") setEditDepartment("Industrial Engineering");
                       else if (editDepartment === "Industrial Engineering") setEditDepartment("");
                     }}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
+                    className={ADMIN_SELECT}
                   >
                     <option value="ipe">Industrial Engineering (IPE)</option>
                     <option value="external">External Student</option>
                   </select>
                 </div>
-                {editStudentType === "external" && (
-                  <div className="col-span-2">
-                    <label htmlFor="edit-department" className="block text-xs font-bold text-slate mb-1.5">Department Name</label>
-                    <input
-                      id="edit-department"
-                      type="text"
-                      value={editDepartment}
-                      onChange={(e) => setEditDepartment(e.target.value)}
-                      placeholder="e.g. Mechanical Engineering"
-                      className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                    />
-                  </div>
-                )}
                 <div>
-                  <label htmlFor="edit-gender" className="block text-xs font-bold text-slate mb-1.5">Gender</label>
-                  <select
-                    id="edit-gender"
-                    value={editGender}
-                    onChange={(e) => setEditGender(e.target.value as "" | "male" | "female")}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  >
+                  <label className={ADMIN_LABEL}>Gender</label>
+                  <select value={editGender} onChange={(e) => setEditGender(e.target.value as "" | "male" | "female")} className={ADMIN_SELECT}>
                     <option value="">Not set</option>
                     <option value="male">Male</option>
                     <option value="female">Female</option>
                   </select>
                 </div>
-                <div className="col-span-2">
-                  <label htmlFor="edit-dob" className="block text-xs font-bold text-slate mb-1.5">Date of Birth</label>
-                  <input
-                    id="edit-dob"
-                    type="date"
-                    value={editDateOfBirth}
-                    onChange={(e) => setEditDateOfBirth(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  />
+                {editStudentType === "external" && (
+                  <div className="sm:col-span-2">
+                    <label className={ADMIN_LABEL}>Department Name</label>
+                    <input type="text" value={editDepartment} onChange={(e) => setEditDepartment(e.target.value)} placeholder="e.g. Mechanical Engineering" className={ADMIN_INPUT} />
+                  </div>
+                )}
+                <div className="sm:col-span-2">
+                  <label className={ADMIN_LABEL}>Date of Birth</label>
+                  <input type="date" value={editDateOfBirth} onChange={(e) => setEditDateOfBirth(e.target.value)} className={ADMIN_INPUT} />
                 </div>
               </div>
             </div>
           </PermissionGate>
 
-          <PermissionGate permission="user:edit">
-            <div>
-              <h3 className="font-display text-sm text-navy mb-3">Support Flags</h3>
-              <div className="space-y-3">
-                <button
-                  type="button"
-                  onClick={() => setEditEmailVerified((prev) => !prev)}
-                  className={`flex items-center gap-3 w-full p-4 rounded-2xl border-[2px] transition-colors ${
-                    editEmailVerified
-                      ? "bg-teal-light border-teal"
-                      : "bg-cloud border-navy/20"
-                  }`}
-                >
-                  <div className={`w-10 h-6 rounded-full relative transition-colors ${
-                    editEmailVerified ? "bg-teal" : "bg-slate/30"
-                  }`}>
-                    <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-snow shadow transition-transform ${
-                      editEmailVerified ? "left-[18px]" : "left-0.5"
-                    }`} />
-                  </div>
-                  <span className="text-sm font-bold text-navy">Email Verified</span>
-                  <span className="text-xs text-slate ml-auto">
-                    {editEmailVerified ? "Marked verified" : "Marked unverified"}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setEditHasCompletedOnboarding((prev) => !prev)}
-                  className={`flex items-center gap-3 w-full p-4 rounded-2xl border-[2px] transition-colors ${
-                    editHasCompletedOnboarding
-                      ? "bg-teal-light border-teal"
-                      : "bg-cloud border-navy/20"
-                  }`}
-                >
-                  <div className={`w-10 h-6 rounded-full relative transition-colors ${
-                    editHasCompletedOnboarding ? "bg-teal" : "bg-slate/30"
-                  }`}>
-                    <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-snow shadow transition-transform ${
-                      editHasCompletedOnboarding ? "left-[18px]" : "left-0.5"
-                    }`} />
-                  </div>
-                  <span className="text-sm font-bold text-navy">Onboarding Completed</span>
-                  <span className="text-xs text-slate ml-auto">
-                    {editHasCompletedOnboarding ? "Marked complete" : "Marked incomplete"}
-                  </span>
-                </button>
-              </div>
-              <p className="text-xs text-slate mt-2">
-                Guardrails apply on save: onboarding cannot be marked complete when required profile fields are missing.
+          <PermissionGate permission="user:edit_academic">
+            <div className="space-y-3">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/45 border-b border-dashed border-white/15 pb-2">
+                Academic Information
               </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div>
+                  <label className={ADMIN_LABEL}>Current Level</label>
+                  <select
+                    value={editLevel}
+                    onChange={(e) => {
+                      setEditLevel(e.target.value);
+                      const derived = deriveAdmissionYearFromLevel(e.target.value);
+                      if (derived) setEditAdmissionYear(derived);
+                    }}
+                    className={ADMIN_SELECT}
+                  >
+                    <option value="">Not set</option>
+                    {["100L", "200L", "300L", "400L", "500L"].map((lvl) => (
+                      <option key={lvl} value={lvl}>{lvl}</option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className={ADMIN_LABEL}>Admission Year</label>
+                  <input
+                    type="number"
+                    min={2000}
+                    max={2030}
+                    value={editAdmissionYear}
+                    onChange={(e) => {
+                      setEditAdmissionYear(e.target.value);
+                      if (e.target.value.trim()) {
+                        const derived = deriveLevelFromAdmissionYear(e.target.value);
+                        if (derived) setEditLevel(derived);
+                      }
+                    }}
+                    placeholder="e.g. 2023"
+                    className={ADMIN_INPUT}
+                  />
+                </div>
+              </div>
             </div>
           </PermissionGate>
 
           <PermissionGate permission="user:edit_role">
             <div>
-              <h3 className="font-display text-sm text-navy mb-3">Role</h3>
-              <div>
-                <label htmlFor="edit-role" className="block text-xs font-bold text-slate mb-1.5">Account Role</label>
-                <select
-                  id="edit-role"
-                  value={editRole}
-                  onChange={(e) => setEditRole(e.target.value as "student" | "exco" | "admin")}
-                  className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                >
-                  <option value="student">Student</option>
-                  <option value="exco">Exco (Account)</option>
-                  <option value="admin">Admin</option>
-                </select>
-              </div>
+              <label className={ADMIN_LABEL}>Account Role</label>
+              <select value={editRole} onChange={(e) => setEditRole(e.target.value as "student" | "exco" | "admin")} className={ADMIN_SELECT}>
+                <option value="student">Student</option>
+                <option value="exco">Exco (Account)</option>
+                <option value="admin">Admin</option>
+              </select>
             </div>
           </PermissionGate>
 
-          {/* Academic Info */}
-          <PermissionGate permission="user:edit_academic">
-            <div>
-              <h3 className="font-display text-sm text-navy mb-3">Academic Information</h3>
-              <div className="grid grid-cols-2 gap-4">
-                <div>
-                  <label htmlFor="edit-level" className="block text-xs font-bold text-slate mb-1.5">Current Level</label>
-                  <select
-                    id="edit-level"
-                    value={editLevel}
-                    onChange={(e) => handleEditLevelChange(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm"
-                  >
-                    <option value="">Not set</option>
-                    <option value="100L">100L</option>
-                    <option value="200L">200L</option>
-                    <option value="300L">300L</option>
-                    <option value="400L">400L</option>
-                    <option value="500L">500L</option>
-                  </select>
-                </div>
-                <div>
-                  <label htmlFor="edit-admission" className="block text-xs font-bold text-slate mb-1.5">Admission Year</label>
-                  <input
-                    id="edit-admission"
-                    type="number"
-                    min={2000}
-                    max={2030}
-                    placeholder="e.g. 2023"
-                    value={editAdmissionYear}
-                    onChange={(e) => handleEditAdmissionYearChange(e.target.value)}
-                    className="w-full px-3 py-2.5 bg-ghost border-[2px] border-navy/20 rounded-xl text-navy text-sm placeholder:text-slate"
-                  />
-                </div>
-              </div>
-            </div>
-          </PermissionGate>
-
-          {/* Status Toggle */}
           <PermissionGate permission="user:edit">
-            <div>
-              <h3 className="font-display text-sm text-navy mb-3">Account Status</h3>
-              <button
-                type="button"
-                onClick={() => setEditIsActive(!editIsActive)}
-                className={`flex items-center gap-3 w-full p-4 rounded-2xl border-[2px] transition-colors ${
-                  editIsActive
-                    ? "bg-teal-light border-teal"
-                    : "bg-cloud border-navy/20"
-                }`}
-              >
-                <div className={`w-10 h-6 rounded-full relative transition-colors ${
-                  editIsActive ? "bg-teal" : "bg-slate/30"
-                }`}>
-                  <div className={`absolute top-0.5 w-5 h-5 rounded-full bg-snow shadow transition-transform ${
-                    editIsActive ? "left-[18px]" : "left-0.5"
-                  }`} />
-                </div>
-                <span className="text-sm font-bold text-navy">
-                  {editIsActive ? "Active" : "Inactive"}
-                </span>
-                <span className="text-xs text-slate ml-auto">
-                  {editIsActive ? "User can sign in" : "User is locked out"}
-                </span>
-              </button>
+            <div className="space-y-2.5">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/45 border-b border-dashed border-white/15 pb-2">
+                Flags &amp; Access
+              </p>
+              <DarkToggleRow
+                label="Account Active"
+                hint={editIsActive ? "User can sign in normally" : "User is locked out"}
+                checked={editIsActive}
+                onToggle={() => setEditIsActive((v) => !v)}
+              />
+              <DarkToggleRow
+                label="Email Verified"
+                hint={editEmailVerified ? "Verified address" : "Not yet verified"}
+                checked={editEmailVerified}
+                onToggle={() => setEditEmailVerified((v) => !v)}
+              />
+              <DarkToggleRow
+                label="Onboarding Completed"
+                hint={editHasCompletedOnboarding ? "Profile setup complete" : "Setup pending"}
+                checked={editHasCompletedOnboarding}
+                onToggle={() => setEditHasCompletedOnboarding((v) => !v)}
+              />
             </div>
           </PermissionGate>
         </div>
-      </Modal>
+      </AdminModal>
 
-      {/* ── View User Modal ──────────────────────── */}
-      <Modal
+      {/* ── View User Modal ── */}
+      <AdminModal
         isOpen={!!selectedUser}
         onClose={() => setSelectedUser(null)}
-        title="User Details"
-        description={selectedUser ? `${selectedUser.firstName} ${selectedUser.lastName} · ${selectedUser.email}` : ""}
+        kicker="USER RECORD"
+        title={selectedUser ? `${selectedUser.firstName} ${selectedUser.lastName}` : ""}
+        description={selectedUser?.email}
+        accentColor="#8E74D1"
         size="md"
         footer={
           <>
             <button
+              type="button"
               onClick={() => setSelectedUser(null)}
-              className="px-5 py-2.5 rounded-xl text-sm font-bold text-navy border-[2px] border-navy/20 hover:bg-cloud transition-colors"
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
             >
               Close
             </button>
             <PermissionGate anyPermission={["user:edit", "user:edit_academic", "user:edit_role"]}>
               <button
+                type="button"
                 onClick={() => selectedUser && openEdit(selectedUser)}
-                className="px-5 py-2.5 bg-lime border-[3px] border-navy rounded-xl text-sm font-bold text-navy press-3 press-navy"
+                className={`${TACTILE_SNOW} nd-tactile-join-right px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
               >
                 Edit User
               </button>
@@ -1611,48 +1207,69 @@ function AdminUsersPage() {
       >
         {selectedUser && (
           <div className="space-y-4">
-            {viewLoading && <p className="text-xs font-bold text-slate uppercase tracking-wider">Loading latest details…</p>}
-            <div className="grid grid-cols-2 gap-3 text-sm">
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Matric Number</p><p className="font-bold text-navy">{selectedUser.matricNumber || "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Phone</p><p className="font-bold text-navy">{selectedUser.phone || "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Department</p><p className="font-bold text-navy">{selectedUser.department || "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Roles</p><p className="font-bold text-navy">{(() => {
-                const uid = selectedUser._id || selectedUser.id || "";
-                const assigned = activePositionsByUserId[uid] || [];
-                if (assigned.length > 0) return assigned.map((item) => item.label).join(", ");
-                return selectedUser.role || "—";
-              })()}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Current Level</p><p className="font-bold text-navy">{selectedUser.currentLevel || "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Admission Year</p><p className="font-bold text-navy">{selectedUser.admissionYear || "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Gender</p><p className="font-bold text-navy">{selectedUser.gender ? (selectedUser.gender === "male" ? "Male" : "Female") : "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Date of Birth</p><p className="font-bold text-navy">{selectedUser.dateOfBirth ? new Date(selectedUser.dateOfBirth).toLocaleDateString() : "—"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Status</p><p className="font-bold text-navy">{selectedUser.isActive !== false ? "Active" : "Inactive"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Email Verified</p><p className="font-bold text-navy">{selectedUser.emailVerified ? "Yes" : "No"}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Registration Method</p><p className="font-bold text-navy">{selectedUser.authProvider === 'google.com' ? 'Google' : (selectedUser.authProvider === 'password' ? 'Email/Password' : (selectedUser.authProvider || '—'))}</p></div>
-              <div className="bg-ghost rounded-xl p-3"><p className="text-xs text-slate">Onboarding</p><p className="font-bold text-navy">{selectedUser.hasCompletedOnboarding ? "Completed" : "Incomplete"}</p></div>
+            {viewLoading && (
+              <div className="flex items-center gap-2 font-mono text-[10px] uppercase tracking-[0.14em] text-white/50">
+                <GearSpinner size={14} tone="light" label="Refreshing details" />
+                <span>Refreshing record...</span>
+              </div>
+            )}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {[
+                ["Matric Number", selectedUser.matricNumber || "—"],
+                ["Phone", selectedUser.phone || "—"],
+                ["Department", selectedUser.department || "—"],
+                [
+                  "Assigned Roles",
+                  (() => {
+                    const uid = selectedUser._id || selectedUser.id || "";
+                    const list = activePositionsByUserId[uid] || [];
+                    return list.length > 0 ? list.map((r) => r.label).join(", ") : selectedUser.role || "—";
+                  })(),
+                ],
+                ["Current Level", selectedUser.currentLevel || "—"],
+                ["Admission Year", selectedUser.admissionYear ? String(selectedUser.admissionYear) : "—"],
+                ["Gender", selectedUser.gender ? (selectedUser.gender === "male" ? "Male" : "Female") : "—"],
+                ["Date of Birth", selectedUser.dateOfBirth ? new Date(selectedUser.dateOfBirth).toLocaleDateString() : "—"],
+                ["Status", selectedUser.isActive !== false ? "Active" : "Inactive"],
+                ["Email Verified", selectedUser.emailVerified ? "Yes" : "No"],
+                [
+                  "Auth Method",
+                  selectedUser.authProvider === "google.com"
+                    ? "Google"
+                    : selectedUser.authProvider === "password"
+                      ? "Email / Password"
+                      : selectedUser.authProvider || "—",
+                ],
+                ["Onboarding", selectedUser.hasCompletedOnboarding ? "Completed" : "Incomplete"],
+              ].map(([k, v]) => (
+                <div key={k} className="bg-[#0B0B0E] border border-white/10 p-3">
+                  <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/45">{k}</p>
+                  <p className="text-sm font-medium text-white mt-0.5 break-words">{v}</p>
+                </div>
+              ))}
             </div>
           </div>
         )}
-      </Modal>
+      </AdminModal>
 
-      <ConfirmModal
+      <AdminConfirmModal
         isOpen={!!deleteTarget}
         onClose={() => !deleting && setDeleteTarget(null)}
         onConfirm={handleDeleteUser}
         title="Delete User"
-        message={`Delete ${deleteTarget?.firstName || "this"} ${deleteTarget?.lastName || "user"}? This action is permanent, removes related user data, and anonymizes financial records kept for audit.`}
+        message={`Delete ${deleteTarget?.firstName || "this"} ${deleteTarget?.lastName || "user"}? This action is permanent and anonymizes financial records kept for audit.`}
         confirmLabel="Delete"
         variant="danger"
         isLoading={deleting}
       />
-      <ConfirmModal
+
+      <AdminConfirmModal
         isOpen={confirmBatchOnboarding}
         onClose={() => !batchOnboardingLoading && setConfirmBatchOnboarding(false)}
         onConfirm={handleBatchOnboarding}
         title="Send Onboarding Reminders"
-        message="Are you sure you want to send batch email reminders to all active users who have not completed their onboarding profile? This action will use your daily email quota."
-        confirmLabel="Send Emails"
-        variant="default"
+        message="Send email reminders to all active users who have not completed their onboarding profile?"
+        confirmLabel="Send Reminders"
         isLoading={batchOnboardingLoading}
       />
     </div>
@@ -1665,7 +1282,16 @@ const ProtectedAdminUsersPage = withAuth(AdminUsersPage, {
 
 export default function AdminUsersPageWrapper() {
   return (
-    <Suspense fallback={<FullScreenLoader size="md" label="Loading user management..." />}>
+    <Suspense
+      fallback={
+        <div className="min-h-[420px] bg-[#121215] border border-white/[0.1] flex flex-col items-center justify-center gap-4">
+          <GearSpinner size={44} tone="light" accentColor="#F02B42" label="Loading user directory" />
+          <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/45">
+            Loading user directory
+          </span>
+        </div>
+      }
+    >
       <ProtectedAdminUsersPage />
     </Suspense>
   );

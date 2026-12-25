@@ -89,10 +89,12 @@ async def list_bank_accounts(
 
 @router.post("/accounts", dependencies=[Depends(require_permission("bank_transfer:manage_accounts"))])
 async def create_bank_account(
+    request: Request,
     data: BankAccountCreate,
     current_user: dict = Depends(get_current_user),
 ):
     """Add a new IESA bank account."""
+    from app.core.audit import AuditLogger
     db = get_database()
     
     # Check for duplicate account number
@@ -108,45 +110,83 @@ async def create_bank_account(
     }
     result = await db.bankAccounts.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.BANK_ACCOUNT_CREATED,
+        resource_type="bank_account",
+        resource_id=doc["_id"],
+        resource_label=f"{data.bankName} · {data.accountNumber}",
+        details={"bankName": data.bankName, "accountName": data.accountName, "accountNumber": data.accountNumber},
+    )
     return doc
 
 
 @router.patch("/accounts/{account_id}", dependencies=[Depends(require_permission("bank_transfer:manage_accounts"))])
 async def update_bank_account(
+    request: Request,
     account_id: str,
     data: BankAccountUpdate,
     current_user: dict = Depends(get_current_user),
 ):
     """Update an IESA bank account."""
+    from app.core.audit import AuditLogger
     if not ObjectId.is_valid(account_id):
         raise HTTPException(status_code=400, detail="Invalid account ID format")
     db = get_database()
+    before_doc = await db.bankAccounts.find_one({"_id": ObjectId(account_id)})
+    if not before_doc:
+        raise HTTPException(status_code=404, detail="Account not found")
     updates = {k: v for k, v in data.model_dump(exclude_unset=True).items() if v is not None}
     if not updates:
         raise HTTPException(status_code=400, detail="No updates provided")
     
     updates["updatedAt"] = datetime.now(timezone.utc)
-    result = await db.bankAccounts.update_one(
+    await db.bankAccounts.update_one(
         {"_id": ObjectId(account_id)},
         {"$set": updates},
     )
-    if result.matched_count == 0:
-        raise HTTPException(status_code=404, detail="Account not found")
     
     updated = await db.bankAccounts.find_one({"_id": ObjectId(account_id)})
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.BANK_ACCOUNT_UPDATED,
+        resource_type="bank_account",
+        resource_id=account_id,
+        resource_label=f"{updated.get('bankName', '')} · {updated.get('accountNumber', '')}".strip(" ·"),
+        before=before_doc,
+        after=updated,
+        diff_fields=[k for k in updates.keys() if k != "updatedAt"],
+    )
     updated["_id"] = str(updated["_id"])
     return updated
 
 
 @router.delete("/accounts/{account_id}", dependencies=[Depends(require_permission("bank_transfer:manage_accounts"))])
-async def delete_bank_account(account_id: str):
+async def delete_bank_account(
+    request: Request,
+    account_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     """Delete an IESA bank account."""
+    from app.core.audit import AuditLogger
     if not ObjectId.is_valid(account_id):
         raise HTTPException(status_code=400, detail="Invalid account ID format")
     db = get_database()
-    result = await db.bankAccounts.delete_one({"_id": ObjectId(account_id)})
-    if result.deleted_count == 0:
+    existing = await db.bankAccounts.find_one({"_id": ObjectId(account_id)})
+    if not existing:
         raise HTTPException(status_code=404, detail="Account not found")
+    await db.bankAccounts.delete_one({"_id": ObjectId(account_id)})
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.BANK_ACCOUNT_DELETED,
+        resource_type="bank_account",
+        resource_id=account_id,
+        resource_label=f"{existing.get('bankName', '')} · {existing.get('accountNumber', '')}".strip(" ·"),
+        details={"bankName": existing.get("bankName"), "accountName": existing.get("accountName"), "accountNumber": existing.get("accountNumber")},
+    )
     return {"message": "Account deleted"}
 
 
@@ -260,13 +300,21 @@ async def submit_transfer_proof(
             detail=f"Transfer amount (₦{submitted_amount:,.2f}) does not match payment amount (₦{required_amount:,.2f})"
         )
     
+    session_id_str = str(payment.get("sessionId") or "")
+    session_name = None
+    if session_id_str and ObjectId.is_valid(session_id_str):
+        sess_doc = await db.sessions.find_one({"_id": ObjectId(session_id_str)}, {"name": 1})
+        if sess_doc:
+            session_name = sess_doc.get("name")
+
     doc = {
         "studentId": user_id,
         "studentName": f"{current_user.get('firstName', '')} {current_user.get('lastName', '')}".strip() or current_user.get("email", "Unknown"),
         "studentEmail": current_user.get("email", ""),
         "paymentId": data.paymentId,
         "paymentTitle": payment.get("title", "Unknown Payment"),
-        "sessionId": payment.get("sessionId", ""),
+        "sessionId": session_id_str,
+        "sessionName": session_name,
         "bankAccountId": data.bankAccountId,
         "bankAccountName": bank_account.get("accountName", ""),
         "bankAccountBank": bank_account.get("bankName", ""),
@@ -286,6 +334,23 @@ async def submit_transfer_proof(
     }
     result = await db.bankTransfers.insert_one(doc)
     doc["_id"] = str(result.inserted_id)
+
+    try:
+        from app.core.error_handling import fire_and_forget
+        from app.routers.notifications import notify_admins_with_permission
+        sess_label = f" ({session_name})" if session_name else ""
+        fire_and_forget(notify_admins_with_permission(
+            permission="bank_transfer:review",
+            type="admin_transfer",
+            title="New Bank Transfer Proof",
+            message=f"{data.senderName} submitted a ₦{float(doc.get('amount') or 0):,.0f} transfer proof for {doc.get('paymentTitle') or 'a due'}{sess_label}.",
+            link="/admin/payments",
+            related_id=doc["_id"],
+            exclude_user_id=str(doc.get("studentId") or ""),
+        ))
+    except Exception:
+        pass
+
     return doc
 
 
@@ -440,6 +505,18 @@ async def get_my_transfers(
     async for t in cursor:
         t["_id"] = str(t["_id"])
         transfers.append(t)
+
+    # Batch-enrich sessionName if missing
+    missing_sids = list({
+        str(t.get("sessionId")) for t in transfers
+        if not t.get("sessionName") and t.get("sessionId") and ObjectId.is_valid(str(t.get("sessionId")))
+    })
+    if missing_sids:
+        sess_cursor = db.sessions.find({"_id": {"$in": [ObjectId(s) for s in missing_sids]}}, {"name": 1})
+        sess_map = {str(s["_id"]): s.get("name") async for s in sess_cursor}
+        for t in transfers:
+            if not t.get("sessionName"):
+                t["sessionName"] = sess_map.get(str(t.get("sessionId") or ""))
     return transfers
 
 
@@ -482,6 +559,17 @@ async def list_all_transfers(
     async for t in cursor:
         t["_id"] = str(t["_id"])
         transfers.append(t)
+
+    missing_sids = list({
+        str(t.get("sessionId")) for t in transfers
+        if not t.get("sessionName") and t.get("sessionId") and ObjectId.is_valid(str(t.get("sessionId")))
+    })
+    if missing_sids:
+        sess_cursor = db.sessions.find({"_id": {"$in": [ObjectId(s) for s in missing_sids]}}, {"name": 1})
+        sess_map = {str(s["_id"]): s.get("name") async for s in sess_cursor}
+        for t in transfers:
+            if not t.get("sessionName"):
+                t["sessionName"] = sess_map.get(str(t.get("sessionId") or ""))
     return transfers
 
 
@@ -533,8 +621,19 @@ async def review_transfer(
     
     student_id = transfer["studentId"]
     session_id = transfer.get("sessionId")
+    session_name = transfer.get("sessionName")
     event_id = transfer.get("eventId")
     payment_id = transfer.get("paymentId")
+    pay_doc = None
+
+    if payment_id and ObjectId.is_valid(str(payment_id)):
+        pay_doc = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
+        if pay_doc and not session_id:
+            session_id = str(pay_doc.get("sessionId") or "")
+    if not session_name and session_id and ObjectId.is_valid(str(session_id)):
+        sess_doc = await db.sessions.find_one({"_id": ObjectId(str(session_id))}, {"name": 1})
+        if sess_doc:
+            session_name = sess_doc.get("name")
     
     # If it was previously approved and is now being rejected/pending
     if transfer["status"] == "approved" and data.status != "approved":
@@ -573,7 +672,6 @@ async def review_transfer(
             )
             
             # Auto-register if linked to an event
-            pay_doc = await db.payments.find_one({"_id": ObjectId(payment_id)})
             if pay_doc and pay_doc.get("linkedEventId"):
                 await db.events.update_one(
                     {"_id": ObjectId(pay_doc["linkedEventId"])},
@@ -585,6 +683,7 @@ async def review_transfer(
             "paymentId": payment_id,
             "eventId": event_id,
             "sessionId": session_id,
+            "sessionName": session_name,
             "studentId": student_id,
             "amount": transfer["amount"],
             "method": "bank_transfer",
@@ -594,6 +693,14 @@ async def review_transfer(
             "createdAt": datetime.now(timezone.utc),
             "paidAt": datetime.now(timezone.utc),
         })
+
+    # Invalidate caches so dashboard payment counts refresh immediately
+    try:
+        from app.core.cache import cache_delete, cache_delete_pattern
+        await cache_delete("admin_stats")
+        await cache_delete_pattern("student_dashboard:*")
+    except Exception:
+        pass
     
     # Fetch student for email + in-app notifications
     student = None
@@ -602,106 +709,64 @@ async def review_transfer(
     except Exception:
         pass
 
-    # Send email notification to student about the review result
+    # Send email notification to student about the review result (with PDF receipt on approval)
     try:
         if student and student.get("email") and should_send_email(student):
-            student_name = f"{student.get('firstName', '')} {student.get('lastName', '')}".strip() or "Student"
+            student_name = f"{student.get('firstName', '')} {student.get('lastName', '')}".strip() or "Member"
             notification_emails = get_notification_emails(student)
-            status_label = "approved" if data.status == "approved" else "rejected"
-            note_html = f"<p><strong>Admin Note:</strong> {data.adminNote}</p>" if data.adminNote else ""
-            frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-            
-            if data.status == "approved":
-                subject = f"Bank Transfer Approved — {transfer.get('paymentTitle', 'Payment')}"
-                html = f"""<!DOCTYPE html>
-                <html lang="en">
-                <head>
-                  <meta charset="utf-8">
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <style>
-                    body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-                    a {{ color: #0F172A; }}
-                  </style>
-                </head>
-                <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-                  <div style="max-width:580px;margin:0 auto;text-align:left;">
-                    <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {escape(student_name)},</p>
-                    <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">Your bank transfer for <strong>{escape(transfer.get('paymentTitle', 'Payment'))}</strong> has been reviewed and approved.</p>
-
-                    <div style="margin:20px 0 24px;padding:16px 0;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
-                      <div style="font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#64748B;font-weight:600;margin-bottom:4px;">Amount Confirmed</div>
-                      <div style="font-size:26px;font-weight:800;color:#0F172A;">₦{transfer['amount']:,.2f}</div>
-                    </div>
-
-                    <div style="margin:0 0 24px;font-size:14px;color:#334155;line-height:1.8;">
-                      <p style="margin:0 0 6px;"><strong>Reference:</strong> <span style="font-family:monospace;color:#0F172A;">{escape(transfer.get('transactionReference', 'N/A'))}</span></p>
-                      <p style="margin:0;"><strong>Status:</strong> Approved</p>
-                    </div>
-
-                    {f'<p style="margin:0 0 20px;font-size:14px;line-height:1.6;color:#334155;"><strong>Note:</strong> {escape(data.adminNote)}</p>' if data.adminNote else ''}
-
-                    <div style="margin-top:24px;">
-                      <a href="{frontend_url}/dashboard/payments" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">View in Payments &rarr;</a>
-                    </div>
-
-                    <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                      <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                        Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                        Department of Industrial &amp; Production Engineering
-                      </p>
-                    </div>
-                  </div>
-                </body>
-                </html>
-                """
-            else:
-                subject = f"Bank Transfer Update — {transfer.get('paymentTitle', 'Payment')}"
-                html = f"""<!DOCTYPE html>
-                <html lang="en">
-                <head>
-                  <meta charset="utf-8">
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <style>
-                    body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-                    a {{ color: #0F172A; }}
-                  </style>
-                </head>
-                <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-                  <div style="max-width:580px;margin:0 auto;text-align:left;">
-                    <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {escape(student_name)},</p>
-                    <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">Your bank transfer for <strong>{escape(transfer.get('paymentTitle', 'Payment'))}</strong> could not be approved at this time.</p>
-
-                    <div style="margin:20px 0 24px;padding:16px 0;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
-                      <div style="font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#64748B;font-weight:600;margin-bottom:4px;">Transfer Details</div>
-                      <p style="margin:0 0 6px;font-size:14px;color:#334155;"><strong>Amount:</strong> ₦{transfer['amount']:,.2f}</p>
-                      <p style="margin:0;font-size:14px;color:#334155;"><strong>Reference:</strong> <span style="font-family:monospace;color:#0F172A;">{escape(transfer.get('transactionReference', 'N/A'))}</span></p>
-                    </div>
-
-                    {f'<div style="margin:0 0 20px;padding:14px 16px;background:#FFFBEB;border-left:3px solid #D97706;font-size:14px;line-height:1.6;color:#92400E;"><strong>Reason / Note:</strong> {escape(data.adminNote)}</div>' if data.adminNote else ''}
-
-                    <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#64748B;">Please review the note above and resubmit your transfer receipt from the Payments page if needed.</p>
-
-                    <div style="margin-top:24px;">
-                      <a href="{frontend_url}/dashboard/payments" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Go to Payments &rarr;</a>
-                    </div>
-
-                    <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                      <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                        Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                        Department of Industrial &amp; Production Engineering
-                      </p>
-                    </div>
-                  </div>
-                </body>
-                </html>
-                """
-            
+            eco = "alumni" if str(student.get("currentLevel") or "").strip().lower() == "alumni" else "student"
             email_service = get_email_service()
+            from app.core.email import EmailTemplate
+            subject, html = email_service._render_template(
+                EmailTemplate.BANK_TRANSFER_UPDATE,
+                {
+                    "approved": data.status == "approved",
+                    "ecosystem": eco,
+                    "name": student_name,
+                    "payment_title": transfer.get("paymentTitle", "Payment"),
+                    "amount": transfer.get("amount", 0),
+                    "reference": transfer.get("transactionReference", "N/A"),
+                    "session_name": session_name,
+                    "note": data.adminNote,
+                },
+            )
+            attachments = None
+            if data.status == "approved":
+                try:
+                    from app.utils.receipt_generator import generate_payment_receipt
+                    pdf_buffer = generate_payment_receipt(
+                        transaction_id=transfer_id,
+                        reference=transfer.get("transactionReference", transfer_id),
+                        student_name=student_name,
+                        student_email=student.get("email", ""),
+                        student_level=str(student.get("currentLevel") or "N/A"),
+                        payment_title=transfer.get("paymentTitle", "Payment"),
+                        amount=float(transfer.get("amount", 0)),
+                        paid_at=datetime.now(timezone.utc),
+                        channel=f"Bank Transfer ({transfer.get('senderBank', 'Bank')})" if transfer.get("senderBank") else "Bank Transfer",
+                        payment_type=pay_doc.get("category", "Departmental Dues") if pay_doc else "Departmental Dues",
+                        student_matric=student.get("matricNumber"),
+                        session_name=session_name,
+                        student_department=student.get("department") or "Industrial Engineering",
+                        destination_bank=transfer.get("bankAccountBank"),
+                        destination_account=transfer.get("bankAccountNumber"),
+                        destination_account_name=transfer.get("bankAccountName"),
+                        status_label="SUCCESSFUL",
+                    )
+                    attachments = [{
+                        "content": pdf_buffer.read(),
+                        "filename": f"IESAUI_Receipt_{transfer.get('transactionReference', transfer_id)}.pdf",
+                        "type": "application/pdf",
+                        "subtype": "pdf",
+                    }]
+                except Exception as pe:
+                    logging.warning(f"Failed to attach PDF receipt to transfer approval email: {pe}")
             for email_addr in notification_emails:
                 await email_service.send_email(
                     to=email_addr,
                     subject=subject,
                     html_content=html,
+                    attachments=attachments,
                 )
     except Exception as e:
         logging.error(f"Failed to send transfer review email: {e}")

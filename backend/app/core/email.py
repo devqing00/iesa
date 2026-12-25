@@ -48,6 +48,12 @@ class EmailTemplate(Enum):
     PASSWORD_RESET = "password_reset"
     EMAIL_VERIFICATION = "email_verification"
     ONBOARDING_REMINDER = "onboarding_reminder"
+    MENTORSHIP_UPDATE = "mentorship_update"
+    OPPORTUNITY_ALERT = "opportunity_alert"
+    ALUMNI_VERIFICATION = "alumni_verification"
+    BANK_TRANSFER_UPDATE = "bank_transfer_update"
+    STUDY_GROUP_INVITE = "study_group_invite"
+    TICKET_DISPATCH = "ticket_dispatch"
 
 
 class EmailService:
@@ -65,7 +71,7 @@ class EmailService:
             or os.getenv("RESEND_FROM_EMAIL")
             or "noreply@iesaui.org"
         )
-        self.from_name = os.getenv("EMAIL_FROM_NAME", "IESA Platform")
+        self.from_name = os.getenv("EMAIL_FROM_NAME", "iesaui®")
         self._healthy = False
         self.smtp_fallback_enabled = False
         self.daily_limits_enabled = os.getenv("EMAIL_DAILY_LIMITS_ENABLED", "true").lower() == "true"
@@ -392,13 +398,38 @@ class EmailService:
             logger.info(f"✅ SMTP email provider initialized (Host: {self.smtp_host}, Port: {self.smtp_port})")
             self._healthy = True
     
+    def _build_metadata_headers(
+        self,
+        *,
+        template_key: str | None = None,
+        metadata: Optional[Dict[str, str]] = None,
+    ) -> Dict[str, str]:
+        import uuid
+
+        headers = {
+            "Organization": "IESAUI — Dept. of Industrial & Production Engineering, University of Ibadan",
+            "X-Mailer": "iesaui® Portal Mailer",
+            "X-IESAUI-Source": "iesaui-portal",
+            "X-Entity-Ref-ID": uuid.uuid4().hex,
+        }
+        if template_key:
+            headers["X-IESAUI-Template"] = str(template_key)[:80]
+        if metadata:
+            for k, v in metadata.items():
+                clean_k = str(k or "").strip()
+                if clean_k and v is not None:
+                    headers[clean_k] = str(v).replace("\r", " ").replace("\n", " ")[:180]
+        return headers
+
     async def send_email(
         self,
         to: str,
         subject: str,
         html_content: str,
         text_content: Optional[str] = None,
-        attachments: Optional[List[Dict[str, Any]]] = None
+        attachments: Optional[List[Dict[str, Any]]] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        template_key: Optional[str] = None,
     ) -> bool:
         """
         Send an email using the configured provider.
@@ -409,28 +440,31 @@ class EmailService:
             html_content: HTML email body
             text_content: Plain text fallback
             attachments: List of attachments (for receipts, etc.)
+            metadata: Optional extra X-* metadata headers
+            template_key: Optional template name stamped in X-IESAUI-Template
             
         Returns:
             True if sent successfully, False otherwise
         """
+        extra_headers = self._build_metadata_headers(template_key=template_key, metadata=metadata)
         try:
             if self.provider == EmailProvider.SENDGRID:
-                success = await self._send_sendgrid(to, subject, html_content, text_content, attachments)
+                success = await self._send_sendgrid(to, subject, html_content, text_content, attachments, extra_headers)
                 if not success and self.smtp_fallback_enabled:
                     logger.warning("⚠️ SendGrid failed — retrying with SMTP fallback")
-                    return await self._send_smtp(to, subject, html_content, text_content, attachments)
+                    return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
                 return success
             elif self.provider == EmailProvider.RESEND:
                 # Resend is primary, supports attachments.
-                success = await self._send_resend(to, subject, html_content, text_content, attachments)
+                success = await self._send_resend(to, subject, html_content, text_content, attachments, extra_headers)
 
                 if not success and self.smtp_fallback_enabled:
                     logger.warning("⚠️ Resend failed — retrying with SMTP fallback")
-                    return await self._send_smtp(to, subject, html_content, text_content, attachments)
+                    return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
 
                 return success
             elif self.provider == EmailProvider.SMTP:
-                return await self._send_smtp(to, subject, html_content, text_content, attachments)
+                return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
             elif self.provider == EmailProvider.CONSOLE:
                 return await self._send_console(to, subject, html_content)
             return False
@@ -439,9 +473,9 @@ class EmailService:
             logger.error(f"Failed to send email to {to}: {str(e)}")
             return False
     
-    async def _send_sendgrid(self, to, subject, html_content, text_content, attachments):
+    async def _send_sendgrid(self, to, subject, html_content, text_content, attachments, extra_headers=None):
         """Send email via SendGrid"""
-        from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition
+        from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition, Header
         import base64
 
         allowed, quota = await self._reserve_send_slot("sendgrid")
@@ -458,6 +492,9 @@ class EmailService:
             html_content=html_content,
             plain_text_content=text_content
         )
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                message.add_header(Header(hk, hv))
         
         if attachments:
             for att in attachments:
@@ -482,7 +519,7 @@ class EmailService:
         
         return success
     
-    async def _send_resend(self, to, subject, html_content, text_content, attachments=None):
+    async def _send_resend(self, to, subject, html_content, text_content, attachments=None, extra_headers=None):
         """Send email via Resend"""
         allowed, quota = await self._reserve_send_slot("resend")
         if not allowed:
@@ -497,6 +534,8 @@ class EmailService:
             "subject": subject,
             "html": html_content,
         }
+        if extra_headers:
+            params["headers"] = dict(extra_headers)
         
         if text_content:
             params["text"] = text_content
@@ -521,7 +560,7 @@ class EmailService:
         
         return success
     
-    async def _send_smtp(self, to, subject, html_content, text_content, attachments=None):
+    async def _send_smtp(self, to, subject, html_content, text_content, attachments=None, extra_headers=None):
         """Send email via SMTP (Gmail or other providers).
 
         smtplib is synchronous, so we build the message on the current thread
@@ -548,6 +587,9 @@ class EmailService:
         msg["Subject"] = subject
         msg["From"] = f"{self.from_name} <{self.smtp_user}>"
         msg["To"] = to
+        if extra_headers:
+            for hk, hv in extra_headers.items():
+                msg[hk] = hv
 
         msg_alternative = MIMEMultipart("alternative")
         if text_content:
@@ -677,49 +719,223 @@ class EmailService:
             logger.error("send_template_email missing recipient or template")
             return False
         subject, html = self._render_template(template, context or {})
-        return await self.send_email(recipient, subject, html)
+        return await self.send_email(
+            recipient,
+            subject,
+            html,
+            template_key=template.value,
+        )
     
+    def _eco_theme(self, eco_raw: Any) -> dict[str, str]:
+        eco = str(eco_raw or "student").strip().lower()
+        if eco == "alumni":
+            return {
+                "id": "alumni",
+                "tag": "ALUMNI NETWORK",
+                "accent": "#F02B42",
+                "badge_bg": "#F02B42",
+                "badge_fg": "#FFFFFF",
+                "cta_bg": "#070707",
+                "cta_fg": "#FFFFFF",
+                "link": "#D82237",
+                "footer_sub": "UI IPE Graduate Network · University of Ibadan",
+            }
+        if eco == "admin":
+            return {
+                "id": "admin",
+                "tag": "ADMIN DESK",
+                "accent": "#84CC3D",
+                "badge_bg": "#84CC3D",
+                "badge_fg": "#070707",
+                "cta_bg": "#070707",
+                "cta_fg": "#84CC3D",
+                "link": "#070707",
+                "footer_sub": "Executive & Alumni Relations Desk · University of Ibadan",
+            }
+        if eco == "public":
+            return {
+                "id": "public",
+                "tag": "UI IPE",
+                "accent": "#F02B42",
+                "badge_bg": "#F02B42",
+                "badge_fg": "#FFFFFF",
+                "cta_bg": "#070707",
+                "cta_fg": "#FFFFFF",
+                "link": "#D82237",
+                "footer_sub": "Industrial & Production Engineering · University of Ibadan",
+            }
+        return {
+            "id": "student",
+            "tag": "STUDENT PORTAL",
+            "accent": "#3EA898",
+            "badge_bg": "#3EA898",
+            "badge_fg": "#070707",
+            "cta_bg": "#070707",
+            "cta_fg": "#FFFFFF",
+            "link": "#0F766E",
+            "footer_sub": "Undergraduate Portal · University of Ibadan",
+        }
+
+    def _build_shell(
+        self,
+        *,
+        ecosystem: str = "student",
+        kicker: str = "NOTICE",
+        headline: str = "iesaui® Dispatch",
+        preheader: str = "",
+        body_html: str,
+        cta_label: str | None = None,
+        cta_href: str | None = None,
+    ) -> str:
+        t = self._eco_theme(ecosystem)
+        cta_block = ""
+        if cta_label and cta_href:
+            cta_block = f"""
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+              <tr>
+                <td style="background:{t['cta_bg']};border:2px solid #070707;border-bottom:5px solid {t['accent']};padding:0;">
+                  <a href="{escape(str(cta_href))}" class="btn-cta" style="display:inline-block;padding:15px 26px;color:{t['cta_fg']} !important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;text-decoration:none !important;">
+                    {escape(str(cta_label))} &rarr;
+                  </a>
+                </td>
+              </tr>
+            </table>
+            """
+
+        watermark_url = escape(_frontend_url("/assets/images/logo-watermark.png"))
+        meta_desc = escape(str(preheader or headline))
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="author" content="iesaui® — Dept. of Industrial &amp; Production Engineering, University of Ibadan">
+  <meta name="application-name" content="iesaui®">
+  <meta name="generator" content="iesaui® Portal Mailer">
+  <meta name="description" content="{meta_desc}">
+  <meta name="iesaui:ecosystem" content="{escape(str(ecosystem))}">
+  <meta name="iesaui:template" content="{escape(str(kicker))}">
+  <title>{escape(str(headline))} — iesaui®</title>
+  <style>
+    body {{ margin: 0; padding: 0; background-color: #F2F2F2; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #070707; -webkit-font-smoothing: antialiased; }}
+    img {{ max-width: 100% !important; height: auto !important; display: block; }}
+    a {{ color: {t['link']}; font-weight: 700; }}
+    a.btn-cta {{ color: {t['cta_fg']} !important; text-decoration: none !important; }}
+    a.btn-att {{ color: #070707 !important; text-decoration: none !important; }}
+  </style>
+</head>
+<body style="margin:0;padding:28px 12px;background-color:#F2F2F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#070707;">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{escape(str(preheader))}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#FFFFFF;border:2px solid #070707;border-bottom:6px solid #070707;text-align:left;">
+          <!-- 5-Segment Swiss Signal Bar -->
+          <tr>
+            <td style="padding:0;font-size:0;line-height:0;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td width="20%" style="height:6px;background:#F02B42;font-size:0;line-height:0;">&nbsp;</td>
+                  <td width="20%" style="height:6px;background:#E0B434;font-size:0;line-height:0;">&nbsp;</td>
+                  <td width="20%" style="height:6px;background:#84CC3D;font-size:0;line-height:0;">&nbsp;</td>
+                  <td width="20%" style="height:6px;background:#3EA898;font-size:0;line-height:0;">&nbsp;</td>
+                  <td width="20%" style="height:6px;background:#8E74D1;font-size:0;line-height:0;">&nbsp;</td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <!-- Obsidian Masthead -->
+          <tr>
+            <td style="background:#070707;padding:20px 28px;border-bottom:2px solid {t['accent']};">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="vertical-align:middle;">
+                    <span style="font-size:24px;font-weight:900;letter-spacing:-0.05em;color:#FFFFFF;">iesaui<sup style="font-size:11px;color:{t['accent']};">&reg;</sup></span>
+                  </td>
+                  <td align="right" style="vertical-align:middle;">
+                    <span style="display:inline-block;padding:5px 10px;background:{t['badge_bg']};color:{t['badge_fg']};font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;">{escape(t['tag'])}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+          <!-- Oversized Brutalist Headline Band -->
+          <tr>
+            <td style="padding:30px 28px 22px;border-bottom:2px dashed #D4D4D8;background:#FAFAFA;">
+              <div style="font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:#F02B42;margin-bottom:10px;">// {escape(str(kicker))}</div>
+              <h1 style="margin:0;font-size:32px;line-height:1.06;font-weight:900;letter-spacing:-0.035em;color:#070707;">{escape(str(headline))}</h1>
+            </td>
+          </tr>
+          <!-- Body Sheet -->
+          <tr>
+            <td background="{watermark_url}" style="padding:28px;font-size:15px;line-height:1.68;color:#141417;background-color:#FFFFFF;background-image:url('{watermark_url}');background-repeat:no-repeat;background-position:center center;background-size:240px 240px;">
+              {body_html}
+              {cta_block}
+            </td>
+          </tr>
+          <!-- Dark Architectural Footer -->
+          <tr>
+            <td style="background:#070707;padding:20px 28px;border-top:2px solid #070707;">
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td style="font-family:'Courier New',Courier,monospace;font-size:10px;line-height:1.7;letter-spacing:0.08em;color:#A1A1AA;text-transform:uppercase;">
+                    IESAUI&reg; &middot; DEPT. OF INDUSTRIAL &amp; PRODUCTION ENGINEERING &middot; UNIVERSITY OF IBADAN<br>
+                    <span style="color:#FFFFFF;">{escape(t['footer_sub'])}</span>
+                  </td>
+                </tr>
+              </table>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>"""
+
+    def render_custom_email(
+        self,
+        *,
+        kicker: str,
+        headline: str,
+        body_html: str,
+        ecosystem: str = "student",
+        preheader: str = "",
+        cta_label: str | None = None,
+        cta_href: str | None = None,
+    ) -> str:
+        """Render any custom email HTML inside the unified Swiss-Brutalist shell."""
+        return self._build_shell(
+            ecosystem=ecosystem,
+            kicker=kicker,
+            headline=headline,
+            preheader=preheader or headline,
+            body_html=body_html,
+            cta_label=cta_label,
+            cta_href=cta_href,
+        )
+
     def _render_template(self, template: EmailTemplate, context: Dict[str, Any]) -> tuple[str, str]:
-        """Render email template"""
+        """Render bold Swiss-Brutalist email templates."""
         def _esc(value: Any) -> str:
             return escape(str(value)) if value is not None else ""
 
-        def _shell(
-            *,
-            preheader: str = "",
-            body_html: str,
-        ) -> str:
-            return f"""<!DOCTYPE html>
-            <html lang="en">
-            <head>
-                <meta charset="utf-8">
-                <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                <style>
-                    body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-                    img {{ max-width: 100% !important; height: auto !important; display: block; }}
-                    a {{ color: #9B72CF; text-decoration: underline; font-weight: 700; }}
-                    a.btn-cta {{ color: #FFFFFF !important; text-decoration: none !important; }}
-                    a.btn-att {{ color: #0F172A !important; text-decoration: none !important; }}
-                </style>
-            </head>
-            <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-                <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{_esc(preheader)}</div>
-                <div style="max-width:580px;margin:0 auto;text-align:left;">
-                    <div style="font-size:15px;line-height:1.7;color:#334155;">
-                        {body_html}
-                    </div>
+        def _shell(**kwargs) -> str:
+            return self._build_shell(**kwargs)
 
-                    <!-- Minimal Footer -->
-                    <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                        <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                            Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                            Department of Industrial &amp; Production Engineering
-                        </p>
-                    </div>
-                </div>
-            </body>
-            </html>
-            """
+        def _data_box(rows: list[tuple[str, str]], accent: str = "#070707") -> str:
+            trs = "".join(
+                f"""<tr>
+                  <td style="padding:7px 0;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#6B7280;width:36%;vertical-align:top;">{_esc(k)}</td>
+                  <td style="padding:7px 0;font-size:14px;font-weight:700;color:#070707;vertical-align:top;">{v}</td>
+                </tr>"""
+                for k, v in rows
+                if v
+            )
+            return f"""
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background:#FAFAFA;border:2px solid #070707;border-left:5px solid {accent};padding:14px 18px;">
+              {trs}
+            </table>"""
 
         if template == EmailTemplate.PAYMENT_RECEIPT:
             amount = context.get("amount", 0)
@@ -728,229 +944,237 @@ class EmailService:
             except (TypeError, ValueError):
                 amount_text = "₦0.00"
 
-            subject = f"Receipt: {context.get('payment_title', 'IESA Payment')}"
+            eco = str(context.get("ecosystem") or ("alumni" if str(context.get("student_level", "")).lower() == "alumni" else "student")).lower()
+            is_alumni_eco = eco == "alumni"
+            recipient_name = _esc(context.get("student_name", "Member"))
+            payment_title = _esc(context.get("payment_title", "Chapter Contribution" if is_alumni_eco else "IESA Payment"))
+            session_name = _esc(context.get("session_name") or "")
+            raw_session = str(context.get("session_name") or "").strip()
+            sess_suffix = f" ({raw_session})" if raw_session else ""
+            subject = f"{'Contribution Receipt' if is_alumni_eco else 'Payment Receipt'}: {context.get('payment_title', 'IESAUI')}{sess_suffix}"
+            hero_box = f"""
+            <div style="margin:0 0 22px;padding:22px 24px;background:#070707;color:#FFFFFF;border:2px solid #070707;border-left:6px solid {'#F02B42' if is_alumni_eco else '#84CC3D'};">
+              <div style="font-family:'Courier New',Courier,monospace;font-size:10px;letter-spacing:0.16em;text-transform:uppercase;color:{'#F02B42' if is_alumni_eco else '#84CC3D'};font-weight:800;margin-bottom:6px;">{'VERIFIED CONTRIBUTION' if is_alumni_eco else 'PAID &middot; CONFIRMED'}{f' &middot; SESSION {session_name}' if session_name else ''}</div>
+              <div style="font-size:40px;line-height:1;font-weight:900;letter-spacing:-0.04em;color:#FFFFFF;">{amount_text}</div>
+            </div>"""
+            rows = [
+                ("Fund / Item" if is_alumni_eco else "Payment", payment_title),
+                ("Academic Session", session_name),
+                ("Reference", f"<span style='font-family:monospace;'>{_esc(context.get('reference', '—'))}</span>"),
+                ("Timestamp", _esc(context.get("date", "—"))),
+                ("Account", f"{recipient_name}"),
+            ]
             body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('student_name', 'Student'))}, your payment has been confirmed successfully.</p>
-            
-            <div style="margin:20px 0 24px;padding:16px 0;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
-                <div style="font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:#64748B;font-weight:600;margin-bottom:4px;">Amount Paid</div>
-                <div style="font-size:28px;font-weight:800;color:#0F172A;">{amount_text}</div>
-            </div>
-
-            <div style="margin:0 0 24px;font-size:14px;color:#334155;line-height:1.8;">
-                <p style="margin:0 0 6px;"><strong>Payment:</strong> {_esc(context.get('payment_title', 'IESA Payment'))}</p>
-                <p style="margin:0 0 6px;"><strong>Reference:</strong> <span style="font-family:monospace;color:#0F172A;">{_esc(context.get('reference', '—'))}</span></p>
-                <p style="margin:0;"><strong>Date:</strong> {_esc(context.get('date', '—'))}</p>
-            </div>
-
-            <p style="margin:0;font-size:13px;color:#64748B;line-height:1.6;">Your official receipt is attached to this email as a PDF. Keep it for your records.</p>
+            <p style="margin:0 0 18px;">Hello <strong>{recipient_name}</strong>, {'thank you for backing UI Industrial Engineering — your chapter contribution is verified.' if is_alumni_eco else 'your payment has been confirmed and logged cleanly on your student record.'}</p>
+            {hero_box}
+            {_data_box(rows, '#F02B42' if is_alumni_eco else '#54C1AF')}
+            <p style="margin:0;font-size:13px;color:#4B5563;">Your official PDF receipt is attached to this dispatch. You can also download copies anytime inside your portal ledger.</p>
             """
             html = _shell(
-                preheader="Your IESA payment receipt is ready.",
+                ecosystem=eco,
+                kicker="OFFICIAL RECEIPT" if not is_alumni_eco else "DONATION CONFIRMED",
+                headline=f"{payment_title}",
+                preheader=f"Confirmed {amount_text} — ref {context.get('reference', '')}",
                 body_html=body,
+                cta_label="Open Contributions Ledger" if is_alumni_eco else "View Payment History",
+                cta_href=_frontend_url("/alumni/dashboard#support" if is_alumni_eco else "/dashboard/payments"),
             )
 
         elif template == EmailTemplate.WELCOME:
-            dashboard_url = _esc(context.get("dashboard_url", _frontend_url("/dashboard")))
-            student_level = _esc(context.get("student_level", ""))
-            matric_number = _esc(context.get("matric_number", ""))
-            department = _esc(context.get("department", "Industrial Engineering"))
+            dashboard_url = str(context.get("dashboard_url") or "")
+            raw_level = str(context.get("student_level") or "").strip()
+            grad_year = context.get("graduation_year")
+            eco_raw = str(context.get("ecosystem") or "").strip().lower()
+            is_alumni_eco = eco_raw == "alumni" or raw_level.lower() == "alumni" or "/alumni" in dashboard_url
 
-            details = []
-            if student_level:
-                details.append(f"<p style='margin:0 0 6px;'><strong>Level:</strong> {student_level}</p>")
-            if matric_number:
-                details.append(f"<p style='margin:0 0 6px;'><strong>Matric No:</strong> {matric_number}</p>")
-            details.append(f"<p style='margin:0 0 6px;'><strong>Department:</strong> {department}</p>")
+            name = _esc(context.get("name", "Graduate" if is_alumni_eco else "Student"))
+            department = _esc(context.get("department", "Industrial & Production Engineering"))
 
-            subject = "Welcome to IESA 🎉"
-            body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('name', 'Student'))}, welcome to the Industrial Engineering Students&apos; Association portal.</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">Your student account is now active. You have access to department announcements, academic resources, event registrations, growth tools, and personal records.</p>
-
-            <div style="margin:20px 0;padding:16px 0;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;font-size:14px;color:#334155;line-height:1.7;">
-                {''.join(details)}
-            </div>
-
-            <div style="margin-top:24px;">
-                <a href="{dashboard_url}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Open Dashboard &rarr;</a>
-            </div>
-            """
-            html = _shell(
-                preheader="Welcome to IESA — your student account is ready.",
-                body_html=body,
-            )
+            if is_alumni_eco:
+                target_url = dashboard_url or _frontend_url("/alumni/dashboard")
+                set_text = f"Class of {_esc(grad_year)}" if grad_year else "Alumni Track"
+                rows = [
+                    ("Graduating Set", set_text),
+                    ("Department", department),
+                    ("Verification", "Pending Alumni Relations Review"),
+                    ("Access", "Directory, Support Ledger, Career Profile"),
+                ]
+                if context.get("current_company") or context.get("current_role"):
+                    rows.insert(1, ("Career", _esc(" · ".join(x for x in [context.get("current_role"), context.get("current_company")] if x))))
+                subject = "Welcome to the UI IPE Alumni Network — iesaui®"
+                body = f"""
+                <p style="margin:0 0 16px;">Welcome back, <strong>{name}</strong>.</p>
+                <p style="margin:0 0 18px;">Your <strong>UI Industrial &amp; Production Engineering Alumni</strong> profile has been created. Once UI IPE Alumni Relations confirms your graduating set, your public showcase listing, job/SIWES board publishing, plant-tour offers, and student mentoring desk will unlock automatically.</p>
+                {_data_box(rows, '#F02B42')}
+                <p style="margin:0;font-size:13px;color:#4B5563;">In the meantime, complete your career card, Cal.com booking link, and email privacy controls directly from your Alumni Portal.</p>
+                """
+                html = _shell(
+                    ecosystem="alumni",
+                    kicker="GRADUATE ONBOARDING",
+                    headline="Welcome to the Alumni Network.",
+                    preheader="Your UI IPE Alumni portal account is registered.",
+                    body_html=body,
+                    cta_label="Open Alumni Portal",
+                    cta_href=target_url,
+                )
+            else:
+                target_url = dashboard_url or _frontend_url("/dashboard")
+                matric_number = _esc(context.get("matric_number", ""))
+                rows = [
+                    ("Academic Level", _esc(raw_level or "100L")),
+                    ("Matric Number", matric_number or "Pending"),
+                    ("Department", department),
+                ]
+                subject = "Welcome to iesaui® — Your Student Hub is Live"
+                body = f"""
+                <p style="margin:0 0 16px;">Hello <strong>{name}</strong>, welcome to the official digital hub of the Industrial Engineering Students&apos; Association, University of Ibadan.</p>
+                <p style="margin:0 0 18px;">Your student workspace is active — access course materials, live timetables, events &amp; QR passes, dues receipts, study groups, and verified alumni mentorship.</p>
+                {_data_box(rows, '#54C1AF')}
+                """
+                html = _shell(
+                    ecosystem="student",
+                    kicker="MEMBER ACTIVATED",
+                    headline="Welcome to iesaui®.",
+                    preheader="Your IESA student hub account is ready.",
+                    body_html=body,
+                    cta_label="Enter Student Hub",
+                    cta_href=target_url,
+                )
 
         elif template == EmailTemplate.ROLE_ASSIGNED:
             permissions = context.get("permissions", [])
             permission_list = "".join(
-                f"<li style='margin:0 0 6px;'>{_esc(permission)}</li>" for permission in permissions
-            ) or "<li>General administrative access</li>"
-            subject = f"Role Assigned: {context.get('position', 'Executive Role')}"
+                f"<li style='margin:0 0 5px;'>{_esc(permission)}</li>" for permission in permissions
+            ) or "<li>General administrative &amp; team operations access</li>"
+            subject = f"Leadership Role Assigned: {context.get('position', 'Executive Role')} — iesaui®"
             body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('name', 'Student'))},</p>
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">You have been assigned the role of <strong>{_esc(context.get('position', 'Role'))}</strong> for the {_esc(context.get('session', 'current'))} academic session.</p>
-
-            <div style="margin:20px 0;padding:16px 0;border-top:1px solid #E2E8F0;border-bottom:1px solid #E2E8F0;">
-                <p style="margin:0 0 10px;font-size:13px;font-weight:600;color:#0F172A;">Your assigned permissions include:</p>
-                <ul style="margin:0;padding-left:20px;font-size:13px;line-height:1.65;color:#475569;">{permission_list}</ul>
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">You have been assigned the position of <strong>{_esc(context.get('position', 'Role'))}</strong> for the <strong>{_esc(context.get('session', 'current'))}</strong> academic session.</p>
+            <div style="margin:20px 0;padding:16px 18px;background:#FAFAFA;border:2px solid #070707;border-left:5px solid #C8F35B;">
+              <div style="font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.14em;text-transform:uppercase;color:#070707;margin-bottom:8px;">ASSIGNED PERMISSIONS</div>
+              <ul style="margin:0;padding-left:18px;font-size:13px;line-height:1.65;color:#1F2937;">{permission_list}</ul>
             </div>
-
-            <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#64748B;">Please log in to your dashboard to review administrative tools and guidelines.</p>
-            <a href="{_esc(_frontend_url('/dashboard'))}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Go to Dashboard &rarr;</a>
             """
             html = _shell(
-                preheader="A new IESA leadership role has been assigned to your account.",
+                ecosystem="admin",
+                kicker="ROLE ASSIGNMENT",
+                headline=f"{context.get('position', 'Executive Role')}",
+                preheader="A leadership role has been assigned to your iesaui account.",
                 body_html=body,
+                cta_label="Open Operations Desk",
+                cta_href=_frontend_url("/admin/dashboard"),
             )
 
         elif template == EmailTemplate.EMAIL_VERIFICATION:
-            verification_url = _esc(context.get("verification_url", "#"))
-            subject = "Verify your email address — IESA"
+            verification_url = str(context.get("verification_url", "#"))
+            eco = str(context.get("ecosystem", "student")).lower()
+            is_secondary = bool(context.get("is_secondary", False))
+            subject = f"Confirm Your {'Secondary ' if is_secondary else ''}Email Address — iesaui®"
             body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('name', 'Student'))},</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">Please verify your email address to confirm your account and complete registration.</p>
-            <a href="{verification_url}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 20px;border-radius:6px;margin:0 0 24px;">Verify Email Address</a>
-            <p style="margin:0 0 6px;font-size:12px;color:#64748B;">If the button doesn&apos;t work, copy and paste this link into your browser:</p>
-            <p style="margin:0 0 16px;font-size:12px;word-break:break-all;"><a href="{verification_url}" style="color:#2563EB;">{verification_url}</a></p>
-            <p style="margin:0;font-size:12px;color:#94A3B8;">This link expires in 24 hours.</p>
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">Confirm your {'secondary notification email' if is_secondary else 'primary portal email address'} below so receipts, mentorship updates, and security alerts always reach you reliably.</p>
+            {_data_box([("Verification", "24-Hour One-Time Security Link"), ("Scope", "Secondary Inbox" if is_secondary else "Primary Account Identity")], '#F02B42' if eco == 'alumni' else '#54C1AF')}
+            <p style="margin:20px 0 6px;font-size:12px;color:#6B7280;">If the button below does not open, paste this URL into your browser:</p>
+            <p style="margin:0;font-size:12px;word-break:break-all;font-family:monospace;"><a href="{_esc(verification_url)}">{_esc(verification_url)}</a></p>
             """
             html = _shell(
-                preheader="Verify your email to complete your IESA account setup.",
+                ecosystem=eco,
+                kicker="EMAIL CONFIRMATION",
+                headline="Verify Your Email Address.",
+                preheader="Confirm your email on iesaui.",
                 body_html=body,
+                cta_label="Confirm Email Address",
+                cta_href=verification_url,
             )
 
         elif template == EmailTemplate.ONBOARDING_REMINDER:
-            dashboard_url = _esc(context.get("dashboard_url", _frontend_url("/dashboard")))
-            subject = "Action Required: Complete your IESA profile"
+            eco = str(context.get("ecosystem", "student")).lower()
+            default_path = "/alumni/dashboard" if eco == "alumni" else "/dashboard"
+            dashboard_url = str(context.get("dashboard_url") or _frontend_url(default_path))
+            subject = "Action Required: Complete Your iesaui® Profile"
             body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('name', 'Student'))},</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">You haven&apos;t completed your onboarding profile on the IESA portal yet. Completing your profile ensures you receive class updates, payment confirmations, and access to all student growth features.</p>
-            <a href="{dashboard_url}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;margin:0 0 20px;">Complete Profile &rarr;</a>
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">{ 'Your UI IPE Alumni profile still needs a few career details (role, company, industry, and location) to help students and fellow graduates discover you.' if eco == 'alumni' else 'You still have a quick onboarding step remaining on the iesaui Student Hub to unlock full class updates, timetables, and receipts.' }</p>
             """
             html = _shell(
-                preheader="Please complete your IESA profile.",
+                ecosystem=eco,
+                kicker="PROFILE SETUP",
+                headline="Finish Setting Up Your Card.",
+                preheader="Complete your iesaui profile in under a minute.",
                 body_html=body,
+                cta_label="Complete My Profile",
+                cta_href=dashboard_url,
             )
 
         elif template == EmailTemplate.PASSWORD_RESET:
-            reset_url = _esc(context.get("reset_url", "#"))
-            subject = "Reset your IESA password"
+            reset_url = str(context.get("reset_url", "#"))
+            subject = "Reset Your iesaui® Password"
             body = f"""
-            <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {_esc(context.get('name', 'Student'))},</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">We received a request to reset the password for your IESA account.</p>
-            <a href="{reset_url}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 20px;border-radius:6px;margin:0 0 24px;">Reset Password</a>
-            <p style="margin:0 0 6px;font-size:12px;color:#64748B;">If the button doesn&apos;t work, copy and paste this link into your browser:</p>
-            <p style="margin:0 0 20px;font-size:12px;word-break:break-all;"><a href="{reset_url}" style="color:#2563EB;">{reset_url}</a></p>
-            <p style="margin:0;font-size:12px;color:#94A3B8;">If you did not request a password reset, you can safely ignore this email. Your password will remain unchanged.</p>
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">We received a request to reset the password for your iesaui® account. Use the action button below to set a new password.</p>
+            <p style="margin:18px 0 6px;font-size:12px;color:#6B7280;">Direct reset link:</p>
+            <p style="margin:0 0 14px;font-size:12px;word-break:break-all;font-family:monospace;"><a href="{_esc(reset_url)}">{_esc(reset_url)}</a></p>
+            <p style="margin:0;font-size:12px;color:#6B7280;">If you did not request this change, ignore this message — your current password remains secure.</p>
             """
             html = _shell(
-                preheader="Password reset instructions for your IESA account.",
+                ecosystem="public",
+                kicker="SECURITY DESK",
+                headline="Password Reset Request.",
+                preheader="Reset your iesaui password safely.",
                 body_html=body,
+                cta_label="Reset Password",
+                cta_href=reset_url,
             )
 
         elif template == EmailTemplate.ANNOUNCEMENT:
             priority = str(context.get("priority", "normal")).lower()
-            badge = "Announcement"
+            kicker = "DISPATCH · NOTICE"
             if priority in ("urgent", "high"):
-                badge = "Urgent"
+                kicker = "URGENT DISPATCH"
             elif priority in ("important", "warning"):
-                badge = "Important"
+                kicker = "IMPORTANT DISPATCH"
 
-            target_label = _esc(context.get("target_label", "All Students"))
             raw_content = str(context.get("content", ""))
             ann_title = str(context.get("title", "New Announcement"))
+            target_label = _esc(context.get("target_label", "All Students"))
 
-            # Render rich HTML safely with explicit inline email styling
             if "<" in raw_content and ">" in raw_content:
-                # Strip potential script or dangerous elements
                 safe_html = re.sub(r'<(script|iframe|object|embed)[^>]*>.*?</\1>', '', raw_content, flags=re.IGNORECASE | re.DOTALL)
                 safe_html = re.sub(r'on\w+\s*=\s*(["\']).*?\1', '', safe_html, flags=re.IGNORECASE)
                 safe_html = re.sub(r'javascript:', '', safe_html, flags=re.IGNORECASE)
-
-                # Preserve empty paragraphs / line breaks as visible spacer blocks
                 safe_html = re.sub(
                     r'<p(\s*[^>]*)?>\s*(<br\s*/?>)?\s*</p>',
-                    '<p style="margin:0 0 16px 0;line-height:1.7;min-height:18px;">&nbsp;</p>',
+                    '<p style="margin:0 0 14px 0;line-height:1.68;">&nbsp;</p>',
                     safe_html,
-                    flags=re.IGNORECASE
+                    flags=re.IGNORECASE,
                 )
 
-                # Ensure <p> tags have explicit margin and line-height for email clients (Gmail/Outlook strip stylesheet margins)
                 def _email_p_repl(m):
                     attrs = m.group(1) or ""
                     if 'style=' in attrs:
-                        return re.sub(r'style=(["\'])(.*?)\1', r'style=\1margin:0 0 16px 0;line-height:1.7;\2\1', f'<p{attrs}>')
-                    return f'<p style="margin:0 0 16px 0;line-height:1.7;"{attrs}>'
+                        return re.sub(r'style=(["\'])(.*?)\1', r'style=\1margin:0 0 14px 0;line-height:1.68;\2\1', f'<p{attrs}>')
+                    return f'<p style="margin:0 0 14px 0;line-height:1.68;"{attrs}>'
 
                 safe_html = re.sub(r'<p(\s+[^>]*)?>', _email_p_repl, safe_html, flags=re.IGNORECASE)
-
-                # Ensure images are responsive and never overflow
-                def _email_img_repl(m):
-                    attrs = m.group(1) or ""
-                    # Strip any existing style, width, or height attributes that could cause overflow
-                    cleaned = re.sub(r'style\s*=\s*(["\']).*?\1', '', attrs, flags=re.IGNORECASE)
-                    cleaned = re.sub(r'(width|height)\s*=\s*(["\']).*?\2', '', cleaned, flags=re.IGNORECASE)
-                    return f'<img style="max-width:100% !important;height:auto !important;display:block;margin:18px 0;border-radius:8px;"{cleaned}>'
-
-                safe_html = re.sub(r'<img(\s+[^>]*)?>', _email_img_repl, safe_html, flags=re.IGNORECASE)
-
-                # Ensure headings have proper margins and font-weight
-                def _email_h2_repl(m):
-                    attrs = m.group(1) or ""
-                    if 'style=' in attrs:
-                        return f'<h2{attrs}>'
-                    return f'<h2 style="margin:24px 0 10px 0;font-size:18px;font-weight:700;color:#0F172A;line-height:1.35;"{attrs}>'
-
-                def _email_h3_repl(m):
-                    attrs = m.group(1) or ""
-                    if 'style=' in attrs:
-                        return f'<h3{attrs}>'
-                    return f'<h3 style="margin:20px 0 8px 0;font-size:16px;font-weight:600;color:#0F172A;line-height:1.35;"{attrs}>'
-
-                safe_html = re.sub(r'<h2(\s+[^>]*)?>', _email_h2_repl, safe_html, flags=re.IGNORECASE)
-                safe_html = re.sub(r'<h3(\s+[^>]*)?>', _email_h3_repl, safe_html, flags=re.IGNORECASE)
-
-                # Ensure lists have padding and li has spacing
-                safe_html = re.sub(r'<(ul|ol)(\s+[^>]*)?>', r'<\1 style="margin:0 0 16px 0;padding-left:22px;color:#334155;line-height:1.65;"\2>', safe_html, flags=re.IGNORECASE)
-                safe_html = re.sub(r'<li(\s+[^>]*)?>', r'<li style="margin-bottom:6px;line-height:1.65;"\1>', safe_html, flags=re.IGNORECASE)
-                # Ensure blockquotes have subtle border
-                safe_html = re.sub(r'<blockquote(\s+[^>]*)?>', r'<blockquote style="border-left:3px solid #CBD5E1;padding-left:14px;margin:16px 0;font-style:italic;color:#64748B;"\1>', safe_html, flags=re.IGNORECASE)
-                # Ensure horizontal rules are subtle hairline divider
-                safe_html = re.sub(r'<hr(\s+[^>]*)?>', r'<hr style="border:none;border-top:1px solid #E2E8F0;margin:24px 0;"\1>', safe_html, flags=re.IGNORECASE)
-
-                # Ensure links are styled with brand lavender and bold underline in email clients
-                def _email_a_repl(m):
-                    attrs = m.group(1) or ""
-                    cleaned = re.sub(r'color\s*:\s*[^;]+;?', '', attrs, flags=re.IGNORECASE)
-                    if 'style=' in cleaned:
-                        return re.sub(r'style=(["\'])(.*?)\1', r'style=\1color:#9B72CF !important;font-weight:700;text-decoration:underline;\2\1', f'<a{cleaned}>')
-                    return f'<a style="color:#9B72CF !important;font-weight:700;text-decoration:underline;"{attrs}>'
-
-                safe_html = re.sub(r'<a(\s+[^>]*)?>', _email_a_repl, safe_html, flags=re.IGNORECASE)
-
+                safe_html = re.sub(r'<img(\s+[^>]*)?>', r'<img style="max-width:100% !important;height:auto !important;display:block;margin:16px 0;border:2px solid #070707;"\1>', safe_html, flags=re.IGNORECASE)
                 content_html = safe_html
             else:
-                # Format raw text paragraphs into styled HTML paragraphs
                 paragraphs = raw_content.split("\n\n")
-                styled_paras = []
                 url_pattern = re.compile(r'(https?://[^\s<>"]+|(?:www\.)[^\s<>"]+)')
+
                 def _link_repl(match):
                     u = match.group(0)
                     href = u if u.startswith("http") else f"https://{u}"
-                    return f'<a href="{_esc(href)}" target="_blank" rel="noopener noreferrer" style="color:#9B72CF !important;font-weight:700;text-decoration:underline;">{_esc(u)}</a>'
+                    return f'<a href="{_esc(href)}" target="_blank" rel="noopener noreferrer">{_esc(u)}</a>'
 
+                styled_paras = []
                 for p in paragraphs:
                     trimmed = p.strip()
                     if trimmed:
                         escaped = _esc(trimmed).replace(chr(10), "<br>")
-                        linked = url_pattern.sub(_link_repl, escaped)
-                        styled_paras.append(f'<p style="margin:0 0 16px 0;line-height:1.7;color:#334155;">{linked}</p>')
-                    else:
-                        styled_paras.append('<p style="margin:0 0 16px 0;line-height:1.7;min-height:18px;">&nbsp;</p>')
-                content_html = "".join(styled_paras)
+                        styled_paras.append(f'<p style="margin:0 0 14px 0;line-height:1.68;">{url_pattern.sub(_link_repl, escaped)}</p>')
+                content_html = "".join(styled_paras) or "<p>See details inside the portal.</p>"
 
-            # Attachments section
             attachments = context.get("attachments") or []
             attachments_html = ""
             if attachments and isinstance(attachments, list):
@@ -958,55 +1182,227 @@ class EmailService:
                 for att in attachments:
                     att_name = _esc(att.get("name", "Attachment"))
                     att_url = _esc(att.get("url", "#"))
-                    att_size = att.get("size")
-                    size_str = ""
-                    if att_size and isinstance(att_size, (int, float)):
-                        if att_size > 1024 * 1024:
-                            size_str = f" ({att_size / (1024 * 1024):.1f} MB)"
-                        else:
-                            size_str = f" ({max(1, round(att_size / 1024))} KB)"
                     att_items.append(
-                        f"""<a href="{att_url}" class="btn-att" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:4px 8px 4px 0;padding:6px 12px;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:6px;text-decoration:none;color:#0F172A !important;font-size:12px;font-weight:600;">
-                            📎 {att_name}{size_str}
-                        </a>"""
+                        f'<a href="{att_url}" class="btn-att" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 12px;background:#FAFAFA;border:2px solid #070707;text-decoration:none;color:#070707 !important;font-size:12px;font-weight:700;">📎 {att_name}</a>'
                     )
                 if att_items:
-                    attachments_html = f"""
-                    <div style="margin-top:24px;padding-top:16px;border-top:1px solid #E2E8F0;">
-                        <p style="margin:0 0 10px;font-size:11px;letter-spacing:.05em;text-transform:uppercase;font-weight:600;color:#64748B;">Attachments ({len(attachments)})</p>
-                        <div>{''.join(att_items)}</div>
-                    </div>
-                    """
+                    attachments_html = f'<div style="margin-top:20px;padding-top:14px;border-top:2px solid #070707;"><div style="font-family:\'Courier New\',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#6B7280;margin-bottom:8px;">ATTACHMENTS</div>{"".join(att_items)}</div>'
 
-            dashboard_url = _esc(context.get("dashboard_url", _frontend_url("/dashboard/announcements")))
-
-            priority_lower = priority.lower()
-            if priority_lower in ("urgent", "high"):
-                subject = f"[Urgent] {ann_title} — IESA"
-            elif priority_lower in ("important", "warning"):
-                subject = f"[Important] {ann_title} — IESA"
-            else:
-                subject = f"{ann_title} — IESA"
-
+            dashboard_url = str(context.get("dashboard_url") or _frontend_url("/dashboard/announcements"))
+            prefix = "[URGENT] " if priority in ("urgent", "high") else ("[IMPORTANT] " if priority in ("important", "warning") else "")
+            subject = f"{prefix}{ann_title} — iesaui®"
             body = f"""
+            <div style="margin-bottom:14px;font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#6B7280;">AUDIENCE: {target_label}</div>
             {content_html}
             {attachments_html}
-            <div style="margin-top:28px;">
-                <a href="{dashboard_url}" class="btn-cta" style="display:inline-block;background:#0F172A;color:#FFFFFF !important;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Open in Dashboard &rarr;</a>
-            </div>
             """
             html = _shell(
+                ecosystem=str(context.get("ecosystem", "student")),
+                kicker=kicker,
+                headline=ann_title,
                 preheader=ann_title,
                 body_html=body,
+                cta_label="Open Full Notice",
+                cta_href=dashboard_url,
+            )
+
+        elif template == EmailTemplate.MENTORSHIP_UPDATE:
+            eco = str(context.get("ecosystem", "student")).lower()
+            subject = str(context.get("subject") or "Career Chat Update — iesaui®")
+            headline = str(context.get("headline") or "Career Guidance Update")
+            summary_rows = [
+                ("Topic", _esc(context.get("topic", "Career Advice"))),
+                ("From / With", _esc(context.get("peer_name", "UI IPE Member"))),
+                ("Status", _esc(context.get("status_label", "Updated"))),
+                ("Meeting Link", f"<a href=\"{_esc(context.get('meeting_link'))}\">{_esc(context.get('meeting_link'))}</a>" if context.get("meeting_link") else ""),
+            ]
+            note_html = f'<p style="margin:0 0 14px;">{_esc(context.get("note"))}</p>' if context.get("note") else ""
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('recipient_name', 'Member'))}</strong>,</p>
+            {note_html}
+            {_data_box(summary_rows, '#F02B42' if eco == 'alumni' else '#54C1AF')}
+            """
+            html = _shell(
+                ecosystem=eco,
+                kicker=str(context.get("kicker") or "ALUMNI <-> STUDENT BRIDGE"),
+                headline=headline,
+                preheader=headline,
+                body_html=body,
+                cta_label=str(context.get("cta_label") or ("Open Mentorship Studio" if eco == "alumni" else "Open Alumni Bridge")),
+                cta_href=str(context.get("cta_href") or _frontend_url("/alumni/mentorship" if eco == "alumni" else "/dashboard/alumni")),
+            )
+
+        elif template == EmailTemplate.OPPORTUNITY_ALERT:
+            opp_title = str(context.get("title", "New Opportunity"))
+            company = _esc(context.get("company", ""))
+            opp_type = _esc(context.get("opportunity_type", "Opportunity"))
+            location = _esc(context.get("location", ""))
+            work_mode = _esc(context.get("work_mode", ""))
+            deadline = _esc(context.get("deadline", ""))
+            posted_by = _esc(context.get("posted_by", "Verified Alumni"))
+            subject = f"[{context.get('opportunity_type', 'Opening')}] {opp_title} @ {context.get('company', '')} — iesaui®"
+            rows = [
+                ("Role", _esc(opp_title)),
+                ("Organization", company),
+                ("Track", f"{opp_type} · {work_mode}" if work_mode else opp_type),
+                ("Location", location),
+                ("Posted By", posted_by),
+                ("Deadline", deadline),
+            ]
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('student_name', 'Student'))}</strong>, a newly posted alumni opening matches your saved opportunity alert preferences:</p>
+            {_data_box(rows, '#54C1AF')}
+            <p style="margin:0;font-size:13px;color:#4B5563;">Express interest or submit a referral pitch directly inside the Alumni Bridge tab on your Student Hub.</p>
+            """
+            html = _shell(
+                ecosystem="student",
+                kicker="OPPORTUNITY ALERT MATCH",
+                headline=opp_title,
+                preheader=f"{opp_title} at {context.get('company', '')} matches your saved alerts.",
+                body_html=body,
+                cta_label="View Opening & Express Interest",
+                cta_href=str(context.get("cta_href") or _frontend_url("/dashboard/alumni")),
+            )
+
+        elif template == EmailTemplate.BANK_TRANSFER_UPDATE:
+            approved = bool(context.get("approved", False))
+            eco = str(context.get("ecosystem", "student")).lower()
+            amt = context.get("amount", 0)
+            try:
+                amt_text = f"₦{float(amt):,.2f}"
+            except (TypeError, ValueError):
+                amt_text = "₦0.00"
+            payment_title = _esc(context.get("payment_title", "Payment"))
+            session_name = _esc(context.get("session_name") or "")
+            subject = f"Bank Transfer {'Verified' if approved else 'Update'} — {context.get('payment_title', 'IESAUI')}"
+            rows = [
+                ("Item", payment_title),
+                ("Academic Session", session_name),
+                ("Amount", amt_text),
+                ("Reference", f"<span style='font-family:monospace;'>{_esc(context.get('reference', 'N/A'))}</span>"),
+                ("Review", "Approved & Credited" if approved else "Not Approved"),
+            ]
+            if context.get("note"):
+                rows.append(("Reviewer Note", _esc(context.get("note"))))
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">{'Your submitted bank transfer has been reviewed and approved.' if approved else 'Your bank transfer claim could not be verified. Please review the reviewer note below and resubmit if necessary.'}</p>
+            {_data_box(rows, '#54C1AF' if approved else '#F02B42')}
+            """
+            html = _shell(
+                ecosystem=eco,
+                kicker="TRANSFER CONFIRMED" if approved else "TRANSFER REVIEWED",
+                headline="Bank Transfer Approved." if approved else "Action Needed on Transfer.",
+                preheader=subject,
+                body_html=body,
+                cta_label="Open Support Ledger" if eco == "alumni" else "Open Payments",
+                cta_href=_frontend_url("/alumni/dashboard#support" if eco == "alumni" else "/dashboard/payments"),
+            )
+
+        elif template == EmailTemplate.PAYMENT_REMINDER:
+            subject = str(context.get("subject") or f"Payment Reminder — {context.get('payment_title', 'IESAUI')}")
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Student'))}</strong>,</p>
+            <p style="margin:0 0 18px;">{_esc(context.get('message', 'A class or chapter payment awaits your attention.'))}</p>
+            """
+            html = _shell(
+                ecosystem="student",
+                kicker="CLASS TREASURY REMINDER",
+                headline=str(context.get("payment_title") or "Payment Reminder"),
+                preheader=subject,
+                body_html=body,
+                cta_label="Open Student Payments",
+                cta_href=str(context.get("cta_href") or _frontend_url("/dashboard/payments")),
+            )
+
+        elif template == EmailTemplate.STUDY_GROUP_INVITE:
+            group_name = str(context.get("group_name") or "Study Group")
+            join_instruction = str(context.get("join_instruction") or "join")
+            invite_url = str(context.get("invite_url") or _frontend_url("/dashboard/growth/study-groups"))
+            subject = f"Study Group Invite: {group_name} — iesaui®"
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Student'))}</strong>,</p>
+            <p style="margin:0 0 18px;">You have been invited to {_esc(join_instruction)} the study group <strong>{_esc(group_name)}</strong> on the iesaui® Student Hub.</p>
+            """
+            html = _shell(
+                ecosystem="student",
+                kicker="PEER STUDY INVITE",
+                headline=group_name,
+                preheader=subject,
+                body_html=body,
+                cta_label="Accept & Open Study Group",
+                cta_href=invite_url,
+            )
+
+        elif template == EmailTemplate.EVENT_REGISTRATION:
+            event_title = str(context.get("event_title") or "IESA Event")
+            subject = f"Registration Confirmed: {event_title} — iesaui®"
+            rows = [
+                ("Event", _esc(event_title)),
+                ("Date", _esc(context.get("event_date", ""))),
+                ("Venue", _esc(context.get("event_location", ""))),
+                ("Reference", f"<span style='font-family:monospace;'>{_esc(context.get('reference', ''))}</span>"),
+            ]
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Member'))}</strong>,</p>
+            <p style="margin:0 0 18px;">Your spot for <strong>{_esc(event_title)}</strong> is confirmed. Keep your event pass handy for check-in at the door.</p>
+            {_data_box(rows, '#3EA898')}
+            """
+            html = _shell(
+                ecosystem=str(context.get("ecosystem", "student")),
+                kicker="EVENT CONFIRMED",
+                headline=event_title,
+                preheader=subject,
+                body_html=body,
+                cta_label="View Events & Pass",
+                cta_href=str(context.get("cta_href") or _frontend_url("/dashboard/events")),
+            )
+
+        elif template == EmailTemplate.ALUMNI_VERIFICATION:
+            verified = bool(context.get("verified", True))
+            subject = f"Alumni Profile {'Verified' if verified else 'Update'} — iesaui®"
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Graduate'))}</strong>,</p>
+            <p style="margin:0 0 18px;">{'Your UI IPE Alumni profile has been verified. You now have full access to the graduate directory, mentorship studio, and opportunity board.' if verified else 'Your UI IPE Alumni verification request needs attention. Please review your profile details and resubmit.'}</p>
+            {_data_box([("Status", "Verified Graduate" if verified else "Needs Update"), ("Note", _esc(context.get("note", "")))], '#84CC3D' if verified else '#F02B42')}
+            """
+            html = _shell(
+                ecosystem="alumni",
+                kicker="ALUMNI VERIFICATION",
+                headline="You're Verified." if verified else "Profile Needs Review.",
+                preheader=subject,
+                body_html=body,
+                cta_label="Open Alumni Portal",
+                cta_href=_frontend_url("/alumni/dashboard"),
+            )
+
+        elif template == EmailTemplate.TICKET_DISPATCH:
+            event_title = str(context.get("event_title") or "Event Pass")
+            subject = str(context.get("subject") or f"Your Pass: {event_title} — iesaui®")
+            body = f"""
+            <p style="margin:0 0 16px;">Hello <strong>{_esc(context.get('name', 'Student'))}</strong>,</p>
+            <p style="margin:0 0 18px;">Your digital QR pass for <strong>{_esc(event_title)}</strong> is attached to this email as an image. Keep it ready at the entrance check-in desk.</p>
+            """
+            html = _shell(
+                ecosystem="student",
+                kicker="DIGITAL EVENT PASS",
+                headline=event_title,
+                preheader=subject,
+                body_html=body,
+                cta_label="Open My Ticket Wallet",
+                cta_href=_frontend_url("/dashboard/ticket"),
             )
 
         else:
-            subject = "IESA Notification"
+            subject = "Notice — iesaui®"
             html = _shell(
-                preheader="You have a new notification from IESA.",
-                body_html="<p style='margin:0;font-size:15px;line-height:1.65;color:#334155;'>You have a new notification from IESA.</p>",
+                ecosystem=str(context.get("ecosystem", "public")),
+                kicker="DISPATCH",
+                headline="Platform Notification",
+                preheader="You have a new notification from iesaui.",
+                body_html="<p style='margin:0;'>You have a new update inside your iesaui® portal.</p>",
             )
-        
+
         return subject, html
 
 
@@ -1035,9 +1431,10 @@ async def send_payment_receipt(
     student_level: str = "N/A",
     transaction_id: str = None,
     student_matric: str = None,
-    channel: str = "Online Payment"
+    channel: str = "Online Payment",
+    session_name: str | None = None,
 ):
-    """Send a payment receipt email with PDF attachment"""
+    """Send a payment receipt email with Swiss-Brutalist PDF attachment"""
     from datetime import datetime
     from ..utils.receipt_generator import ReceiptGenerator
     
@@ -1058,7 +1455,8 @@ async def send_payment_receipt(
             paid_at=datetime.now(),
             channel=channel,
             payment_type=payment_title,
-            student_matric=student_matric
+            student_matric=student_matric,
+            session_name=session_name,
         )
     except Exception as e:
         logger.error(f"Failed to generate PDF receipt: {e}")
@@ -1070,10 +1468,13 @@ async def send_payment_receipt(
         "payment_title": payment_title,
         "amount": amount,
         "reference": reference,
-        "date": date
+        "date": date,
+        "session_name": session_name,
     }
     
     # Render template
+    eco = context.get("ecosystem") or ("alumni" if str(student_level).lower() == "alumni" else "student")
+    context["ecosystem"] = eco
     subject, html = service._render_template(EmailTemplate.PAYMENT_RECEIPT, context)
     
     # Prepare attachments
@@ -1098,8 +1499,12 @@ async def send_welcome_email(
     student_level: str | None = None,
     matric_number: str | None = None,
     department: str | None = None,
+    ecosystem: str | None = None,
+    graduation_year: int | None = None,
+    current_role: str | None = None,
+    current_company: str | None = None,
 ):
-    """Send a welcome email to new users"""
+    """Send a welcome email tailored to the Student or Alumni ecosystem."""
     service = get_email_service()
     return await service.send_template_email(
         to=to,
@@ -1110,20 +1515,94 @@ async def send_welcome_email(
             "student_level": student_level,
             "matric_number": matric_number,
             "department": department,
+            "ecosystem": ecosystem,
+            "graduation_year": graduation_year,
+            "current_role": current_role,
+            "current_company": current_company,
         }
     )
 
 
-async def send_verification_email(to: str, name: str, verification_url: str):
-    """Send email verification link to new users"""
+async def send_verification_email(
+    to: str,
+    name: str,
+    verification_url: str,
+    ecosystem: str = "student",
+    is_secondary: bool = False,
+):
+    """Send email verification link to new or returning users."""
     service = get_email_service()
     return await service.send_template_email(
         to=to,
         template=EmailTemplate.EMAIL_VERIFICATION,
         context={
             "name": name,
-            "verification_url": verification_url
+            "verification_url": verification_url,
+            "ecosystem": ecosystem,
+            "is_secondary": is_secondary,
         }
+    )
+
+
+async def send_mentorship_update_email(
+    to: str,
+    recipient_name: str,
+    peer_name: str,
+    topic: str,
+    status_label: str,
+    headline: str,
+    subject: str,
+    ecosystem: str = "student",
+    note: str | None = None,
+    meeting_link: str | None = None,
+    cta_href: str | None = None,
+):
+    """Send styled mentorship request/acceptance/meeting-link email."""
+    service = get_email_service()
+    return await service.send_template_email(
+        to=to,
+        template=EmailTemplate.MENTORSHIP_UPDATE,
+        context={
+            "recipient_name": recipient_name,
+            "peer_name": peer_name,
+            "topic": topic,
+            "status_label": status_label,
+            "headline": headline,
+            "subject": subject,
+            "ecosystem": ecosystem,
+            "note": note,
+            "meeting_link": meeting_link,
+            "cta_href": cta_href,
+        },
+    )
+
+
+async def send_opportunity_alert_email(
+    to: str,
+    student_name: str,
+    title: str,
+    company: str,
+    opportunity_type: str,
+    location: str,
+    work_mode: str = "",
+    posted_by: str = "Verified Alumni",
+    deadline: str = "",
+):
+    """Send opportunity match alert email to subscribed students."""
+    service = get_email_service()
+    return await service.send_template_email(
+        to=to,
+        template=EmailTemplate.OPPORTUNITY_ALERT,
+        context={
+            "student_name": student_name,
+            "title": title,
+            "company": company,
+            "opportunity_type": opportunity_type,
+            "location": location,
+            "work_mode": work_mode,
+            "posted_by": posted_by,
+            "deadline": deadline,
+        },
     )
 
 
@@ -1161,62 +1640,42 @@ async def send_birthday_email(
     role_appreciation: str | None = None,
     due_reminder: str | None = None,
     dashboard_url: str | None = None,
+    ecosystem: str = "student",
 ):
-    """Send a specialized birthday celebrant email."""
+    """Send a bold ecosystem-styled birthday celebrant email."""
     service = get_email_service()
-    resolved_dashboard_url = dashboard_url or _frontend_url("/dashboard")
+    resolved_dashboard_url = dashboard_url or _frontend_url("/alumni/dashboard" if ecosystem == "alumni" else "/dashboard")
 
-    subject = f"Happy Birthday, {name}! — IESA"
-
-    role_html = ""
+    extra_blocks = ""
     if role_appreciation:
-        role_html = f"""
-        <div style="margin:20px 0;padding:14px 16px;background:#F8FAFC;border-left:3px solid #0F172A;font-size:14px;line-height:1.6;color:#334155;">
-            <strong>We appreciate your service:</strong> {escape(role_appreciation)}
-        </div>
-        """
-
-    due_html = ""
+        extra_blocks += f"""
+        <div style="margin:16px 0;padding:14px 18px;background:#FAFAFA;border:2px solid #070707;border-left:5px solid #54C1AF;font-size:14px;">
+          <strong>With Appreciation:</strong> {escape(role_appreciation)}
+        </div>"""
     if due_reminder:
-        due_html = f"""
-        <div style="margin:20px 0;padding:14px 16px;background:#FFFBEB;border-left:3px solid #D97706;font-size:14px;line-height:1.6;color:#92400E;">
-            <strong>Friendly reminder:</strong> {escape(due_reminder)}
-        </div>
-        """
+        extra_blocks += f"""
+        <div style="margin:16px 0;padding:14px 18px;background:#FFFBEB;border:2px solid #070707;border-left:5px solid #F02B42;font-size:14px;">
+          <strong>Quick Reminder:</strong> {escape(due_reminder)}
+        </div>"""
 
-    html = f"""<!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <meta name="viewport" content="width=device-width, initial-scale=1.0">
-        <style>
-            body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-            img {{ max-width: 100% !important; height: auto !important; display: block; }}
-            a {{ color: #0F172A; }}
-        </style>
-    </head>
-    <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-        <div style="max-width:580px;margin:0 auto;text-align:left;">
-            <p style="margin:0 0 16px;font-size:16px;line-height:1.65;color:#334155;">Happy Birthday, {escape(name)}! 🎂 Wishing you joy, growth, and memorable milestones on your special day.</p>
-            <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">The entire Industrial Engineering Students&apos; Association community celebrates you and wishes you a wonderful and fulfilling year ahead.</p>
-
-            {role_html}
-            {due_html}
-
-            <div style="margin-top:24px;">
-                <a href="{escape(resolved_dashboard_url)}" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Open IESA Dashboard &rarr;</a>
-            </div>
-
-            <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                    Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                    Department of Industrial &amp; Production Engineering
-                </p>
-            </div>
-        </div>
-    </body>
-    </html>
+    body_html = f"""
+    <div style="margin:0 0 22px;padding:22px 24px;background:#070707;color:#FFFFFF;border:2px solid #070707;border-left:6px solid #E0B434;">
+      <div style="font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:#E0B434;margin-bottom:6px;">ON THIS DAY</div>
+      <div style="font-size:28px;font-weight:900;letter-spacing:-0.03em;color:#FFFFFF;line-height:1.12;">Happy Birthday, {escape(name)}.</div>
+    </div>
+    <p style="margin:0 0 16px;">The entire Industrial &amp; Production Engineering community at the University of Ibadan celebrates you today &mdash; wishing you great health, steady wins, and a memorable year ahead.</p>
+    {extra_blocks}
     """
+    subject = f"Happy Birthday, {name}! — iesaui®"
+    html = service.render_custom_email(
+        ecosystem=ecosystem,
+        kicker="CELEBRATING TODAY",
+        headline=f"Happy Birthday, {name}.",
+        preheader=f"Warm birthday wishes from iesaui®.",
+        body_html=body_html,
+        cta_label="Open Your Portal",
+        cta_href=resolved_dashboard_url,
+    )
 
     return await service.send_email(to=to, subject=subject, html_content=html)
 
@@ -1259,10 +1718,11 @@ async def send_onboarding_reminder_email(
     to: str,
     name: str,
     dashboard_url: str | None = None,
+    ecosystem: str = "student",
 ):
     """Send reminder email to users who have not completed onboarding."""
     service = get_email_service()
-    resolved_dashboard_url = dashboard_url or _frontend_url("/dashboard")
+    resolved_dashboard_url = dashboard_url or _frontend_url("/alumni/dashboard" if ecosystem == "alumni" else "/dashboard")
 
     return await service.send_template_email(
         to=to,
@@ -1270,6 +1730,7 @@ async def send_onboarding_reminder_email(
         context={
             "name": name,
             "dashboard_url": resolved_dashboard_url,
+            "ecosystem": ecosystem,
         }
     )
 

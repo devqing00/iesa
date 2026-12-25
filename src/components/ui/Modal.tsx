@@ -2,7 +2,7 @@
 
 import React, { useEffect, useLayoutEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Button } from './Button';
+import { GearSpinner } from './GearSpinner';
 
 export interface ModalProps {
   isOpen: boolean;
@@ -40,8 +40,6 @@ export function Modal({
   const modalRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
 
-  // Keep stable refs for onClose and closeOnEscape so handleKeyDown never
-  // changes identity between renders, preventing focus-loss on every keystroke.
   const onCloseRef = useRef(onClose);
   const closeOnEscapeRef = useRef(closeOnEscape);
   useLayoutEffect(() => {
@@ -55,7 +53,6 @@ export function Modal({
     }
   }, [isOpen]);
 
-  // Stable callback — deps array is empty because we read values through refs.
   const handleKeyDown = useCallback((e: KeyboardEvent) => {
     if (closeOnEscapeRef.current && e.key === 'Escape') {
       onCloseRef.current();
@@ -66,7 +63,9 @@ export function Modal({
     if (isOpen) {
       document.addEventListener('keydown', handleKeyDown);
       document.body.style.overflow = 'hidden';
-      setTimeout(() => { modalRef.current?.focus(); }, 0);
+      setTimeout(() => {
+        modalRef.current?.focus();
+      }, 0);
     }
     return () => {
       document.removeEventListener('keydown', handleKeyDown);
@@ -91,7 +90,7 @@ export function Modal({
       onClick={handleOverlayClick}
       role="presentation"
     >
-      <div className="absolute inset-0 bg-navy/60 backdrop-blur-sm animate-fade-in" />
+      <div className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
       <div
         ref={modalRef}
         role="dialog"
@@ -99,43 +98,59 @@ export function Modal({
         aria-labelledby={title ? 'modal-title' : undefined}
         aria-describedby={description ? 'modal-description' : undefined}
         tabIndex={-1}
-        className={`
-          relative w-full ${sizeStyles[size]}
-          bg-snow border-[3px] border-navy rounded-3xl
-          max-h-[calc(100vh-2rem)] sm:max-h-[85vh]
-          overflow-hidden
-          flex flex-col
-          animate-scale-in shadow-[3px_3px_0_0_#000]
-        `}
+        className={`relative w-full ${sizeStyles[size]} nd-depth nd-modal-in bg-white text-[#070707] max-h-[calc(100vh-2rem)] sm:max-h-[85vh] overflow-hidden flex flex-col focus:outline-none`}
+        style={{ borderRadius: 0 }}
       >
+        {/* Top crimson architectural hairline */}
+        <div aria-hidden="true" className="h-[3px] w-full bg-[#F02B42] shrink-0" />
+
         {(title || showCloseButton) && (
-          <div className="flex items-start justify-between p-6 border-b-[3px] border-navy">
-            <div className="flex-1 pr-4">
+          <div className="flex items-start justify-between gap-4 px-6 py-5 border-b border-black/15">
+            <div className="flex-1 min-w-0">
               {title && (
-                <h2 id="modal-title" className="font-display text-xl text-navy">{title}</h2>
+                <h2
+                  id="modal-title"
+                  className="font-display text-xl font-bold tracking-[-0.03em] text-[#070707]"
+                >
+                  {title}
+                </h2>
               )}
               {description && (
-                <p id="modal-description" className="mt-1 text-sm text-navy/60">{description}</p>
+                <p id="modal-description" className="mt-1 text-xs text-black/60 leading-relaxed">
+                  {description}
+                </p>
               )}
             </div>
             {showCloseButton && (
               <button
+                type="button"
                 onClick={onClose}
-                className="p-1.5 rounded-xl hover:bg-cloud text-slate hover:text-navy border-[2px] border-transparent hover:border-navy transition-all"
+                data-cursor="button"
+                className="shrink-0 inline-flex h-8 w-8 items-center justify-center border border-black/20 bg-[#FAFAFA] text-black/65 hover:border-[#070707] hover:bg-[#070707] hover:text-white transition-colors"
                 aria-label="Close modal"
+                style={{ borderRadius: 0 }}
               >
-                <svg aria-hidden="true" className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5}>
-                  <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+                <svg
+                  aria-hidden="true"
+                  className="w-4 h-4"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                >
+                  <path strokeLinecap="square" strokeLinejoin="miter" d="M6 18L18 6M6 6l12 12" />
                 </svg>
               </button>
             )}
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto p-6">{children}</div>
+        <div className="flex-1 overflow-y-auto px-6 py-5 text-sm text-black/75 leading-relaxed">
+          {children}
+        </div>
 
         {footer && (
-          <div className="p-6 border-t-[3px] border-navy flex items-center justify-end gap-3">
+          <div className="px-6 pt-4 pb-6 border-t border-black/10 bg-[#FAFAFA] flex items-center justify-end gap-3">
             {footer}
           </div>
         )}
@@ -173,7 +188,10 @@ export function ConfirmModal({
   variant = 'default',
   isLoading = false,
 }: ConfirmModalProps) {
-  const buttonVariant = variant === 'danger' ? 'coral' : 'primary';
+  const confirmClass =
+    variant === 'danger' || variant === 'warning'
+      ? 'nd-tactile nd-tactile-crimson'
+      : 'nd-tactile nd-tactile-dark';
 
   return (
     <Modal
@@ -183,16 +201,29 @@ export function ConfirmModal({
       size="sm"
       footer={
         <>
-          <Button variant="ghost" onClick={onClose} disabled={isLoading}>
+          <button
+            type="button"
+            onClick={onClose}
+            disabled={isLoading}
+            data-cursor="button"
+            className="nd-tactile nd-tactile-light px-4 py-2.5 text-xs font-bold"
+          >
             {cancelLabel}
-          </Button>
-          <Button variant={buttonVariant} onClick={onConfirm} isLoading={isLoading}>
-            {confirmLabel}
-          </Button>
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            disabled={isLoading}
+            data-cursor="button"
+            className={`${confirmClass} inline-flex items-center gap-2 px-5 py-2.5 text-xs font-bold`}
+          >
+            {isLoading && <GearSpinner size={14} />}
+            <span>{isLoading ? 'Please wait...' : confirmLabel}</span>
+          </button>
         </>
       }
     >
-      <p className="text-navy/60">{message}</p>
+      <p className="text-sm text-black/70 leading-relaxed">{message}</p>
     </Modal>
   );
 }

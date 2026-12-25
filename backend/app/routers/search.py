@@ -91,7 +91,7 @@ async def global_search(
                     "startDate": doc.get("startDate"),
                     "location": doc.get("location"),
                     "type": "event",
-                    "link": f"/dashboard/events/{doc['_id']}",
+                    "link": f"/dashboard/events?highlight={doc['_id']}",
                 })
             results["events"] = items
         except Exception as e:
@@ -117,7 +117,7 @@ async def global_search(
                     "category": doc.get("category"),
                     "tags": doc.get("tags", []),
                     "type": "resource",
-                    "link": f"/dashboard/library?highlight={doc['_id']}",
+                    "link": f"/dashboard/resources?highlight={doc['_id']}",
                 })
             results["resources"] = items
         except Exception as e:

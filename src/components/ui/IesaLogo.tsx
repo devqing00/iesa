@@ -31,7 +31,7 @@ export function IesaTextLogo({ className = "" }: { className?: string }) {
     <div className={`flex items-center gap-2 ${className}`}>
       <IesaLogo size={40} />
       <div>
-        <div className="font-display font-black text-xl text-navy leading-none">IESA</div>
+        <div className="font-display font-black text-xl text-navy leading-none">IESAUI</div>
         <div className="text-[8px] text-navy/60 uppercase tracking-wider font-bold leading-none mt-0.5">
           Industrial Engineering
         </div>

@@ -1,71 +1,96 @@
 "use client";
 
-import { QRCodeSVG } from 'qrcode.react';
+import { QRCodeSVG } from "qrcode.react";
+import { X } from "lucide-react";
 
 interface EventTicketModalProps {
   isOpen: boolean;
   onClose: () => void;
-  event: any;
+  event: {
+    id?: string;
+    _id?: string;
+    title?: string;
+    date?: string;
+    time?: string;
+    location?: string;
+  } | null;
   userId: string;
+  reference?: string;
 }
 
-export function EventTicketModal({ isOpen, onClose, event, userId }: EventTicketModalProps) {
+export function EventTicketModal({ isOpen, onClose, event, userId, reference }: EventTicketModalProps) {
   if (!isOpen) return null;
+
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : (process.env.NEXT_PUBLIC_SITE_URL || "https://iesaui.org").replace(/\/$/, "");
+  const eventId = event?.id || event?._id || "";
+  const qrUrl = reference
+    ? `${origin}/dashboard/receipt?ref=${encodeURIComponent(reference)}`
+    : eventId
+      ? `${origin}/dashboard/ticket?event=${encodeURIComponent(eventId)}`
+      : `${origin}/dashboard/events`;
+  void userId;
 
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-navy/60 backdrop-blur-sm" onClick={onClose} />
-      
-      <div className="relative bg-snow rounded-3xl w-full max-w-sm overflow-hidden shadow-[8px_8px_0_0_#000] border-[4px] border-navy flex flex-col items-center">
-        {/* Header */}
-        <div className="bg-navy w-full text-snow p-6 text-center border-b-[4px] border-navy relative">
-          <button 
+      <div className="absolute inset-0 bg-[#070707]/80 backdrop-blur-xs" onClick={onClose} />
+
+      <div className="relative bg-white w-full max-w-sm border-2 border-[#070707] shadow-[6px_6px_0_0_#070707] overflow-hidden">
+        {/* Top crimson bar */}
+        <div className="h-1.5 bg-[#F02B42]" />
+
+        {/* Obsidian Header */}
+        <div className="bg-[#070707] text-white px-6 py-6 relative">
+          <button
+            type="button"
             onClick={onClose}
-            className="absolute top-4 right-4 p-2 bg-snow/10 hover:bg-snow/20 rounded-full transition-colors"
+            aria-label="Close ticket"
+            className="absolute top-4 right-4 h-8 w-8 border border-white/25 hover:border-white flex items-center justify-center text-white/75 hover:text-white transition-colors cursor-pointer"
           >
-            <svg className="w-5 h-5 text-snow" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <X className="h-4 w-4" />
           </button>
-          
-          <div className="w-12 h-12 bg-lime border-[3px] border-navy rounded-2xl flex items-center justify-center mx-auto mb-3 shadow-[2px_2px_0_0_#000]">
-            <svg className="w-6 h-6 text-navy" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
-            </svg>
-          </div>
-          <h3 className="font-display font-black text-2xl uppercase tracking-wider">{event?.title}</h3>
-          <p className="text-lime text-sm font-bold mt-1">Official Ticket</p>
+
+          <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#84CC3D] mb-2">
+            iesaui® · Event Pass
+          </p>
+          <h3 className="font-display font-bold text-2xl tracking-[-0.03em] leading-tight pr-8">
+            {event?.title || "Event Pass"}
+          </h3>
         </div>
-        
+
         {/* Body */}
-        <div className="p-8 w-full flex flex-col items-center bg-[url('/assets/images/noise.png')]">
-          <div className="bg-white p-4 border-[4px] border-navy rounded-2xl shadow-[4px_4px_0_0_#000] mb-6">
-            <QRCodeSVG 
-              value={userId} 
-              size={200}
-              level="H"
-              fgColor="#031F3F" // navy
-              bgColor="#ffffff"
-            />
+        <div className="relative p-7 flex flex-col items-center space-y-5 bg-white overflow-hidden">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/assets/images/logo.svg"
+            alt=""
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-52 h-52 opacity-[0.045]"
+          />
+          <div className="relative z-10 bg-white p-3.5 border-2 border-[#070707]">
+            <QRCodeSVG value={qrUrl} size={190} level="H" fgColor="#070707" bgColor="#FFFFFF" />
           </div>
-          
-          <div className="text-center space-y-1">
-            <p className="text-xs font-bold uppercase tracking-[0.1em] text-slate">Admit One</p>
-            <p className="text-body font-bold text-lg text-navy line-clamp-1">{event?.title}</p>
-            <p className="text-sm text-navy/70">
-              {event?.date ? new Date(event.date).toLocaleDateString() : ''} 
-              {event?.time ? ` • ${event.time}` : ''}
+
+          <div className="relative z-10 text-center space-y-1">
+            <span className="inline-block px-2.5 py-0.5 bg-[#070707] text-[#84CC3D] font-mono text-[9.5px] font-bold uppercase tracking-[0.14em]">
+              Admit One
+            </span>
+            <p className="font-display font-bold text-base text-[#070707] line-clamp-1 pt-1">
+              {event?.title}
+            </p>
+            <p className="font-mono text-[11px] text-black/55">
+              {event?.date ? new Date(event.date).toLocaleDateString("en-NG") : ""}
+              {event?.time ? ` · ${event.time}` : ""}
             </p>
           </div>
         </div>
-        
-        {/* Footer / Tear-off line */}
-        <div className="w-full relative border-t-[3px] border-dashed border-navy/30 bg-cloud/50 p-6 flex flex-col items-center justify-center">
-          <div className="absolute top-[-10px] left-[-10px] w-5 h-5 bg-navy/60 rounded-full" />
-          <div className="absolute top-[-10px] right-[-10px] w-5 h-5 bg-navy/60 rounded-full" />
-          
-          <p className="text-xs text-navy/60 font-medium text-center">
-            Present this QR code at the entrance for scanning. Do not share this ticket.
+
+        {/* Dashed tear-off footer */}
+        <div className="border-t-2 border-dashed border-[#070707] bg-[#F2F2F2] px-6 py-4 text-center">
+          <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-black/60 leading-relaxed">
+            Present this code at the entrance for check-in. Do not share this pass.
           </p>
         </div>
       </div>

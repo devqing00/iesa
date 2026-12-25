@@ -10,6 +10,7 @@ Provides:
 """
 
 import logging
+import time
 from fastapi import HTTPException, Security, status, Depends
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from typing import List
@@ -19,6 +20,75 @@ from app.core.auth import verify_firebase_token
 
 security = HTTPBearer()
 logger = logging.getLogger("iesa_backend")
+
+_USER_AUTH_CACHE_TTL = 15.0  # seconds
+_USER_AUTH_CACHE_MAX = 512
+_user_auth_cache: dict[str, tuple[float, dict]] = {}
+
+
+def invalidate_user_auth_cache(firebase_uid: str | None = None) -> None:
+    """Evict cached auth user doc(s) after role/active status/profile updates."""
+    if firebase_uid:
+        _user_auth_cache.pop(firebase_uid, None)
+    else:
+        _user_auth_cache.clear()
+
+
+def _prune_user_auth_cache(now_mono: float) -> None:
+    expired = [k for k, (exp, _) in _user_auth_cache.items() if now_mono >= exp]
+    for k in expired:
+        _user_auth_cache.pop(k, None)
+    if len(_user_auth_cache) >= _USER_AUTH_CACHE_MAX:
+        by_exp = sorted(_user_auth_cache.items(), key=lambda kv: kv[1][0])
+        for k, _ in by_exp[: max(1, len(_user_auth_cache) - _USER_AUTH_CACHE_MAX + 1)]:
+            _user_auth_cache.pop(k, None)
+
+
+async def _fetch_user_by_firebase_uid(firebase_uid: str, decoded: dict) -> dict:
+    """Fetch full user doc (excluding passwordHash) once with a short 15s TTL cache."""
+    now_mono = time.monotonic()
+    cached = _user_auth_cache.get(firebase_uid)
+    if cached is not None:
+        exp_mono, user_doc = cached
+        if now_mono < exp_mono:
+            return dict(user_doc)
+        _user_auth_cache.pop(firebase_uid, None)
+
+    from app.db import get_database
+    db = get_database()
+    user = await db["users"].find_one(
+        {"firebaseUid": firebase_uid},
+        {"passwordHash": 0},
+    )
+    if not user:
+        return {}
+
+    # Sync emailVerified and authProvider from Firebase token if there's a mismatch
+    firebase_email_verified = decoded.get("email_verified", False)
+    firebase_provider = decoded.get("firebase", {}).get("sign_in_provider")
+
+    update_fields = {}
+    if firebase_email_verified and not user.get("emailVerified"):
+        update_fields["emailVerified"] = True
+        user["emailVerified"] = True
+
+    if firebase_provider and user.get("authProvider") != firebase_provider:
+        update_fields["authProvider"] = firebase_provider
+        user["authProvider"] = firebase_provider
+
+    if update_fields:
+        from datetime import datetime, timezone
+        update_fields["updatedAt"] = datetime.now(timezone.utc)
+        await db["users"].update_one(
+            {"_id": user["_id"]},
+            {"$set": update_fields},
+        )
+
+    user["_id"] = str(user["_id"])
+    if len(_user_auth_cache) >= _USER_AUTH_CACHE_MAX:
+        _prune_user_auth_cache(now_mono)
+    _user_auth_cache[firebase_uid] = (now_mono + _USER_AUTH_CACHE_TTL, dict(user))
+    return dict(user)
 
 
 async def verify_token(credentials: HTTPAuthorizationCredentials = Security(security)) -> dict:
@@ -55,13 +125,7 @@ async def verify_token(credentials: HTTPAuthorizationCredentials = Security(secu
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    # Map Firebase UID → MongoDB user
-    from app.db import get_database
-    db = get_database()
-    user = await db["users"].find_one(
-        {"firebaseUid": firebase_uid},
-        {"_id": 1, "role": 1, "email": 1, "isActive": 1, "emailVerified": 1, "authProvider": 1},
-    )
+    user = await _fetch_user_by_firebase_uid(firebase_uid, decoded)
 
     if not user:
         raise HTTPException(
@@ -76,31 +140,13 @@ async def verify_token(credentials: HTTPAuthorizationCredentials = Security(secu
             detail="Your account has been deactivated. Please contact an administrator.",
         )
 
-    # Sync emailVerified and authProvider from Firebase token if there's a mismatch
-    firebase_email_verified = decoded.get("email_verified", False)
-    firebase_provider = decoded.get("firebase", {}).get("sign_in_provider")
-    
-    update_fields = {}
-    if firebase_email_verified and not user.get("emailVerified"):
-        update_fields["emailVerified"] = True
-        
-    if firebase_provider and user.get("authProvider") != firebase_provider:
-        update_fields["authProvider"] = firebase_provider
-        
-    if update_fields:
-        from datetime import datetime, timezone
-        update_fields["updatedAt"] = datetime.now(timezone.utc)
-        await db["users"].update_one(
-            {"_id": user["_id"]},
-            {"$set": update_fields}
-        )
-
     return {
         "sub": str(user["_id"]),
         "email": user.get("email", email),
         "role": user.get("role", "student"),
         "type": "access",
         "firebase_uid": firebase_uid,
+        "_cached_user": user,
     }
 
 
@@ -126,12 +172,7 @@ async def verify_firebase_id_token_raw(token: str) -> dict:
             detail="Invalid token: missing Firebase UID",
         )
 
-    from app.db import get_database
-    db = get_database()
-    user = await db["users"].find_one(
-        {"firebaseUid": firebase_uid},
-        {"_id": 1, "role": 1, "email": 1, "isActive": 1, "emailVerified": 1, "authProvider": 1},
-    )
+    user = await _fetch_user_by_firebase_uid(firebase_uid, decoded)
     if not user:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -142,25 +183,6 @@ async def verify_firebase_id_token_raw(token: str) -> dict:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Your account has been deactivated.",
-        )
-
-    # Sync emailVerified and authProvider from Firebase token if there's a mismatch
-    firebase_email_verified = decoded.get("email_verified", False)
-    firebase_provider = decoded.get("firebase", {}).get("sign_in_provider")
-    
-    update_fields = {}
-    if firebase_email_verified and not user.get("emailVerified"):
-        update_fields["emailVerified"] = True
-        
-    if firebase_provider and user.get("authProvider") != firebase_provider:
-        update_fields["authProvider"] = firebase_provider
-        
-    if update_fields:
-        from datetime import datetime, timezone
-        update_fields["updatedAt"] = datetime.now(timezone.utc)
-        await db["users"].update_one(
-            {"_id": user["_id"]},
-            {"$set": update_fields}
         )
 
     return {
@@ -175,9 +197,15 @@ async def verify_firebase_id_token_raw(token: str) -> dict:
 async def get_current_user(token_data: dict = Depends(verify_token)) -> dict:
     """
     Get current user with profile data from MongoDB.
-    Looks up user by _id (from token `sub` claim).
-    Returns enriched user object with role and permissions.
+    Reuses the user doc fetched in verify_token (eliminates duplicate find_one).
     """
+    cached_user = token_data.get("_cached_user")
+    if isinstance(cached_user, dict) and cached_user.get("_id"):
+        user = dict(cached_user)
+        clean_token_data = {k: v for k, v in token_data.items() if k != "_cached_user"}
+        user["tokenData"] = clean_token_data
+        return user
+
     from app.db import get_database
 
     db = get_database()
@@ -190,7 +218,6 @@ async def get_current_user(token_data: dict = Depends(verify_token)) -> dict:
             detail="Invalid token: missing or invalid user ID",
         )
 
-    # Find user by MongoDB _id (exclude passwordHash — never needed downstream)
     user = await users.find_one(
         {"_id": ObjectId(user_id)},
         {"passwordHash": 0}
@@ -202,12 +229,8 @@ async def get_current_user(token_data: dict = Depends(verify_token)) -> dict:
             detail="User profile not found. Please complete your profile setup."
         )
 
-    # Convert ObjectId to string
     user["_id"] = str(user["_id"])
-
-    # Add token data for downstream compatibility
-    user["tokenData"] = token_data
-
+    user["tokenData"] = {k: v for k, v in token_data.items() if k != "_cached_user"}
     return user
 
 

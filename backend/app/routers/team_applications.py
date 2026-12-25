@@ -166,11 +166,12 @@ async def _notify_reviewers_bg(unit: str, session_id: str, student_name: str, ap
             unit_label = TEAM_LABELS.get(unit, unit)
             await create_bulk_notifications(
                 user_ids=reviewer_ids,
-                type="team_application",
+                type="admin_team_application",
                 title="New Team Application",
                 message=f"{student_name} applied to join {unit_label}",
                 link="/admin/teams",
                 related_id=app_id,
+                scope="admin",
             )
     except Exception:
         pass  # Non-critical
@@ -434,7 +435,7 @@ async def update_team_settings(
     )
 
     await AuditLogger.log(
-        action="team_settings.update",
+        action=AuditLogger.TEAM_SETTINGS_UPDATED,
         actor_id=user_id,
         actor_email=user.get("email", "unknown"),
         resource_type="team_settings",

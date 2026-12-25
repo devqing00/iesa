@@ -175,10 +175,20 @@ export function usePushNotifications() {
     try {
       // 1. Get VAPID public key from backend
       const keyRes = await apiFetch("/vapid-public-key");
-      if (!keyRes.ok) throw new Error("Push notifications are not configured on the server");
-      const { publicKey } = await keyRes.json();
+      if (!keyRes.ok) {
+        logPushDebug("VAPID public key unavailable", { status: keyRes.status });
+        setLoading(false);
+        return;
+      }
+      const keyData = await keyRes.json().catch(() => ({}));
+      const publicKey = typeof keyData?.publicKey === "string" ? keyData.publicKey.trim() : "";
+      if (!publicKey || keyData?.enabled === false) {
+        logPushDebug("Push notifications not configured on server");
+        setLoading(false);
+        return;
+      }
       logPushDebug("received VAPID public key", {
-        publicKeyLength: String(publicKey || "").length,
+        publicKeyLength: publicKey.length,
       });
 
       // 2. Request notification permission

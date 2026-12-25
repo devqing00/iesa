@@ -74,6 +74,8 @@ export const EXTERNAL_HIDDEN_HREFS = new Set([
   "/dashboard/drive",
   "/dashboard/timetable",
   "/dashboard/hubs",
+  "/dashboard/alumni",
+  "/dashboard/placements",
   "/dashboard/teams",
   "/dashboard/payments",
   "/dashboard/iesa-ai",
@@ -83,7 +85,6 @@ export const EXTERNAL_HIDDEN_HREFS = new Set([
   "/dashboard/timp/manage",
   "/dashboard/ticket",
   "/dashboard/applications",
-  "/dashboard/archive",
   "/dashboard/receipt",
   "/dashboard/calendar",
   "/dashboard/messages",
@@ -104,4 +105,85 @@ export function hasAdminAccess(
 ): boolean {
   void role;
   return permissions.includes("admin:dashboard");
+}
+
+export interface PortalDestination {
+  href: string;
+  label: string;
+  actionLabel: string;
+  profileHref: string;
+  ecosystem: "alumni" | "admin" | "student";
+}
+
+/**
+ * Resolve the active user's home portal href and label so public navbars,
+ * footers, CTAs, and auth redirects always target the signed-in ecosystem directly.
+ */
+export function getPortalDestination(
+  profile?: { currentLevel?: string | null; role?: string | null } | null,
+  permissions?: string[],
+): PortalDestination {
+  if (isAlumni(profile?.currentLevel)) {
+    return {
+      href: "/alumni/dashboard",
+      label: "ALUMNI DESK",
+      actionLabel: "OPEN ALUMNI DESK",
+      profileHref: "/alumni/mentorship",
+      ecosystem: "alumni",
+    };
+  }
+  const hasAdmin = permissions
+    ? permissions.includes("admin:dashboard")
+    : profile?.role === "admin" || profile?.role === "exco";
+  if (hasAdmin) {
+    return {
+      href: "/admin/dashboard",
+      label: "ADMIN DESK",
+      actionLabel: "OPEN ADMIN DESK",
+      profileHref: "/dashboard/profile",
+      ecosystem: "admin",
+    };
+  }
+  return {
+    href: "/dashboard",
+    label: "DASHBOARD",
+    actionLabel: "OPEN PORTAL",
+    profileHref: "/dashboard/profile",
+    ecosystem: "student",
+  };
+}
+
+/**
+ * Sanitize a post-auth returnTo path so an alumni logging in from a student
+ * teaser link (or vice versa) never lands in the wrong ecosystem first.
+ */
+export function resolvePortalReturnTo(
+  profile?: { currentLevel?: string | null; role?: string | null } | null,
+  redirectTo?: string | null,
+): string {
+  const dest = getPortalDestination(profile);
+  if (!redirectTo) return dest.href;
+
+  if (dest.ecosystem === "alumni") {
+    if (redirectTo === "/dashboard/alumni") return "/alumni/opportunities";
+    if (redirectTo === "/dashboard/profile") return "/alumni/mentorship";
+    if (
+      redirectTo === "/dashboard" ||
+      redirectTo.startsWith("/dashboard/") ||
+      redirectTo.startsWith("/admin")
+    ) {
+      return dest.href;
+    }
+    return redirectTo;
+  }
+
+  // Non-alumni should never bounce onto Alumni-only portal pages
+  if (redirectTo === "/alumni" || redirectTo.startsWith("/alumni/")) {
+    if (redirectTo === "/alumni/directory" || redirectTo === "/alumni/opportunities") {
+      return "/dashboard/alumni";
+    }
+    return dest.href;
+  }
+
+  return redirectTo;
 }

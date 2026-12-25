@@ -1,348 +1,428 @@
+"use client";
+
+import React from "react";
 import Image from "next/image";
 import Link from "next/link";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  ChevronEyebrow,
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+  NeidenCursor,
+  OdometerNumber,
+  ProgressiveBottomBlur,
+  RollingText,
+  ScrollEdgeProgressAndTopBtn,
+  SmoothScrollController,
+  StaggerReveal,
+} from "@/components/landing/MotionPrimitives";
+import { LandingHeader } from "@/components/landing/LandingHeader";
+import { LandingFooter } from "@/components/landing/LandingFooter";
+import {
+  LetsTalkSection,
+  QuickFaqSection,
+} from "@/components/landing/SharedSections";
+import { useAuth } from "@/context/AuthContext";
+import { getPortalDestination, isAlumni } from "@/lib/studentAccess";
+import { PUBLIC_SIGNALS, type PublicSignalKey } from "@/lib/publicPalette";
+import "@/styles/neiden.css";
 
-/* ─── Phase data ─────────────────────────────────────────────── */
+const PHASE_SIGNALS: PublicSignalKey[] = ["teal", "lime", "crimson"];
+
+const SOCIETY_SIGNALS: PublicSignalKey[] = [
+  "teal",
+  "lime",
+  "lavender",
+  "sunny",
+  "coral",
+  "crimson",
+];
+
+const IEPOD_STAT_STYLES = [
+  { barCls: "bg-[#3EA898]", valueCls: "text-[#3EA898]" },
+  { barCls: "bg-[#84CC3D]", valueCls: "text-[#84CC3D]" },
+  { barCls: "bg-[#E0B434]", valueCls: "text-[#E0B434]" },
+  { barCls: "bg-[#F02B42]", valueCls: "text-white" },
+];
 
 const PHASES = [
   {
-    num: "01",
-    label: "Stimulate the Mind",
-    color: "bg-lavender",
-    lightBg: "bg-lavender-light",
-    border: "border-lavender",
+    num: "01.",
+    label: "Sharpen Your Thinking",
+    sub: "LOGIC & PROBLEM SOLVING",
+    img: "/images/landing/lecture-seminar.jpg",
     description:
-      "Focus on learning processes, critical thinking, and identifying your niche. Take the Unfractured Focus Game and quizzes that reward methodical thinking over speed.",
+      "Learn how to spot what is actually slowing a process down instead of jumping straight to guesses.",
     features: [
-      "Unfractured Focus Game",
-      "Process Breakdown Challenges",
-      "Critical Thinking Quizzes",
-      "Discovery & Exploration",
+      "Focus Challenge",
+      "Process Mapping Games",
+      "Logic Quizzes",
+      "Starter Study Track",
     ],
   },
   {
-    num: "02",
-    label: "Carve Your Niche",
-    color: "bg-teal",
-    lightBg: "bg-teal-light",
-    border: "border-teal",
+    num: "02.",
+    label: "Pick Your Track",
+    sub: "INTERESTS & MENTORS",
+    img: "/images/landing/workshop-session.jpg",
     description:
-      "Complete your Niche Audit, commit to a campus society, join mentorship circles with senior students, and prepare for the Grand Hackathon.",
+      "Choose an engineering area you like, join a campus club, meet senior mentors, and prep your team for the hackathon.",
     features: [
-      "Niche Audit Worksheet",
-      "Society Commitment",
-      "Mentorship Circles",
+      "Interest Guide",
+      "Campus Club Signup",
+      "Small Mentor Circles",
       "Hackathon Prep",
     ],
   },
   {
-    num: "03",
-    label: "Pitch Your Process",
-    color: "bg-coral",
-    lightBg: "bg-coral-light",
-    border: "border-coral",
+    num: "03.",
+    label: "Build & Pitch",
+    sub: "FINALE & OPEN DAY",
+    img: "/images/landing/innovation-team.jpg",
     description:
-      "The grand finale conference where teams present their solutions with a focus on HOW they built them — documenting iteration, failure, and engineering rigor.",
+      "Share your team's solution live on stage, walking through what you tested, what changed, and why it works.",
     features: [
-      "Team Formation",
-      "Iterative Submissions",
-      "Process Documentation",
-      "The Grand Conference",
+      "Mixed-Level Teams",
+      "Simple Build Logs",
+      "Live Stage Pitches",
+      "Industry Open Day",
     ],
   },
 ];
 
 const SOCIETIES = [
-  { short: "IEEE",        name: "Institute of Electrical and Electronics Engineers", focus: "Technology & Innovation",          color: "bg-lime" },
-  { short: "RAIN",        name: "Robotics and Artificial Intelligence Nigeria",        focus: "Robotics & AI",                    color: "bg-teal" },
-  { short: "Energy Club", name: "Energy Club",                                        focus: "Energy Systems & Sustainability",  color: "bg-sunny" },
-  { short: "SEIH",        name: "Student Entrepreneurs and Innovations Hub",          focus: "Entrepreneurship & Innovation",   color: "bg-coral" },
-  { short: "UIMUN",       name: "University of Ibadan Model United Nations",         focus: "International Relations & Policy", color: "bg-lavender" },
-  { short: "IPTLC",       name: "Intellectual Property and Technology Law Club",      focus: "IP Law & Tech Policy",            color: "bg-lavender" },
-  { short: "SFC",         name: "Student Finance Club",                              focus: "Finance & Investment",            color: "bg-lime" },
-  { short: "NSBE",        name: "Nigerian Society of Black Engineers",               focus: "Engineering Diversity & Excellence", color: "bg-teal" },
-  { short: "SARE",        name: "Society of Agricultural and Robotics Engineers",    focus: "Agricultural & Robotics Engineering", color: "bg-sunny" },
+  {
+    short: "IEEE",
+    name: "Institute of Electrical and Electronics Engineers",
+    focus: "Technology & Automation",
+  },
+  {
+    short: "RAIN",
+    name: "Robotics and Artificial Intelligence Nigeria",
+    focus: "Robotics & Applied AI",
+  },
+  {
+    short: "ENERGY",
+    name: "UI Energy Club",
+    focus: "Energy Systems & Sustainability",
+  },
+  {
+    short: "SEIH",
+    name: "Student Entrepreneurs and Innovations Hub",
+    focus: "Venture & Operations",
+  },
+  {
+    short: "UIMUN",
+    name: "University of Ibadan Model United Nations",
+    focus: "Policy & Global Systems",
+  },
+  {
+    short: "IPTLC",
+    name: "Intellectual Property and Technology Law Club",
+    focus: "IP Law & Industrial Policy",
+  },
+  {
+    short: "SFC",
+    name: "Student Finance Club",
+    focus: "Quantitative Finance & Strategy",
+  },
+  {
+    short: "NSBE",
+    name: "Nigerian Society of Black Engineers",
+    focus: "Engineering Excellence",
+  },
+  {
+    short: "SARE",
+    name: "Society of Agricultural and Robotics Engineers",
+    focus: "Agro-Industrial Hardware",
+  },
+];
+
+const IEPOD_STATS = [
+  { label: "TRACK STAGES", value: "03" },
+  { label: "CAMPUS CLUBS", value: "9+" },
+  { label: "BUILD SPRINT", value: "48H" },
+  { label: "STUDENT-LED", value: "100%" },
 ];
 
 export default function IepodLandingPage() {
+  const { user } = useAuth();
+  const portal = user ? getPortalDestination(user) : null;
+  const userIsAlumni = isAlumni(user?.currentLevel);
+
   return (
-    <div className="min-h-screen bg-ghost text-navy overflow-x-hidden">
-      {/* Diamond sparkle decorators */}
-      <svg className="fixed top-20 left-[8%] w-6 h-6 text-teal/15 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed top-[35%] right-[10%] w-7 h-7 text-coral/12 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed bottom-[40%] left-[15%] w-5 h-5 text-lavender/18 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed bottom-[20%] right-[20%] w-8 h-8 text-sunny/12 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed top-[60%] left-[5%] w-4 h-4 text-lime/20 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
-      <svg className="fixed top-[12%] right-[30%] w-5 h-5 text-navy/10 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-      </svg>
+    <div className="nd-root nd-font-sans relative min-h-screen bg-[#111111] text-white selection:bg-[#F02B42] selection:text-white overflow-x-clip">
+      <SmoothScrollController />
+      <NeidenCursor />
+      <ProgressiveBottomBlur />
+      <ScrollEdgeProgressAndTopBtn />
+      <LandingHeader />
 
-      <Header />
-
-      <main id="main-content" className="pt-14 sm:pt-16">
-        {/* ============================================
-            HERO SECTION
-            ============================================ */}
-        <section className="pt-16 sm:pt-20 pb-16 sm:pb-24 relative overflow-hidden md:min-h-[calc(100vh-5rem)] flex flex-col justify-center">
-          {/* Background image with gradient overlay */}
-          <div className="absolute inset-0 z-0">
+      <main id="main-content" className="relative">
+        {/* 1. Dark Atmospheric IEPOD Hero */}
+        <section className="relative bg-[#111111] text-white pt-24 sm:pt-36 lg:pt-44 pb-14 sm:pb-24 overflow-hidden">
+          <div aria-hidden="true" className="absolute inset-0 z-0">
             <Image
-              src="https://images.unsplash.com/photo-1540575467063-178a50c2df87?q=80&w=1920"
+              unoptimized
+              src="/images/landing/robotics-hardware.jpg"
               alt=""
               fill
               priority
               sizes="100vw"
-              className="object-cover"
-              aria-hidden="true"
+              className="object-cover opacity-30 grayscale contrast-115 scale-[1.04]"
             />
-            <div className="absolute inset-0 bg-linear-to-r from-navy/92 via-navy/75 to-navy/30" />
-            <div className="absolute inset-0 bg-linear-to-t from-navy/55 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/75 via-[#111111]/75 to-[#111111]" />
           </div>
+          <HeroToroidalVortexCanvas variant="footer" />
+          <FilmGrainOverlay opacity={0.58} />
+          <LinedGrid dark />
 
-          <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="grid lg:grid-cols-2 gap-12 items-center">
-              {/* Left: Text */}
-              <div className="space-y-8 relative">
-                <div className="inline-block">
-                  <span className="text-label text-snow/60">Industrial &amp; Production Engineering Development Hub</span>
-                </div>
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 lg:gap-0 pb-14 border-b border-white/[0.08]">
+              <div className="hidden lg:flex flex-col justify-end pb-1 pr-6">
+                <p className="nd-label text-[#3EA898]">DEVELOPMENT HUB</p>
+                <p className="text-xs text-white/50 mt-1">
+                  Your Process, Our Progress
+                </p>
+              </div>
 
-                <h1 className="font-display font-black text-[2.5rem] sm:text-[4rem] lg:text-[4.5rem] leading-[0.9] text-snow">
-                  Process
-                  <br />
-                  <span className="inline-block bg-lime text-navy border-[3px] border-navy px-5 py-2 rotate-[-2deg] shadow-[5px_5px_0_0_#0F0F2D]">
-                    Drivers
-                  </span>
-                </h1>
-
-                <p className="text-body text-lg sm:text-xl text-snow/70 max-w-lg leading-relaxed font-light">
-                  Your Process, Our Progress. Moving beyond &ldquo;results at any cost&rdquo;
-                    toward a <strong className="font-bold text-snow">prototyping mindset</strong> —
-                  methodical growth, engineering rigor, and deep inquiry across
-                  operations, quality, and production systems.
+              <div className="lg:col-span-2">
+                <ChevronEyebrow tag="IEPOD HUB" sub="UI · IPE" dark />
+                <TextReveal
+                  as="h1"
+                  text="Built by Doing."
+                  revealColor="#3EA898"
+                  revealColor2="#FFFFFF"
+                  beforeColor="rgba(255,255,255,0.16)"
+                  afterColor="#FFFFFF"
+                  className="nd-display-lg text-white mt-5 mb-5"
+                />
+                <p className="text-sm sm:text-base text-white/70 max-w-xl leading-relaxed mb-8">
+                  More than memorizing notes. Break down real problems, test
+                  ideas with your team, and present work that actually holds up.
                 </p>
 
-                <div className="flex flex-wrap gap-4">
+                <div className="flex flex-wrap items-center gap-4">
                   <Link
-                    href="/login"
-                    className="bg-lime border-[4px] border-navy press-5 press-navy px-8 py-4 rounded-2xl font-display font-black text-lg text-navy transition-all"
+                    href={
+                      portal
+                        ? userIsAlumni
+                          ? "/alumni/dashboard"
+                          : "/dashboard/iepod"
+                        : "/login?next=/dashboard/iepod"
+                    }
+                    data-cursor="button"
+                    className="nd-tactile nd-tactile-teal nd-roll-trigger group inline-flex items-center gap-5 px-7 py-4"
                   >
-                    Join the Hub
+                    <RollingText
+                      text={
+                        portal
+                          ? userIsAlumni
+                            ? "OPEN ALUMNI DESK"
+                            : "OPEN IEPOD HUB"
+                          : "JOIN THE HUB"
+                      }
+                      className="nd-label"
+                    />
+                    <span aria-hidden="true">→</span>
                   </Link>
+
                   <a
                     href="#pipeline"
-                    className="bg-snow/10 border-[3px] border-snow/60 px-6 py-3.5 rounded-xl font-display font-bold text-snow hover:bg-snow hover:text-navy transition-all"
+                    data-cursor="button"
+                    className="nd-tactile nd-tactile-ghost nd-roll-trigger inline-flex items-center gap-3 px-6 py-4 nd-label"
                   >
-                    See the Pipeline &darr;
+                    <RollingText text="SEE THE PIPELINE" />
+                    <span aria-hidden="true">↓</span>
                   </a>
                 </div>
               </div>
+            </div>
 
-              {/* Right: Visual Bento */}
-              <div className="hidden lg:grid grid-cols-2 gap-4">
-                <div className="bg-navy border-[4px] border-lime rounded-3xl p-6 shadow-[8px_8px_0_0_#C8F31D] rotate-[1deg]">
-                  <div className="text-lime font-display font-black text-5xl mb-2">3</div>
-                  <p className="text-lime/80 font-bold text-sm">Transformational Phases</p>
-                </div>
-                <div className="bg-coral border-[4px] border-navy rounded-3xl p-6 shadow-[8px_8px_0_0_#000] rotate-[-1deg]">
-                  <div className="text-snow font-display font-black text-5xl mb-2">5+</div>
-                  <p className="text-snow/80 font-bold text-sm">Campus Societies</p>
-                </div>
-                <div className="bg-lavender border-[4px] border-navy rounded-3xl p-6 shadow-[8px_8px_0_0_#000] rotate-[-1deg]">
-                  <div className="text-snow font-display font-black text-5xl mb-2">
-                    <svg className="w-12 h-12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-                    </svg>
+            {/* 4 Architectural Metric Tiles with Odometer Numbers */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-white/[0.08]">
+              {IEPOD_STATS.map((stat, idx) => {
+                const style = IEPOD_STAT_STYLES[idx % IEPOD_STAT_STYLES.length];
+                return (
+                <StaggerReveal
+                  key={stat.label}
+                  index={idx}
+                  stepMs={70}
+                  className="relative py-7 px-4 sm:px-6 border-r border-white/[0.08] last:border-r-0"
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`absolute top-0 inset-x-0 h-[2px] ${style.barCls}`}
+                  />
+                  <p className="nd-label text-white/40 text-[10px] mb-2">
+                    {stat.label}
+                  </p>
+                  <div
+                    className={`text-3xl sm:text-5xl font-semibold tracking-[-0.04em] ${style.valueCls}`}
+                  >
+                    <OdometerNumber value={stat.value} />
                   </div>
-                  <p className="text-snow/80 font-bold text-sm">Gamified Learning</p>
-                </div>
-                <div className="bg-teal border-[4px] border-navy rounded-3xl p-6 shadow-[8px_8px_0_0_#000] rotate-[2deg]">
-                  <div className="text-navy font-display font-black text-5xl mb-2">
-                    <svg className="w-12 h-12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                      <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM6.31 15.117A6.745 6.745 0 0 1 12 12a6.745 6.745 0 0 1 6.709 7.498.75.75 0 0 1-.372.568A18.034 18.034 0 0 1 12 21.75c-2.676 0-5.216-.584-7.499-1.632Z" clipRule="evenodd" />
-                    </svg>
-                  </div>
-                  <p className="text-navy font-bold text-sm">Mentorship Circles</p>
-                </div>
+                </StaggerReveal>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
+        {/* 2. Three-Phase IEPOD Pipeline (#pipeline) */}
+        <section
+          id="pipeline"
+          className="relative bg-[#F5F5F5] text-black py-20 sm:py-28 border-t border-black/[0.08]"
+        >
+          <LinedGrid />
+
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-12 lg:gap-0">
+              {/* Col 1: Sticky Header */}
+              <div className="lg:pr-10 lg:sticky lg:top-20 self-start">
+                <ChevronEyebrow tag="THE SERIES" sub="THREE STAGES" />
+                <TextReveal
+                  as="h2"
+                  text="Three Stages."
+                  revealColor="#3EA898"
+                  revealColor2="#111111"
+                  beforeColor="rgba(17,17,17,0.14)"
+                  afterColor="#111111"
+                  className="nd-display-lg text-black mt-5 mb-4"
+                />
+                <p className="text-sm text-black/55 max-w-xs leading-relaxed">
+                  A straightforward three-part track that takes you from curious
+                  student to presenting your own project on stage.
+                </p>
+              </div>
+
+              {/* Col 2..3: Phase Plates with Architectural Tapered Perspective Shadows */}
+              <div className="lg:col-span-2 space-y-8">
+                {PHASES.map((phase, idx) => {
+                  const pSignal =
+                    PUBLIC_SIGNALS[PHASE_SIGNALS[idx % PHASE_SIGNALS.length]];
+                  return (
+                  <StaggerReveal key={phase.num} index={idx} stepMs={80} className="pb-2">
+                    <div className={`nd-depth ${pSignal.depthCls} relative grid grid-cols-1 md:grid-cols-2 bg-white group`}>
+                      <div className="relative aspect-[4/3] md:aspect-auto min-h-[240px] overflow-hidden bg-[#EAEAEA]">
+                        <Image
+                          unoptimized
+                          src={phase.img}
+                          alt={phase.label}
+                          fill
+                          sizes="460px"
+                          className="object-cover transition-transform duration-700 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover:scale-[1.03]"
+                        />
+                        <span
+                          className={`absolute top-4 left-4 px-3 py-1 nd-label text-[10px] ${pSignal.badgeCls}`}
+                        >
+                          PHASE {phase.num}
+                        </span>
+                      </div>
+
+                      <div className="p-7 sm:p-9 flex flex-col justify-between gap-6 border-t md:border-t-0 md:border-l border-black/[0.08]">
+                        <div>
+                          <p
+                            className={`nd-label text-[10px] mb-2 ${pSignal.textLightCls}`}
+                          >
+                            {phase.sub}
+                          </p>
+                          <h3 className="text-2xl font-semibold tracking-[-0.03em] text-black">
+                            {phase.label}
+                          </h3>
+                          <p className="mt-3 text-xs sm:text-sm text-black/60 leading-relaxed">
+                            {phase.description}
+                          </p>
+                        </div>
+
+                        <ul className="pt-4 border-t border-black/[0.06] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {phase.features.map((feat) => (
+                            <li
+                              key={feat}
+                              className="flex items-center gap-2 text-xs font-medium text-black/75"
+                            >
+                              <span
+                                aria-hidden="true"
+                                className={`h-1.5 w-1.5 shrink-0 ${pSignal.barCls}`}
+                              />
+                              <span>{feat}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    </div>
+                  </StaggerReveal>
+                  );
+                })}
               </div>
             </div>
           </div>
         </section>
 
-        {/* ============================================
-            PIPELINE MAP — "Forge the Future" 3 Phases
-            ============================================ */}
-        <section id="pipeline" className="py-16 sm:py-24 bg-snow">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="relative inline-block mb-12 sm:mb-16">
-              <span className="text-label text-slate">The Series</span>
-              <h2 className="font-display font-black text-3xl sm:text-5xl text-navy mt-2">
-                Forge the{" "}
-                <span className="inline-block bg-sunny border-[3px] border-navy px-5 py-1 rotate-[1deg] shadow-[4px_4px_0_0_#000]">
-                  Future
-                </span>
-              </h2>
-              <p className="text-slate font-medium mt-4 max-w-xl">
-                A three-phase journey that transforms how you think, model, optimize, and present solutions.
-              </p>
+        {/* 3. Connected Societies 3x3 Architectural Grid */}
+        <section className="relative bg-white text-black py-20 sm:py-28 border-t border-black/[0.08] overflow-hidden">
+          <LinedGrid />
+
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-6 lg:gap-0 items-end pb-12">
+              <div className="lg:pr-8">
+                <ChevronEyebrow tag="PARTNER CLUBS" sub="UI CAMPUS" />
+                <p className="mt-3 text-sm text-black/55 max-w-xs leading-relaxed">
+                  Student clubs and societies partnered with IEPOD across the
+                  University of Ibadan.
+                </p>
+              </div>
+              <div className="lg:col-span-2">
+                <TextReveal
+                  as="h2"
+                  text="Connected Societies"
+                  revealColor="#F02B42"
+                  revealColor2="#111111"
+                  beforeColor="rgba(17,17,17,0.14)"
+                  afterColor="#111111"
+                  className="nd-display-lg text-black"
+                />
+              </div>
             </div>
 
-            <div className="grid md:grid-cols-3 gap-6 lg:gap-8">
-              {PHASES.map((phase, idx) => (
-                <div
-                  key={phase.num}
-                  className={`${phase.color} border-[4px] border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000] ${
-                    idx === 1 ? "rotate-[1deg]" : idx === 2 ? "rotate-[-1deg]" : ""
-                  } hover:rotate-0 transition-transform`}
-                >
-                  <div className="flex items-center gap-3 mb-6">
-                    <span className="bg-navy text-snow font-display font-black text-xl w-12 h-12 rounded-xl flex items-center justify-center">
-                      {phase.num}
-                    </span>
-                    <h3 className="font-display font-black text-xl text-navy">{phase.label}</h3>
-                  </div>
-                  <p className="text-navy-muted font-medium text-sm leading-relaxed mb-6">
-                    {phase.description}
-                  </p>
-                  <ul className="space-y-2">
-                    {phase.features.map((feat) => (
-                      <li key={feat} className="flex items-center gap-2">
-                        <svg className="w-4 h-4 text-slate shrink-0" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                          <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-                        </svg>
-                        <span className="text-navy-muted font-bold text-sm">{feat}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        {/* ============================================
-            SOCIETY PIPELINE
-            ============================================ */}
-        <section className="py-16 sm:py-24 bg-ghost">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="relative inline-block mb-12">
-              <span className="text-label text-slate">Connected Societies</span>
-              <h2 className="font-display font-black text-3xl sm:text-5xl text-navy mt-2">
-                Your{" "}
-                <span className="inline-block bg-teal border-[3px] border-navy px-5 py-1 rotate-[-1deg] shadow-[4px_4px_0_0_#000]">
-                  Pipeline
-                </span>
-              </h2>
-              <p className="text-slate font-medium mt-4 max-w-xl">
-                IEPOD connects you to campus societies where you&apos;ll commit, contribute, and grow.
-              </p>
-            </div>
-
-            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {SOCIETIES.map((soc, idx) => (
-                <div
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-t border-l border-black/[0.08]">
+              {SOCIETIES.map((soc, idx) => {
+                const sSignal =
+                  PUBLIC_SIGNALS[SOCIETY_SIGNALS[idx % SOCIETY_SIGNALS.length]];
+                return (
+                <StaggerReveal
                   key={soc.short}
-                  className={`bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000] ${
-                    idx % 2 === 0 ? "rotate-[-0.5deg]" : "rotate-[0.5deg]"
-                  } hover:rotate-0 transition-transform`}
+                  index={idx % 3}
+                  stepMs={60}
+                  className="relative border-r border-b border-black/[0.08] p-7 sm:p-8 bg-white hover:bg-[#FAFAFA] transition-colors duration-500 group"
                 >
-                  <div className="flex items-center gap-3 mb-3">
-                    <span className={`${soc.color} border-[3px] border-navy text-navy font-display font-black text-xs px-3 py-1.5 rounded-xl`}>
+                  <div className="flex items-center justify-between mb-6">
+                    <span className="nd-label text-black/35">
+                      {String(idx + 1).padStart(2, "0")}.
+                    </span>
+                    <span
+                      className={`nd-label px-2.5 py-1 bg-[#F2F2F2] text-black transition-colors duration-300 ${sSignal.hoverBadgeCls}`}
+                    >
                       {soc.short}
                     </span>
                   </div>
-                  <h4 className="font-display font-black text-base text-navy mb-1">{soc.name}</h4>
-                  <p className="text-slate text-sm font-medium">{soc.focus}</p>
-                </div>
-              ))}
-              {/* Plus card */}
-              <div className="bg-navy border-[4px] border-lime rounded-3xl p-6 shadow-[6px_6px_0_0_#C8F31D] flex items-center justify-center">
-                <div className="text-center">
-                  <div className="text-lime font-display font-black text-3xl mb-2">+</div>
-                  <p className="text-lime/80 font-bold text-sm">More societies coming</p>
-                </div>
-              </div>
+                  <h3 className="text-base sm:text-lg font-semibold tracking-[-0.02em] text-black">
+                    {soc.name}
+                  </h3>
+                  <p className="mt-2 text-xs text-black/55">{soc.focus}</p>
+                </StaggerReveal>
+                );
+              })}
             </div>
           </div>
         </section>
 
-        {/* ============================================
-            WHY PROCESS MATTERS
-            ============================================ */}
-        <section className="py-16 sm:py-24 bg-navy">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            <div className="max-w-3xl mx-auto text-center space-y-8">
-              <h2 className="font-display font-black text-3xl sm:text-5xl text-lime">
-                Why Process Over Results?
-              </h2>
-              <p className="text-lime/70 font-medium text-lg leading-relaxed">
-                The real world doesn&apos;t reward lucky answers — it rewards engineers who can
-                <strong className="text-lime font-bold"> document their thinking</strong>,
-                <strong className="text-lime font-bold"> iterate on failures</strong>, and
-                <strong className="text-lime font-bold"> communicate their approach</strong>.
-                IEPOD rewards the journey, not just the destination.
-              </p>
-
-              <div className="grid sm:grid-cols-3 gap-4 pt-8">
-                {[
-                  { icon: "M3.75 13.5l10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z", title: "Not Speed", sub: "Thoughtful, methodical work" },
-                  { icon: "M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0 3.181 3.183a8.25 8.25 0 0 0 13.803-3.7M4.031 9.865a8.25 8.25 0 0 1 13.803-3.7l3.181 3.182m0-4.991v4.99", title: "Embrace Iteration", sub: "Fail forward, document it" },
-                  { icon: "M9 12.75 11.25 15 15 9.75M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0Z", title: "Show the How", sub: "Process is the product" },
-                ].map((item) => (
-                  <div key={item.title} className="flex flex-col items-center bg-navy-light border-[3px] border-lime/30 rounded-2xl p-6">
-                    <svg className="w-8 h-8 text-lime mb-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} aria-hidden="true">
-                      <path strokeLinecap="round" strokeLinejoin="round" d={item.icon} />
-                    </svg>
-                    <h4 className="font-display font-black text-base text-lime mb-1">{item.title}</h4>
-                    <p className="text-lime/60 font-medium text-sm">{item.sub}</p>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        </section>
-
-        {/* ============================================
-            CTA
-            ============================================ */}
-        <section className="py-16 sm:py-24 bg-lime">
-          <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center space-y-8">
-            <h2 className="font-display font-black text-3xl sm:text-5xl text-navy">
-              Ready to Forge Your Future?
-            </h2>
-            <p className="text-navy-muted font-medium text-lg max-w-xl mx-auto">
-              Registration opens in the first 3 weeks of each session. Sign in to your IESA account and apply for the IEPOD program.
-            </p>
-            <div className="flex flex-wrap justify-center gap-4">
-              <Link
-                href="/login"
-                className="bg-navy border-[4px] border-lime press-5 press-lime px-8 py-4 rounded-2xl font-display font-black text-lg text-lime transition-all"
-              >
-                Sign In & Register
-              </Link>
-              <Link
-                href="/about"
-                className="bg-transparent border-[3px] border-navy px-6 py-3.5 rounded-xl font-display font-bold text-navy hover:bg-navy hover:text-lime transition-all"
-              >
-                Learn about IESA
-              </Link>
-            </div>
-          </div>
-        </section>
+        <QuickFaqSection eyebrowTag="IEPOD FAQ" eyebrowSub="HELP DESK" />
+        <LetsTalkSection eyebrowTag="SPONSOR IEPOD" eyebrowSub="PARTNERSHIPS" accentHex="#3EA898" accentVariant="teal" />
       </main>
 
-      <Footer />
+      <LandingFooter />
     </div>
   );
 }

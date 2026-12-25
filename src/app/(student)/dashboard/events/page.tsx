@@ -1,6 +1,5 @@
 "use client";
 
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import { useState, useEffect, useRef, Suspense, useCallback } from "react";
 import { useAuth } from "@/context/AuthContext";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -14,19 +13,33 @@ import {
 } from "@/lib/api";
 import { processReceiptFile } from "@/lib/utils/receipt-processor";
 import { toast } from "sonner";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import FullScreenLoader from "@/components/ui/FullScreenLoader";
 import { ConfirmModal, Modal } from "@/components/ui/Modal";
 import dynamic from "next/dynamic";
 import { useDrive } from "@/hooks/useDrive";
 import type { DriveItem } from "@/lib/api/drive";
 import { EventTicketModal } from "@/components/events/EventTicketModal";
+import { buildSingleEventIcs, downloadIcsFile } from "@/lib/icsExport";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+  ScrollFocusReveal,
+  StaggerReveal,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_DARK,
+  TACTILE_LIGHT,
+} from "@/components/student/StudentPrimitives";
 
 const EventCalendarView = dynamic(() => import("@/components/dashboard/EventCalendarView"), {
   ssr: false,
   loading: () => (
     <div className="flex items-center justify-center h-[400px]">
-      <div className="w-8 h-8 border-[3px] border-navy border-t-lime rounded-full animate-spin" />
+      <GearSpinner size={30} className="text-navy" label="Loading event calendar" />
     </div>
   ),
 });
@@ -122,23 +135,6 @@ const parseGalleryAlbumMeta = (input: string): Record<string, GalleryAlbumMeta> 
 
 const EVENT_GALLERY_ALBUM_META_FROM_ENV = parseGalleryAlbumMeta(EVENT_GALLERY_ALBUM_META_ENV);
 
-const categoryPills: Record<string, { active: string }> = {
-  All: { active: "bg-navy text-snow border-lime" },
-  Academic: { active: "bg-lavender text-snow border-navy" },
-  Social: { active: "bg-coral text-snow border-navy" },
-  Career: { active: "bg-teal text-snow border-navy" },
-  Workshop: { active: "bg-sunny text-navy border-navy" },
-  General: { active: "bg-navy text-snow border-lime" },
-};
-
-const cardAccents = [
-  { header: "bg-coral", dateBg: "bg-snow/15", dateText: "text-snow", catBg: "bg-snow/20", catText: "text-snow", border: "border-navy" },
-  { header: "bg-lavender", dateBg: "bg-snow/15", dateText: "text-snow", catBg: "bg-snow/20", catText: "text-snow", border: "border-navy" },
-  { header: "bg-teal", dateBg: "bg-navy/15", dateText: "text-navy", catBg: "bg-navy/15", catText: "text-navy", border: "border-navy" },
-  { header: "bg-navy", dateBg: "bg-teal/20", dateText: "text-snow", catBg: "bg-snow/15", catText: "text-snow/80", border: "border-lime" },
-  { header: "bg-sunny", dateBg: "bg-navy/10", dateText: "text-navy", catBg: "bg-navy/10", catText: "text-navy", border: "border-navy" },
-];
-
 /* ─── Helpers ───────────────────────────────────────────────────── */
 
 const formatTime = (dateString: string) =>
@@ -184,11 +180,11 @@ const inferAlbumMetaFromName = (folderName: string): Partial<GalleryAlbumMeta> =
 
 function EventsPage() {
   const { user, getAccessToken } = useAuth();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("events");
   const drive = useDrive("events_gallery_drive", { enableRecent: false, enableProgress: false });
   const navigateDriveFolder = drive.navigateFolder;
   const router = useRouter();
   const searchParams = useSearchParams();
+  const [highlightedEventId, setHighlightedEventId] = useState<string | null>(null);
   const [events, setEvents] = useState<Event[]>([]);
   const [loading, setLoading] = useState(true);
   // Payment verification state — shown while checking with Paystack after redirect
@@ -389,6 +385,25 @@ function EventsPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, searchParams]);
+
+  useEffect(() => {
+    const highlight = searchParams.get("highlight");
+    if (!highlight || events.length === 0) return;
+    const match = events.find((e) => e.id === highlight);
+    if (!match) return;
+    setHighlightedEventId(highlight);
+    const scrollTimer = window.setTimeout(() => {
+      document.getElementById(`event-${highlight}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }, 120);
+    const clearTimer = window.setTimeout(() => setHighlightedEventId(null), 4500);
+    return () => {
+      window.clearTimeout(scrollTimer);
+      window.clearTimeout(clearTimer);
+    };
+  }, [searchParams, events]);
 
   useEffect(() => {
     if (activeSubPage !== "gallery") return;
@@ -971,13 +986,18 @@ function EventsPage() {
   /* ── Verifying Payment ── */
   if (verifying) {
     return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader title="Events" />
+      <div className="min-h-screen bg-[#F2F2F2]">
+        <div className="bg-[#070707] text-white border-b border-white/[0.12] px-4 sm:px-8 py-10 text-center">
+          <div className="mx-auto max-w-[1440px]">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">Department Events</span>
+            <h1 className="font-display font-normal text-4xl text-white mt-2">Events &amp; Tickets.</h1>
+          </div>
+        </div>
         <div className="flex-1 flex items-center justify-center min-h-[60vh]">
           <div className="text-center space-y-4">
-            <div className="w-10 h-10 border-[4px] border-teal border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="font-display font-black text-lg text-navy">Verifying Payment</p>
-            <p className="text-xs font-bold text-slate uppercase tracking-wider">Verifying payment…</p>
+            <GearSpinner size={36} className="text-[#070707] mx-auto" label="Verifying payment" />
+            <p className="font-display font-bold text-lg text-[#070707]">Verifying Payment</p>
+            <p className="font-mono text-[10px] font-bold text-[#070707]/60 uppercase tracking-[0.2em]">Confirming event pass…</p>
           </div>
         </div>
       </div>
@@ -985,100 +1005,140 @@ function EventsPage() {
   }
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader title="Events" />
-      <ToolHelpModal toolId="events" isOpen={showHelp} onClose={closeHelp} />
+    <div className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* ══════════════════════ FULL-VIEWPORT INITIAL FOLD: CENTERED HERO + 4-TILE STRIP ══════════════════════ */}
+      <div className="flex flex-col min-h-[calc(100svh-44px)]">
+        <section className="relative flex-1 flex flex-col justify-center bg-[#070707] text-white border-b border-white/[0.12] overflow-x-clip">
+          <HeroToroidalVortexCanvas variant="hero" />
+          <FilmGrainOverlay opacity={0.48} />
+          <LinedGrid dark withTicks />
 
-      <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-        <div className="flex justify-end mb-3"><HelpButton onClick={openHelp} /></div>
+          <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 sm:px-8 lg:px-10 py-14 sm:py-20">
+            <div className="max-w-3xl mx-auto flex flex-col items-center text-center space-y-4">
+              <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
+                Department Calendar · Passes &amp; Photos
+              </span>
 
-        <div className="bg-snow border-[3px] border-navy rounded-2xl p-1 mb-5 inline-flex items-center gap-1">
-          <button
-            onClick={() => setActiveSubPage("upcoming")}
-            className={`px-5 py-2.5 rounded-xl font-display font-bold text-xs uppercase tracking-wider border-[2px] transition-all ${
-              activeSubPage === "upcoming"
-                ? "bg-navy text-snow border-lime press-2 press-lime"
-                : "bg-snow text-slate border-transparent hover:text-navy"
-            }`}
-          >
-            Upcoming Events
-          </button>
-          <button
-            onClick={() => setActiveSubPage("gallery")}
-            className={`px-5 py-2.5 rounded-xl font-display font-bold text-xs uppercase tracking-wider border-[2px] transition-all ${
-              activeSubPage === "gallery"
-                ? "bg-lavender text-snow border-navy press-2 press-navy"
-                : "bg-snow text-slate border-transparent hover:text-navy"
-            }`}
-          >
-            Event Gallery
-          </button>
+              <TextReveal
+                as="h1"
+                trigger="onAppear"
+                duration={140}
+                pause={0}
+                delay={0}
+                text={activeSubPage === "gallery" ? "Event Gallery." : "Upcoming Events."}
+                revealColor="#F02B42"
+                revealColor2="#FFFFFF"
+                beforeColor="rgba(255,255,255,0.14)"
+                afterColor="#FFFFFF"
+                className="font-display font-normal tracking-[-0.035em] text-4xl sm:text-5xl lg:text-6xl leading-[1.02] text-white"
+              />
+
+              <p className="text-sm sm:text-base text-white/65 max-w-lg leading-relaxed">
+                {activeSubPage === "gallery"
+                  ? "Browse event albums, open folders, and preview photos straight from the portal."
+                  : "Register for workshops, talks, and social events, then grab your QR pass anytime."}
+              </p>
+
+              {/* Labeled view switch */}
+              <div className="flex flex-col items-center gap-1.5 pt-4 w-full">
+                <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/45">
+                  Switch View
+                </span>
+                <div
+                  role="tablist"
+                  aria-label="Events section"
+                  className="grid grid-cols-2 sm:inline-flex max-w-full border border-white/20 bg-white/[0.04] p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSubPage === "upcoming"}
+                    data-cursor="button"
+                    onClick={() => setActiveSubPage("upcoming")}
+                    className={`px-3.5 sm:px-5 py-2 text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors ${
+                      activeSubPage === "upcoming"
+                        ? "bg-[#F02B42] text-white"
+                        : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    Events ({events.length})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeSubPage === "gallery"}
+                    data-cursor="button"
+                    onClick={() => setActiveSubPage("gallery")}
+                    className={`px-3.5 sm:px-5 py-2 text-[11px] sm:text-xs font-bold whitespace-nowrap transition-colors ${
+                      activeSubPage === "gallery"
+                        ? "bg-[#3EA898] text-[#070707]"
+                        : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    Photo Gallery
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Full-width 4-tile signal strip */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[#070707]">
+          {(activeSubPage === "gallery"
+            ? [
+                { label: "Albums", value: String(galleryFoldersCount), bg: "#8E74D1", ink: "#FFFFFF" },
+                { label: "Images", value: String(galleryImagesCount), bg: "#F02B42", ink: "#FFFFFF" },
+                { label: "Previewable", value: String(galleryPreviewableCount), bg: "#3EA898", ink: "#070707" },
+                { label: "Registered", value: String(registeredEvents.size), bg: "#E0B434", ink: "#070707" },
+              ]
+            : [
+                { label: "Events", value: String(events.length), bg: "#F02B42", ink: "#FFFFFF" },
+                { label: "Registered", value: String(registeredEvents.size), bg: "#84CC3D", ink: "#070707" },
+                { label: "Paid Passes", value: String(paidEvents.size), bg: "#8E74D1", ink: "#FFFFFF" },
+                { label: "Pending Proofs", value: String(pendingTransfers.size), bg: "#E0B434", ink: "#070707" },
+              ]
+          ).map((tile) => (
+            <div
+              key={tile.label}
+              className="px-4 sm:px-7 py-4 sm:py-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1 sm:gap-3 border-black/15 border-r [&:nth-child(2n)]:border-r-0 lg:[&:nth-child(2n)]:border-r lg:last:border-r-0 border-b lg:border-b-0 [&:nth-last-child(-n+2)]:border-b-0 min-w-0"
+              style={{ backgroundColor: tile.bg, color: tile.ink }}
+            >
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">
+                {tile.label}
+              </span>
+              <span className="font-display font-bold text-lg sm:text-2xl leading-none truncate">
+                {tile.value}
+              </span>
+            </div>
+          ))}
         </div>
+      </div>
 
+      {/* ═══════════════════════════════════════════════════════
+          FLAT SHARP 0PX WORKSPACE
+          ═══════════════════════════════════════════════════════ */}
+      <section className="relative overflow-x-clip bg-[#F2F2F2]">
+        <LinedGrid withTicks />
+        <div className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-8 lg:px-10 py-8 sm:py-12 space-y-6">
         {activeSubPage === "upcoming" ? (
         <>
 
-        {/* ═══════════════════════════════════════════════════════
-            HERO BENTO
-            ═══════════════════════════════════════════════════════ */}
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 mb-6">
-          {/* Title block */}
-          <div className="md:col-span-12 bg-coral border-[3px] border-navy rounded-[2rem] p-8 md:p-10 relative overflow-hidden min-h-[180px] flex flex-col justify-between">
-            <div className="absolute -bottom-12 -right-12 w-40 h-40 rounded-full bg-navy/8 pointer-events-none" />
-            <svg aria-hidden="true" className="absolute top-6 right-10 w-5 h-5 text-navy/15 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-            </svg>
-            <svg aria-hidden="true" className="absolute bottom-10 right-24 w-4 h-4 text-snow/15 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-            </svg>
-
-            <div>
-              <p className="text-[10px] font-bold text-snow/60 uppercase tracking-[0.15em] mb-2">Department Calendar</p>
-              <h1 className="font-display font-black text-3xl md:text-4xl text-snow leading-[0.95]">
-                Upcoming Events
-              </h1>
-            </div>
-            <div className="flex flex-wrap gap-2 mt-5">
-              <span className="text-[10px] font-bold text-navy bg-snow/90 rounded-md px-3 py-1 uppercase tracking-wider">
-                {events.length} event{events.length !== 1 ? "s" : ""}
-              </span>
-              <span className="text-[10px] font-bold text-navy bg-sunny rounded-md px-3 py-1 uppercase tracking-wider">
-                {registeredEvents.size} registered
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* ═══════════════════════════════════════════════════════
-            ERROR
-            ═══════════════════════════════════════════════════════ */}
-        {error && (
-          <div className="bg-coral-light border-[3px] border-navy rounded-2xl p-4 mb-5 shadow-[3px_3px_0_0_#000] flex items-center gap-3">
-            <div className="w-8 h-8 rounded-lg bg-coral flex items-center justify-center shrink-0">
-              <svg aria-hidden="true" className="w-4 h-4 text-snow" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.5-2.599 4.5H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003ZM12 8.25a.75.75 0 0 1 .75.75v3.75a.75.75 0 0 1-1.5 0V9a.75.75 0 0 1 .75-.75Zm0 8.25a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Z" clipRule="evenodd" />
-              </svg>
-            </div>
-            <p className="text-sm font-medium text-navy">{error}</p>
-          </div>
-        )}
-
-        {/* ═══════════════════════════════════════════════════════
-            CATEGORY FILTERS + VIEW TOGGLE
-            ═══════════════════════════════════════════════════════ */}
-        <div className="flex items-center gap-2 mb-6">
-          <div className="flex gap-2 overflow-x-auto pb-1 flex-1">
+        {/* Category Pills + List/Calendar Toggle */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex flex-wrap gap-1.5">
             {CATEGORIES.map((cat) => {
-              const pill = categoryPills[cat] || categoryPills.General;
               const isActive = activeCategory === cat;
               return (
                 <button
                   key={cat}
+                  type="button"
                   onClick={() => setActiveCategory(cat)}
-                  className={`px-5 py-2.5 font-bold text-xs uppercase tracking-wider rounded-xl border-[3px] transition-all whitespace-nowrap ${
+                  data-cursor="button"
+                  className={`px-3.5 py-1.5 border-2 font-mono text-[10px] font-bold uppercase whitespace-nowrap transition-colors ${
                     isActive
-                      ? `${pill.active} shadow-[3px_3px_0_0_#000]`
-                      : "text-slate hover:text-navy bg-snow border-navy/20 hover:border-navy"
+                      ? "border-[#070707] bg-[#0B0B0B] text-white"
+                      : "border-black/20 bg-white text-black/65 hover:border-[#070707]"
                   }`}
                 >
                   {cat}
@@ -1086,396 +1146,325 @@ function EventsPage() {
               );
             })}
           </div>
-          {/* List / Calendar toggle */}
-          <div className="flex shrink-0 gap-1 bg-ghost border-[3px] border-navy/20 rounded-xl p-1">
+          <div className="inline-flex border-2 border-[#070707] bg-white self-start sm:self-auto" role="tablist" aria-label="Events layout">
             <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "list"}
               onClick={() => setViewMode("list")}
-              className={`p-2 rounded-lg transition-all ${viewMode === "list" ? "bg-navy text-snow shadow-[2px_2px_0_0_#C8F31D]" : "text-slate hover:text-navy"}`}
-              aria-label="List view"
+              className={`px-3.5 py-1.5 font-mono text-[10px] font-bold uppercase transition-colors ${
+                viewMode === "list" ? "bg-[#F02B42] text-white" : "text-black/65 hover:bg-black/5"
+              }`}
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path fillRule="evenodd" d="M2.625 6.75a1.125 1.125 0 1 1 2.25 0 1.125 1.125 0 0 1-2.25 0Zm4.875 0A.75.75 0 0 1 8.25 6h12a.75.75 0 0 1 0 1.5h-12a.75.75 0 0 1-.75-.75ZM2.625 12a1.125 1.125 0 1 1 2.25 0 1.125 1.125 0 0 1-2.25 0ZM7.5 12a.75.75 0 0 1 .75-.75h12a.75.75 0 0 1 0 1.5h-12A.75.75 0 0 1 7.5 12Zm-4.875 5.25a1.125 1.125 0 1 1 2.25 0 1.125 1.125 0 0 1-2.25 0Zm4.875 0a.75.75 0 0 1 .75-.75h12a.75.75 0 0 1 0 1.5h-12a.75.75 0 0 1-.75-.75Z" clipRule="evenodd" />
-              </svg>
+              List
             </button>
             <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "calendar"}
               onClick={() => setViewMode("calendar")}
-              className={`p-2 rounded-lg transition-all ${viewMode === "calendar" ? "bg-navy text-snow shadow-[2px_2px_0_0_#C8F31D]" : "text-slate hover:text-navy"}`}
-              aria-label="Calendar view"
+              className={`px-3.5 py-1.5 font-mono text-[10px] font-bold uppercase border-l-2 border-[#070707] transition-colors ${
+                viewMode === "calendar" ? "bg-[#3EA898] text-[#070707]" : "text-black/65 hover:bg-black/5"
+              }`}
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12.75 12.75a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM7.5 15.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM8.25 17.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM9.75 15.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM10.5 17.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM12 15.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM12.75 17.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM14.25 15.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM15 17.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0ZM15.75 15.75a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5ZM16.5 17.25a.75.75 0 1 1-1.5 0 .75.75 0 0 1 1.5 0Z" />
-                <path fillRule="evenodd" d="M6.75 2.25A.75.75 0 0 1 7.5 3v1.5h9V3A.75.75 0 0 1 18 3v1.5h.75a3 3 0 0 1 3 3v11.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3H6V3a.75.75 0 0 1 .75-.75Zm13.5 9a1.5 1.5 0 0 0-1.5-1.5H5.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5Z" clipRule="evenodd" />
-              </svg>
+              Calendar
             </button>
           </div>
         </div>
 
-        {/* ═══════════════════════════════════════════════════════
-            CALENDAR VIEW
-            ═══════════════════════════════════════════════════════ */}
+        {/* ERROR */}
+        {error && (
+          <div className="bg-[#FFF1F2] border-2 border-[#F02B42] p-4 flex items-center gap-3">
+            <span className="px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase shrink-0">ERROR</span>
+            <p className="text-sm font-medium text-[#070707]">{error}</p>
+          </div>
+        )}
+
+        {/* CALENDAR VIEW */}
         {viewMode === "calendar" ? (
-          <EventCalendarView />
+          <div className="bg-white border-2 border-[#070707] p-4 sm:p-6">
+            <EventCalendarView />
+          </div>
         ) : (
         <>
 
-        {/* ═══════════════════════════════════════════════════════
-            EVENT CARDS
-            ═══════════════════════════════════════════════════════ */}
+        {/* EVENT CARDS */}
         {loading ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
             {[1, 2, 3].map((i) => (
-              <div key={i} className="bg-snow border-[3px] border-navy/15 rounded-3xl p-6 animate-pulse space-y-4">
-                <div className="h-32 bg-cloud rounded-2xl" />
-                <div className="h-5 bg-cloud rounded-lg w-3/4" />
-                <div className="h-4 bg-cloud rounded-md w-1/2" />
-              </div>
+              <div key={i} className="h-80 bg-white border-2 border-black/15 animate-pulse" />
             ))}
           </div>
         ) : filteredEvents.length === 0 ? (
-          <div className="bg-snow border-[3px] border-navy rounded-3xl p-12 text-center shadow-[4px_4px_0_0_#000]">
-            <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-sunny-light flex items-center justify-center">
-              <svg aria-hidden="true" className="w-8 h-8 text-sunny" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M6.75 2.25A.75.75 0 0 1 7.5 3v1.5h9V3A.75.75 0 0 1 18 3v1.5h.75a3 3 0 0 1 3 3v11.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3H6V3a.75.75 0 0 1 .75-.75Zm13.5 9a1.5 1.5 0 0 0-1.5-1.5H5.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5Z" clipRule="evenodd" />
-              </svg>
-            </div>
-            <h3 className="font-display font-black text-xl text-navy mb-2">
+          <div className="bg-[#0B0B0B] text-white border-2 border-[#070707] p-10 sm:p-12 text-center space-y-2">
+            <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#E0B434]">Empty Schedule</span>
+            <h3 className="font-display font-bold text-2xl">
               {activeCategory === "All" ? "No upcoming events" : `No ${activeCategory.toLowerCase()} events`}
             </h3>
-            <p className="text-sm text-slate">Check back later for new events</p>
+            <p className="text-sm text-white/60">Check back later for new departmental events.</p>
           </div>
         ) : (
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {filteredEvents.map((event, index) => {
-              const isRegistered = registeredEvents.has(event.id);
-              const isProcessing = registering === event.id;
-              const isFull = Boolean(event.maxAttendees && event.attendeeCount >= event.maxAttendees);
-              const transferMeta = eventTransfers[event.id];
-              const transferStatus = transferMeta?.status;
-              const transferRejected = transferStatus === "rejected";
-              const accent = cardAccents[index % cardAccents.length];
-              const rotation = index % 3 === 1 ? "rotate-[0.5deg] hover:rotate-0" : index % 3 === 2 ? "rotate-[-0.5deg] hover:rotate-0" : "";
+          <ScrollFocusReveal maxBlur={4} maxShift={12}>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+              {filteredEvents.map((event, index) => {
+                const isRegistered = registeredEvents.has(event.id);
+                const isProcessing = registering === event.id;
+                const isFull = Boolean(event.maxAttendees && event.attendeeCount >= event.maxAttendees);
+                const transferMeta = eventTransfers[event.id];
+                const transferStatus = transferMeta?.status;
+                const transferRejected = transferStatus === "rejected";
+                const topAccent = isRegistered
+                  ? "#84CC3D"
+                  : transferStatus === "pending"
+                    ? "#E0B434"
+                    : event.requiresPayment
+                      ? "#F02B42"
+                      : "#3EA898";
 
-              return (
-                <article
-                  key={event.id}
-                  className={`bg-snow border-[3px] ${accent.border} rounded-3xl overflow-hidden press-4 press-black transition-all cursor-pointer ${rotation}`}
-                  onClick={() => openEventDetails(event.id)}
-                >
-                  {/* Card Header — event image or colored accent */}
-                  {event.imageUrl ? (
-                    <div className="relative h-44 overflow-hidden">
-                      <img
-                        src={event.imageUrl}
-                        alt={event.title}
-                        className="w-full h-full object-cover"
-                      />
-                      {/* Overlay badges */}
-                      <div className="absolute inset-0 bg-gradient-to-t from-navy/60 to-transparent" />
-                      <div className="absolute bottom-3 left-4 flex items-end justify-between w-[calc(100%-2rem)]">
+                return (
+                  <StaggerReveal key={event.id} index={index} className="h-full">
+                    <div
+                      id={`event-${event.id}`}
+                      className={`h-full bg-white text-[#070707] border-2 border-t-4 flex flex-col justify-between cursor-pointer hover:bg-[#FAFAFA] transition-all ${
+                        highlightedEventId === event.id
+                          ? "border-[#F02B42] ring-2 ring-[#F02B42]/45 shadow-[0_0_0_4px_rgba(240,43,66,0.16)]"
+                          : "border-[#070707]"
+                      }`}
+                      style={{ borderTopColor: topAccent }}
+                    >
+                      <article onClick={() => openEventDetails(event.id)} className="flex flex-col h-full justify-between">
                         <div>
-                          <div className="font-display font-black text-4xl leading-none text-snow drop-shadow-md">
-                            {new Date(event.date).getDate()}
-                          </div>
-                          <p className="text-[10px] font-bold uppercase tracking-wider text-snow/80">
-                            {new Date(event.date).toLocaleDateString("en-US", { month: "short" })} {new Date(event.date).getFullYear()}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-1.5">
-                          <span className="text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 bg-snow/20 text-snow backdrop-blur-sm">
-                            {event.category}
-                          </span>
-                          {isRegistered && (
-                            <span className="text-[10px] font-bold text-navy bg-lime rounded-md px-2.5 py-1 uppercase tracking-wider">
-                              Going
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className={`${accent.header} p-5 relative overflow-hidden`}>
-                      <div className="absolute -bottom-6 -right-6 w-20 h-20 rounded-full bg-navy/5 pointer-events-none" />
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <div className={`font-display font-black text-5xl leading-none ${accent.dateText}`}>
-                            {new Date(event.date).getDate()}
-                          </div>
-                          <p className={`text-xs font-bold uppercase tracking-wider mt-1 ${accent.dateText} opacity-70`}>
-                            {new Date(event.date).toLocaleDateString("en-US", { month: "short" })} {new Date(event.date).getFullYear()}
-                          </p>
-                        </div>
-                        <div className="flex flex-col items-end gap-2">
-                          <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 ${accent.catBg} ${accent.catText}`}>
-                            {event.category}
-                          </span>
-                          {isRegistered && (
-                            <span className="text-[10px] font-bold text-navy bg-lime rounded-md px-2.5 py-1 uppercase tracking-wider">
-                              Going
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Body */}
-                  <div className="p-5 space-y-4">
-                    <div className="inline-flex items-center gap-1.5 rounded-md bg-lime-light border border-navy/15 px-2.5 py-1">
-                      <svg aria-hidden="true" className="w-3 h-3 text-navy" viewBox="0 0 24 24" fill="currentColor">
-                        <path fillRule="evenodd" d="M3.75 3a.75.75 0 0 1 .75.75v16.5a.75.75 0 0 1-1.5 0V3.75A.75.75 0 0 1 3.75 3ZM8.25 3a.75.75 0 0 1 .75.75v16.5a.75.75 0 0 1-1.5 0V3.75A.75.75 0 0 1 8.25 3Zm4.5 0a.75.75 0 0 1 .75.75v16.5a.75.75 0 0 1-1.5 0V3.75a.75.75 0 0 1 .75-.75Zm4.5 0a.75.75 0 0 1 .75.75v16.5a.75.75 0 0 1-1.5 0V3.75a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-                      </svg>
-                      <span className="text-[10px] font-bold uppercase tracking-[0.12em] text-navy">View details</span>
-                    </div>
-                    <div>
-                      <h3 className="font-display font-black text-lg text-navy mb-1.5 line-clamp-2 leading-snug">{event.title}</h3>
-                      <p className="text-xs text-slate line-clamp-2 leading-relaxed">{event.description}</p>
-                    </div>
-
-                    {/* Meta */}
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2.5 text-xs text-navy/60">
-                        <svg aria-hidden="true" className="w-4 h-4 text-slate shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z" clipRule="evenodd" />
-                        </svg>
-                        <span className="font-medium">{formatTime(event.date)} &middot; {formatDate(event.date)}</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-xs text-navy/60">
-                        <svg aria-hidden="true" className="w-4 h-4 text-slate shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M11.54 22.351l.07.04.028.016a.76.76 0 0 0 .723 0l.028-.015.071-.041a16.975 16.975 0 0 0 1.144-.742 19.58 19.58 0 0 0 2.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 0 0-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 0 0 2.682 2.282 16.975 16.975 0 0 0 1.145.742ZM12 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" clipRule="evenodd" />
-                        </svg>
-                        <span className="font-medium truncate">{event.location}</span>
-                      </div>
-                      <div className="flex items-center gap-2.5 text-xs text-navy/60">
-                        <svg aria-hidden="true" className="w-4 h-4 text-slate shrink-0" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M8.25 6.75a3.75 3.75 0 1 1 7.5 0 3.75 3.75 0 0 1-7.5 0ZM15.75 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM2.25 9.75a3 3 0 1 1 6 0 3 3 0 0 1-6 0ZM6.31 15.117A6.745 6.745 0 0 1 12 12a6.745 6.745 0 0 1 6.709 7.498.75.75 0 0 1-.372.568A12.696 12.696 0 0 1 12 21.75c-2.305 0-4.47-.612-6.337-1.684a.75.75 0 0 1-.372-.568 6.787 6.787 0 0 1 1.019-4.38Z" clipRule="evenodd" />
-                        </svg>
-                        <span className="font-medium">
-                          {event.attendeeCount} going{event.maxAttendees ? ` / ${event.maxAttendees} max` : ""}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Payment Badge for paid events */}
-                    {event.requiresPayment && (
-                      <div className={`flex items-center gap-2 px-3 py-2 rounded-xl border-[2px] ${
-                        paidEvents.has(event.id) 
-                          ? "bg-teal-light border-teal/30" 
-                          : transferRejected
-                          ? "bg-coral-light border-coral/30"
-                          : pendingTransfers.has(event.id)
-                          ? "bg-sunny-light border-sunny/30"
-                          : "bg-sunny-light border-sunny/30"
-                      }`}>
-                        <svg
-                          aria-hidden="true"
-                          className={`w-3.5 h-3.5 ${
-                            paidEvents.has(event.id) ? "text-teal" : transferRejected ? "text-coral" : "text-sunny"
-                          }`}
-                          fill="currentColor"
-                          viewBox="0 0 24 24"
-                        >
-                          <path d="M12 7.5a2.25 2.25 0 100 4.5 2.25 2.25 0 000-4.5z" />
-                          <path fillRule="evenodd" d="M1.5 4.875C1.5 3.839 2.34 3 3.375 3h17.25c1.035 0 1.875.84 1.875 1.875v12.75c0 1.035-.84 1.875-1.875 1.875H3.375A1.875 1.875 0 011.5 17.625V4.875z" clipRule="evenodd" />
-                        </svg>
-                        <span className={`text-[10px] font-bold uppercase tracking-wider ${
-                          paidEvents.has(event.id)
-                            ? "text-teal"
-                            : transferRejected
-                            ? "text-coral"
-                            : pendingTransfers.has(event.id)
-                            ? "text-sunny"
-                            : "text-navy/60"
-                        }`}>
-                          {paidEvents.has(event.id)
-                            ? "Paid"
-                            : transferRejected
-                            ? "Transfer Rejected"
-                            : pendingTransfers.has(event.id)
-                            ? "Transfer Pending Review"
-                            : `₦${(event.paymentAmount || 0).toLocaleString()} required`}
-                        </span>
-                      </div>
-                    )}
-
-                    {event.requiresPayment && transferStatus && !paidEvents.has(event.id) && (
-                      <div className={`rounded-xl border-[2px] px-3 py-2 ${transferRejected ? "bg-coral-light border-coral/30" : "bg-sunny-light border-sunny/30"}`}>
-                        <p className={`text-[10px] font-bold uppercase tracking-wider ${transferRejected ? "text-coral" : "text-sunny"}`}>
-                          {transferRejected ? "Latest transfer was rejected" : "Latest transfer is under review"}
-                        </p>
-                        {transferMeta?.adminNote && (
-                          <p className="text-[11px] text-navy mt-1">Admin note: {transferMeta.adminNote}</p>
-                        )}
-                      </div>
-                    )}
-
-                    {/* Action Buttons */}
-                    <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
-                    {isRegistered ? (
-                      <>
-                        {/* Receipt + Ticket Buttons for paid events */}
-                        {event.requiresPayment && paidEvents.has(event.id) && paymentRefs[event.id] && (
-                          <div className="flex gap-2">
-                            <button
-                              onClick={() => downloadReceipt(paymentRefs[event.id])}
-                              disabled={downloadingReceipt === paymentRefs[event.id]}
-                              className="flex-1 py-2.5 bg-lime border-[3px] border-navy rounded-xl font-display font-bold text-[10px] text-navy uppercase tracking-wider flex items-center justify-center gap-1.5 press-2 press-navy disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              {downloadingReceipt === paymentRefs[event.id] ? (
-                                <div className="w-3.5 h-3.5 border-2 border-navy border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
-                                  <path fillRule="evenodd" d="M12 2.25a.75.75 0 01.75.75v11.69l3.22-3.22a.75.75 0 111.06 1.06l-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5a.75.75 0 111.06-1.06l3.22 3.22V3a.75.75 0 01.75-.75zm-9 13.5a.75.75 0 01.75.75v2.25a1.5 1.5 0 001.5 1.5h13.5a1.5 1.5 0 001.5-1.5V16.5a.75.75 0 011.5 0v2.25a3 3 0 01-3 3H5.25a3 3 0 01-3-3V16.5a.75.75 0 01.75-.75z" clipRule="evenodd" />
-                                </svg>
-                              )}
-                              Receipt
-                            </button>
-                            <button
-                              onClick={() => downloadTicket(event.id, paymentRefs[event.id])}
-                              disabled={downloadingTicket === paymentRefs[event.id]}
-                              className="flex-1 py-2.5 bg-lavender border-[3px] border-navy rounded-xl font-display font-bold text-[10px] text-snow uppercase tracking-wider flex items-center justify-center gap-1.5 press-2 press-navy disabled:opacity-50 disabled:cursor-not-allowed"
-                            >
-                              {downloadingTicket === paymentRefs[event.id] ? (
-                                <div className="w-3.5 h-3.5 border-2 border-snow border-t-transparent rounded-full animate-spin" />
-                              ) : (
-                                <svg aria-hidden="true" className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 24 24">
-                                  <path fillRule="evenodd" d="M12 2.25a.75.75 0 01.75.75v11.69l3.22-3.22a.75.75 0 111.06 1.06l-4.5 4.5a.75.75 0 01-1.06 0l-4.5-4.5a.75.75 0 111.06-1.06l3.22 3.22V3a.75.75 0 01.75-.75zm-9 13.5a.75.75 0 01.75.75v2.25a1.5 1.5 0 001.5 1.5h13.5a1.5 1.5 0 001.5-1.5V16.5a.75.75 0 011.5 0v2.25a3 3 0 01-3 3H5.25a3 3 0 01-3-3V16.5a.75.75 0 01.75-.75z" clipRule="evenodd" />
-                                </svg>
-                              )}
-                              Ticket
-                            </button>
-                          </div>
-                        )}
-                        <button
-                          onClick={(e) => { e.stopPropagation(); setTicketModalEvent(event); }}
-                          className="w-full py-3 font-bold text-xs uppercase tracking-wider border-[3px] border-navy bg-navy text-snow hover:bg-navy/90 transition-all flex items-center justify-center gap-2 rounded-2xl mb-2"
-                        >
-                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z" />
-                          </svg>
-                          View Ticket
-                        </button>
-                        <button
-                          onClick={() => setUnregisterConfirmEventId(event.id)}
-                          disabled={isProcessing}
-                          className="w-full py-3 font-bold text-xs uppercase tracking-wider border-[3px] border-navy text-navy hover:bg-cloud transition-all disabled:opacity-50 flex items-center justify-center gap-2 rounded-2xl"
-                        >
-                          {isProcessing ? (
-                            <>
-                              <div className="w-4 h-4 border-[2px] border-navy border-t-transparent rounded-full animate-spin" />
-                              Processing…
-                            </>
+                          {event.imageUrl ? (
+                            <div className="relative h-44 overflow-hidden border-b border-black/15">
+                              <img src={event.imageUrl} alt={event.title} className="w-full h-full object-cover" />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/75 to-transparent" />
+                              <div className="absolute bottom-3 left-5 right-5 flex items-end justify-between">
+                                <div>
+                                  <div className="font-display font-bold text-3xl leading-none text-white">{new Date(event.date).getDate()}</div>
+                                  <p className="font-mono text-[10px] font-bold uppercase tracking-wider text-white/80">
+                                    {new Date(event.date).toLocaleDateString("en-US", { month: "short" })} {new Date(event.date).getFullYear()}
+                                  </p>
+                                </div>
+                                <div className="flex flex-col items-end gap-1">
+                                  <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 bg-[#070707] text-white">{event.category}</span>
+                                  {isRegistered && <span className="font-mono text-[10px] font-bold uppercase px-2 py-0.5 bg-[#54C1AF] text-[#070707]">Going</span>}
+                                </div>
+                              </div>
+                            </div>
                           ) : (
-                            <>
-                              <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                                <path fillRule="evenodd" d="M5.47 5.47a.75.75 0 0 1 1.06 0L12 10.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L13.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                              </svg>
-                              Unregister
-                            </>
+                            <div className="bg-[#0B0B0B] text-white p-6 pt-8 border-b border-white/15 flex items-start justify-between">
+                              <div>
+                                <div className="font-display font-bold text-4xl leading-none text-white">{new Date(event.date).getDate()}</div>
+                                <p className="font-mono text-[11px] uppercase tracking-wider text-[#F02B42] mt-1">
+                                  {new Date(event.date).toLocaleDateString("en-US", { month: "short" })} {new Date(event.date).getFullYear()}
+                                </p>
+                              </div>
+                              <div className="flex flex-col items-end gap-1.5">
+                                <span className="px-2 py-0.5 bg-white text-[#070707] font-mono text-[10px] font-bold uppercase">{event.category}</span>
+                                {isRegistered && <span className="px-2 py-0.5 bg-[#54C1AF] text-[#070707] font-mono text-[10px] font-bold uppercase">Going</span>}
+                              </div>
+                            </div>
                           )}
-                        </button>
-                      </>
-                    ) : event.requiresPayment && !paidEvents.has(event.id) ? (
-                      /* Paid event - needs payment first */
-                      pendingTransfers.has(event.id) ? (
-                        <div className="w-full py-3 text-center font-bold text-xs uppercase tracking-wider border-[3px] border-sunny/40 text-sunny bg-sunny-light rounded-2xl">
-                          Transfer Under Review
+
+                          <div className="p-6 space-y-3">
+                            <h3 className="font-display font-bold text-xl text-[#070707] line-clamp-2 leading-snug">{event.title}</h3>
+                            <p className="text-xs text-black/65 line-clamp-2 leading-relaxed">{event.description}</p>
+                            <div className="space-y-1 pt-1 font-mono text-[11px] text-black/60">
+                              <p>{formatTime(event.date)} · {formatDate(event.date)}</p>
+                              <p className="truncate">{event.location}</p>
+                              <p className="font-bold text-black/75 pt-0.5">
+                                {event.attendeeCount} going{event.maxAttendees ? ` / ${event.maxAttendees} max` : ""}
+                              </p>
+                            </div>
+                          </div>
                         </div>
-                      ) : transferRejected ? (
-                        <button
-                          onClick={() => openPaymentModal(event)}
-                          className="w-full py-3 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 rounded-2xl border-[3px] bg-coral text-snow border-navy press-3 press-black"
-                        >
-                          Resubmit Transfer / Pay Now
-                        </button>
-                      ) : (
-                        <button
-                          onClick={() => openPaymentModal(event)}
-                          disabled={!!paying || isFull}
-                          className={`w-full py-3 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 rounded-2xl border-[3px] ${
-                            isFull
-                              ? "bg-cloud text-slate border-navy/20 cursor-not-allowed"
-                              : "bg-sunny text-navy border-navy press-3 press-navy disabled:opacity-50"
-                          }`}
-                        >
-                          {paying === event.id ? (
-                            <>
-                              <div className="w-4 h-4 border-[2px] border-navy border-t-transparent rounded-full animate-spin" />
-                              Processing…
-                            </>
-                          ) : isFull ? (
-                            "Event Full"
-                          ) : (
-                            <>
-                              <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+
+                        <div className="px-6 pb-6 pt-3 border-t border-black/10 space-y-3">
+                          {/* Payment Badge for paid events */}
+                          {event.requiresPayment && (
+                            <div className={`flex items-center gap-2 px-3 py-2 border font-mono ${
+                              paidEvents.has(event.id)
+                                ? "bg-[#54C1AF]/15 border-[#54C1AF]"
+                                : transferRejected
+                                ? "bg-[#F02B42]/10 border-[#F02B42]/50"
+                                : pendingTransfers.has(event.id)
+                                ? "bg-black/5 border-black/25"
+                                : "bg-[#FAFAFA] border-black/15"
+                            }`}>
+                              <svg
+                                aria-hidden="true"
+                                className={`w-3.5 h-3.5 ${
+                                  paidEvents.has(event.id) ? "text-[#0F766E]" : transferRejected ? "text-[#F02B42]" : "text-black/60"
+                                }`}
+                                fill="currentColor"
+                                viewBox="0 0 24 24"
+                              >
                                 <path d="M12 7.5a2.25 2.25 0 100 4.5 2.25 2.25 0 000-4.5z" />
                                 <path fillRule="evenodd" d="M1.5 4.875C1.5 3.839 2.34 3 3.375 3h17.25c1.035 0 1.875.84 1.875 1.875v12.75c0 1.035-.84 1.875-1.875 1.875H3.375A1.875 1.875 0 011.5 17.625V4.875z" clipRule="evenodd" />
                               </svg>
-                              Pay ₦{(event.paymentAmount || 0).toLocaleString()} & Register
-                            </>
+                              <span className={`text-[10px] font-bold uppercase tracking-wider ${
+                                paidEvents.has(event.id)
+                                  ? "text-[#0F766E]"
+                                  : transferRejected
+                                  ? "text-[#F02B42]"
+                                  : "text-black/75"
+                              }`}>
+                                {paidEvents.has(event.id)
+                                  ? "Paid"
+                                  : transferRejected
+                                  ? "Transfer Rejected"
+                                  : pendingTransfers.has(event.id)
+                                  ? "Transfer Pending Review"
+                                  : `₦${(event.paymentAmount || 0).toLocaleString()} required`}
+                              </span>
+                            </div>
                           )}
-                        </button>
-                      )
-                    ) : (
-                      /* Free event or already paid */
-                      <button
-                        onClick={() => handleRegister(event.id)}
-                        disabled={isProcessing || isFull}
-                        className={`w-full py-3 font-bold text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 rounded-2xl border-[3px] ${
-                          isFull
-                            ? "bg-cloud text-slate border-navy/20 cursor-not-allowed"
-                            : "bg-lime text-navy border-navy press-3 press-navy disabled:opacity-50"
-                        }`}
-                      >
-                        {isProcessing ? (
-                          <>
-                            <div className="w-4 h-4 border-[2px] border-navy border-t-transparent rounded-full animate-spin" />
-                            Processing…
-                          </>
-                        ) : isFull ? (
-                          "Event Full"
-                        ) : (
-                          <>
-                            Register Now
-                            <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                              <path fillRule="evenodd" d="M12.97 3.97a.75.75 0 0 1 1.06 0l7.5 7.5a.75.75 0 0 1 0 1.06l-7.5 7.5a.75.75 0 1 1-1.06-1.06l6.22-6.22H3a.75.75 0 0 1 0-1.5h16.19l-6.22-6.22a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                            </svg>
-                          </>
-                        )}
-                      </button>
-                    )}
+
+                          {event.requiresPayment && transferStatus && !paidEvents.has(event.id) && (
+                            <div className={`border px-3 py-2 ${transferRejected ? "bg-[#F02B42]/10 border-[#F02B42]/40" : "bg-[#FAFAFA] border-black/20"}`}>
+                              <p className={`font-mono text-[10px] font-bold uppercase tracking-wider ${transferRejected ? "text-[#F02B42]" : "text-black/75"}`}>
+                                {transferRejected ? "Latest transfer was rejected" : "Latest transfer is under review"}
+                              </p>
+                              {transferMeta?.adminNote && (
+                                <p className="text-[11px] text-black mt-1">Admin note: {transferMeta.adminNote}</p>
+                              )}
+                            </div>
+                          )}
+
+                          {/* Action Buttons */}
+                          <div className="space-y-2" onClick={(e) => e.stopPropagation()}>
+                            {isRegistered ? (
+                              <>
+                                {event.requiresPayment && paidEvents.has(event.id) && paymentRefs[event.id] && (
+                                  <div className="flex gap-2">
+                                    <button
+                                      onClick={() => downloadReceipt(paymentRefs[event.id])}
+                                      disabled={downloadingReceipt === paymentRefs[event.id]}
+                                      data-cursor="button"
+                                      className={`${TACTILE_LIGHT} flex-1 py-2.5 text-[10px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50`}
+                                    >
+                                      {downloadingReceipt === paymentRefs[event.id] && (
+                                        <GearSpinner size={12} className="text-[#070707]" label="Downloading receipt" />
+                                      )}
+                                      <span>Receipt</span>
+                                    </button>
+                                    <button
+                                      onClick={() => downloadTicket(event.id, paymentRefs[event.id])}
+                                      disabled={downloadingTicket === paymentRefs[event.id]}
+                                      data-cursor="button"
+                                      className={`${TACTILE_DARK} flex-1 py-2.5 text-[10px] font-bold flex items-center justify-center gap-1.5 disabled:opacity-50`}
+                                    >
+                                      {downloadingTicket === paymentRefs[event.id] && (
+                                        <GearSpinner size={12} className="text-white" label="Downloading ticket" />
+                                      )}
+                                      <span>Ticket</span>
+                                    </button>
+                                  </div>
+                                )}
+                                <button
+                                  onClick={(e) => { e.stopPropagation(); setTicketModalEvent(event); }}
+                                  data-cursor="button"
+                                  className={`${TACTILE_DARK} w-full py-2.5 text-xs font-bold`}
+                                >
+                                  View Ticket →
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    const ics = buildSingleEventIcs({
+                                      uid: `iesa-event-${event.id}`,
+                                      title: event.title,
+                                      startDate: event.date,
+                                      endDate: event.endDate,
+                                      location: event.location,
+                                      description: event.description,
+                                    });
+                                    downloadIcsFile(
+                                      `IESA_${event.title.replace(/[^a-z0-9]+/gi, "_").slice(0, 40)}.ics`,
+                                      ics,
+                                    );
+                                    toast.success("Added event calendar file (.ics)");
+                                  }}
+                                  data-cursor="button"
+                                  className={`${TACTILE_LIGHT} w-full py-2 text-[11px] font-bold`}
+                                >
+                                  Add to Calendar (.ics)
+                                </button>
+                                <button
+                                  onClick={() => setUnregisterConfirmEventId(event.id)}
+                                  disabled={isProcessing}
+                                  data-cursor="button"
+                                  className={`${TACTILE_LIGHT} w-full py-2.5 text-xs font-bold disabled:opacity-50`}
+                                >
+                                  {isProcessing ? "Processing..." : "Unregister ×"}
+                                </button>
+                              </>
+                            ) : event.requiresPayment && !paidEvents.has(event.id) ? (
+                              pendingTransfers.has(event.id) ? (
+                                <div className="w-full py-2.5 text-center font-mono font-bold text-[11px] uppercase tracking-wider border border-black/25 bg-[#FAFAFA] text-black/70">
+                                  Transfer Under Review
+                                </div>
+                              ) : transferRejected ? (
+                                <button
+                                  onClick={() => openPaymentModal(event)}
+                                  data-cursor="button"
+                                  className={`${TACTILE_CRIMSON} w-full py-3 text-xs font-bold`}
+                                >
+                                  Resubmit Transfer / Pay Now →
+                                </button>
+                              ) : (
+                                <button
+                                  onClick={() => openPaymentModal(event)}
+                                  disabled={!!paying || isFull}
+                                  data-cursor="button"
+                                  className={`w-full py-3 font-bold text-xs ${
+                                    isFull ? "bg-black/10 text-black/40 cursor-not-allowed" : TACTILE_CRIMSON
+                                  }`}
+                                >
+                                  {paying === event.id
+                                    ? "Processing..."
+                                    : isFull
+                                    ? "Event Full"
+                                    : `Pay ₦${(event.paymentAmount || 0).toLocaleString()} & Register →`}
+                                </button>
+                              )
+                            ) : (
+                              <button
+                                onClick={() => handleRegister(event.id)}
+                                disabled={isProcessing || isFull}
+                                data-cursor="button"
+                                className={`w-full py-3 font-bold text-xs ${
+                                  isFull ? "bg-black/10 text-black/40 cursor-not-allowed" : TACTILE_CRIMSON
+                                }`}
+                              >
+                                {isProcessing ? (
+                                  <>
+                                    <GearSpinner size={14} className="text-white" label="Registering" />
+                                    <span>Processing...</span>
+                                  </>
+                                ) : isFull ? (
+                                  "Event Full"
+                                ) : (
+                                  <span>Register Now →</span>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </article>
                     </div>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+                  </StaggerReveal>
+                );
+              })}
+            </div>
+          </ScrollFocusReveal>
         )}
         </>
         )}
         </>
         ) : (
-          <div className="space-y-5">
-            <div className="bg-lavender border-[4px] border-navy rounded-[2rem] p-7 md:p-8 shadow-[6px_6px_0_0_#000] relative overflow-hidden">
-              <svg aria-hidden="true" className="absolute top-6 right-8 w-5 h-5 text-snow/30 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-              </svg>
-              <p className="text-[10px] font-bold text-snow/70 uppercase tracking-[0.14em] mb-2">Highlights</p>
-              <h2 className="font-display font-black text-3xl md:text-4xl text-snow leading-[0.95] mb-3">Event Photo Gallery</h2>
-              <p className="text-sm text-snow/90 max-w-3xl leading-relaxed">
-                Browse event albums, open sub-folders, and preview images directly inside the dashboard.
-              </p>
-              <div className="flex flex-wrap gap-2 mt-4">
-                <span className="text-[10px] font-bold text-navy bg-snow rounded-md px-2.5 py-1 uppercase tracking-wider border border-navy/20">
-                  Albums: {galleryFoldersCount}
-                </span>
-                <span className="text-[10px] font-bold text-navy bg-coral-light rounded-md px-2.5 py-1 uppercase tracking-wider border border-navy/20">
-                  Images: {galleryImagesCount}
-                </span>
-                <span className="text-[10px] font-bold text-navy bg-lime-light rounded-md px-2.5 py-1 uppercase tracking-wider border border-navy/20">
-                  Previewable: {galleryPreviewableCount}
-                </span>
-              </div>
-            </div>
+          <div className="space-y-6">
 
             {!EVENT_GALLERY_FOLDER_ID ? (
               <div className="bg-sunny-light border-[3px] border-navy rounded-2xl p-5 shadow-[4px_4px_0_0_#000]">
@@ -1670,7 +1659,8 @@ function EventsPage() {
             )}
           </div>
         )}
-      </div>
+        </div>
+      </section>
 
       {activeSubPage === "gallery" && (drive.viewingFile || drive.viewerLoading) && (
         <ResourceViewer

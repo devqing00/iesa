@@ -1,7 +1,9 @@
 "use client";
 
 import React, { useRef } from "react";
-import { PersonalizationTag } from "@/components/ui/RichTextEditor";
+import { Info } from "lucide-react";
+import type { PersonalizationTag } from "@/components/ui/RichTextEditor";
+import { ADMIN_INPUT } from "@/components/admin/AdminModal";
 
 interface RichTitleEditorProps {
   value: string;
@@ -40,7 +42,6 @@ export default function RichTitleEditor({
     const nextValue = value.slice(0, start) + tag + value.slice(end);
     onChange(nextValue);
 
-    // Re-focus and set cursor position after inserted tag
     setTimeout(() => {
       input.focus();
       const newPos = start + tag.length;
@@ -48,14 +49,13 @@ export default function RichTitleEditor({
     }, 0);
   };
 
-  // Check if title uses any personalization variables
   const detectedTags = availableVariables.filter((v) => {
     const tag = v.tag || v.value || "";
     return tag && value.includes(tag);
   });
 
   return (
-    <div className={`space-y-2 ${className}`}>
+    <div className={`space-y-2.5 ${className}`}>
       <div className="relative">
         <input
           ref={inputRef}
@@ -63,21 +63,21 @@ export default function RichTitleEditor({
           value={value}
           onChange={(e) => onChange(e.target.value)}
           placeholder={placeholder}
-          className={`w-full px-4 py-3 rounded-2xl bg-ghost border-[3px] text-navy font-bold text-base placeholder:text-slate/60 focus:outline-none transition-all ${
-            error ? "border-coral" : "border-navy focus:border-navy"
+          className={`${ADMIN_INPUT} pr-16 font-medium text-base ${
+            error ? "!border-[#F02B42]" : ""
           }`}
           maxLength={300}
         />
-        <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5 pointer-events-none">
-          <span className="text-[11px] font-mono font-bold text-slate/60">
+        <div className="absolute right-3.5 top-1/2 -translate-y-1/2 pointer-events-none">
+          <span className="font-mono text-[10px] font-bold tracking-[0.06em] text-white/40 tabular-nums">
             {value.length}/300
           </span>
         </div>
       </div>
 
-      {/* Quick Insert Variable Badges */}
+      {/* Quick Insert Variable Tags */}
       <div className="flex items-center gap-1.5 flex-wrap">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-slate shrink-0">
+        <span className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-white/45 shrink-0 mr-1">
           Insert Tag:
         </span>
         {availableVariables.map((v, idx) => {
@@ -88,30 +88,39 @@ export default function RichTitleEditor({
               key={tagValue || idx}
               type="button"
               onClick={() => insertTag(tagValue)}
-              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-xs font-bold text-navy bg-snow border-[2px] border-navy/20 hover:border-navy hover:bg-lime/20 transition-all cursor-pointer press-1 press-navy"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 border border-white/15 bg-[#0B0B0E] text-white/80 hover:border-[#84CC3D] hover:text-white transition-colors cursor-pointer"
               title={`Insert ${v.label} (${desc})`}
             >
-              <span className="text-navy font-mono text-[11px]">{tagValue}</span>
-              <span className="text-slate text-[10px]">({v.label})</span>
+              <span className="font-mono text-[10.5px] font-bold text-[#84CC3D]">
+                {tagValue}
+              </span>
+              <span className="font-mono text-[9.5px] text-white/45">
+                {v.label}
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Detected Tags Resolution Hint */}
+      {/* Detected Tags Hint */}
       {detectedTags.length > 0 && (
-        <div className="flex items-center gap-2 p-2 rounded-xl bg-lime/20 border border-lime/60 text-[11px] text-navy">
-          <svg className="w-3.5 h-3.5 text-navy shrink-0" viewBox="0 0 20 20" fill="currentColor">
-            <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7-4a1 1 0 11-2 0 1 1 0 012 0zM9 9a.75.75 0 000 1.5h.253a.25.25 0 01.244.304l-.459 2.066A1.75 1.75 0 0010.747 15H11a.75.75 0 000-1.5h-.253a.25.25 0 01-.244-.304l.459-2.066A1.75 1.75 0 009.253 9H9z" clipRule="evenodd" />
-          </svg>
+        <div className="flex items-center gap-2 px-3 py-2 border border-[#84CC3D]/35 bg-[#84CC3D]/10 text-xs text-white/85">
+          <Info className="h-3.5 w-3.5 text-[#84CC3D] shrink-0" />
           <span>
             Personalized title detected:{" "}
-            <strong>{detectedTags.map((t) => t.label).join(", ")}</strong> will auto-fill for each student!
+            <strong className="text-[#84CC3D] font-semibold">
+              {detectedTags.map((t) => t.label).join(", ")}
+            </strong>{" "}
+            will auto-fill for each student.
           </span>
         </div>
       )}
 
-      {error && <p className="text-xs text-coral font-bold">{error}</p>}
+      {error && (
+        <p className="font-mono text-[10.5px] text-[#F02B42] font-bold">
+          {error}
+        </p>
+      )}
     </div>
   );
 }

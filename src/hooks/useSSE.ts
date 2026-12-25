@@ -1,44 +1,34 @@
 /**
- * useSSE — Real-time WebSocket events hook
+ * useSSE — Ref-counted singleton real-time WebSocket hook
  *
- * Opens a persistent WebSocket connection to the backend realtime stream.
- * When an event arrives, it calls SWR `mutate()` on the relevant cache
- * keys so dashboard data refreshes automatically.
- *
- * @example
- * ```tsx
- * import { useSSE } from "@/hooks/useSSE";
- *
- * function DashboardLayout() {
- *   useSSE(); // auto-connects when authenticated
- * }
- * ```
+ * Maintains a single shared WebSocket connection per authenticated user across
+ * all mounted layouts (Admin / Student / Alumni) and React StrictMode double
+ * mounts. Dispatches SWR `mutate()` calls when backend events arrive.
  */
 
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect } from "react";
 import { mutate } from "swr";
 import { useAuth } from "@/context/AuthContext";
 import { API_BASE_URL } from "@/lib/api/client";
 
-// Map SSE event types → SWR cache keys that should be revalidated
+// Map realtime event types → SWR cache keys that should be revalidated
 const EVENT_KEY_MAP: Record<string, string[]> = {
   announcement_created: ["/api/v1/announcements/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
   announcement_updated: ["/api/v1/announcements/", "/api/v1/student/dashboard"],
   announcement_deleted: ["/api/v1/announcements/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
-  event_created:        ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
-  event_updated:        ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
-  event_deleted:        ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
-  payment_created:      ["/api/v1/payments/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
-  enrollment_created:   ["/api/v1/admin/stats"],
-  enrollment_deleted:   ["/api/v1/admin/stats"],
+  event_created: ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
+  event_updated: ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
+  event_deleted: ["/api/v1/events/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
+  payment_created: ["/api/v1/payments/", "/api/v1/student/dashboard", "/api/v1/admin/stats"],
+  enrollment_created: ["/api/v1/admin/stats"],
+  enrollment_deleted: ["/api/v1/admin/stats"],
   notification_created: ["/api/v1/notifications/"],
   class_status_updated: ["/api/v1/student/dashboard", "/api/v1/timetable/classes"],
   class_cancelled: ["/api/v1/student/dashboard", "/api/v1/timetable/classes"],
 };
 
-// Realtime events that should also trigger a notification bell refresh
 const NOTIFICATION_EVENTS = new Set([
   "notification_created",
   "announcement_created",
@@ -55,14 +45,12 @@ const TIMETABLE_EVENTS = new Set([
   "class_cancelled",
 ]);
 
-/** Revalidate all SWR keys associated with an event type. */
 function revalidateForEvent(eventType: string) {
   const keys = EVENT_KEY_MAP[eventType];
   if (!keys) return;
   for (const key of keys) {
-    mutate(key);
+    void mutate(key);
   }
-  // Dispatch custom event so NotificationBell can refresh without waiting for poll
   if (NOTIFICATION_EVENTS.has(eventType)) {
     window.dispatchEvent(new CustomEvent("sse:notification"));
   }
@@ -79,74 +67,166 @@ function buildRealtimeWsUrl(token: string): string {
   return base.toString();
 }
 
+// ── Module-level singleton connection state ─────────────────────────────────
+let sharedWs: WebSocket | null = null;
+let subscriberCount = 0;
+let activeUserId: string | null = null;
+let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+let closeGraceTimer: ReturnType<typeof setTimeout> | null = null;
+let retryCount = 0;
+let connectGeneration = 0;
+let latestTokenGetter: (() => Promise<string | null>) | null = null;
+
+function clearTimers() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (closeGraceTimer) {
+    clearTimeout(closeGraceTimer);
+    closeGraceTimer = null;
+  }
+}
+
+function closeSharedSocket() {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  const ws = sharedWs;
+  sharedWs = null;
+  activeUserId = null;
+  if (ws) {
+    ws.onopen = null;
+    ws.onmessage = null;
+    ws.onerror = null;
+    ws.onclose = null;
+    try {
+      ws.close();
+    } catch {
+      // ignore close errors
+    }
+  }
+}
+
+async function ensureConnected(uid: string) {
+  if (typeof window === "undefined") return;
+
+  if (
+    sharedWs &&
+    activeUserId === uid &&
+    (sharedWs.readyState === WebSocket.OPEN || sharedWs.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  if (activeUserId && activeUserId !== uid) {
+    closeSharedSocket();
+  }
+
+  const myGen = ++connectGeneration;
+  const getToken = latestTokenGetter;
+  if (!getToken) return;
+
+  const token = await getToken();
+  if (!token || connectGeneration !== myGen || subscriberCount === 0) {
+    return;
+  }
+
+  // Re-check in case another call opened a socket while awaiting token
+  if (
+    sharedWs &&
+    activeUserId === uid &&
+    (sharedWs.readyState === WebSocket.OPEN || sharedWs.readyState === WebSocket.CONNECTING)
+  ) {
+    return;
+  }
+
+  closeSharedSocket();
+  activeUserId = uid;
+
+  const ws = new WebSocket(buildRealtimeWsUrl(token));
+  sharedWs = ws;
+
+  ws.onopen = () => {
+    retryCount = 0;
+  };
+
+  ws.onmessage = (event) => {
+    try {
+      const parsed = JSON.parse(event.data) as { type?: string };
+      const eventType = parsed?.type;
+      if (!eventType || eventType === "heartbeat" || eventType === "pong") return;
+      revalidateForEvent(eventType);
+    } catch {
+      // ignore malformed frames
+    }
+  };
+
+  ws.onerror = () => {
+    try {
+      ws.close();
+    } catch {
+      // ignore
+    }
+  };
+
+  ws.onclose = () => {
+    if (sharedWs !== ws) return;
+    sharedWs = null;
+    if (subscriberCount <= 0 || !activeUserId) return;
+
+    const targetUid = activeUserId;
+    const delay = Math.min(1000 * 2 ** retryCount, 30_000);
+    retryCount += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      if (subscriberCount > 0 && activeUserId === targetUid) {
+        void ensureConnected(targetUid);
+      }
+    }, delay);
+  };
+}
+
 /**
- * Hook that opens a WebSocket connection when the user is authenticated.
- * Automatically reconnects on disconnection with exponential back-off.
+ * Opens or reuses the shared authenticated WebSocket stream.
  */
 export function useSSE() {
   const { user, getAccessToken } = useAuth();
-  const wsRef = useRef<WebSocket | null>(null);
-  const retryRef = useRef(0);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const connectRef = useRef<(() => Promise<void>) | null>(null);
-
-  const connect = useCallback(async () => {
-    // Don't connect if no user or SSR
-    if (!user || typeof window === "undefined") return;
-
-    const token = await getAccessToken();
-    if (!token) return;
-
-    // Close existing connection
-    wsRef.current?.close();
-
-    const wsUrl = buildRealtimeWsUrl(token);
-    const ws = new WebSocket(wsUrl);
-    wsRef.current = ws;
-
-    ws.onopen = () => {
-      retryRef.current = 0; // reset back-off on successful connect
-    };
-
-    ws.onmessage = (event) => {
-      try {
-        const parsed = JSON.parse(event.data) as { type?: string };
-        const eventType = parsed?.type;
-        if (!eventType || eventType === "heartbeat" || eventType === "pong") return;
-        revalidateForEvent(eventType);
-      } catch {
-        // ignore malformed frames
-      }
-    };
-
-    ws.onerror = () => {
-      ws.close();
-    };
-
-    ws.onclose = () => {
-      wsRef.current = null;
-
-      // Exponential back-off: 1s, 2s, 4s, 8s … capped at 30s
-      const delay = Math.min(1000 * 2 ** retryRef.current, 30_000);
-      retryRef.current += 1;
-
-      timerRef.current = setTimeout(() => {
-        void connectRef.current?.();
-      }, delay);
-    };
-  }, [user, getAccessToken]);
+  const uid = user?.id ?? null;
 
   useEffect(() => {
-    connectRef.current = connect;
-  }, [connect]);
+    latestTokenGetter = getAccessToken;
+  }, [getAccessToken]);
 
   useEffect(() => {
-    void connect();
+    if (!uid) {
+      closeSharedSocket();
+      return;
+    }
+
+    if (closeGraceTimer) {
+      clearTimeout(closeGraceTimer);
+      closeGraceTimer = null;
+    }
+
+    subscriberCount += 1;
+    void ensureConnected(uid);
 
     return () => {
-      wsRef.current?.close();
-      wsRef.current = null;
-      if (timerRef.current) clearTimeout(timerRef.current);
+      subscriberCount = Math.max(0, subscriberCount - 1);
+      if (subscriberCount === 0) {
+        // Short grace period avoids churn during React StrictMode double-mounts
+        // and instant Admin ↔ Student layout transitions.
+        clearTimers();
+        closeGraceTimer = setTimeout(() => {
+          closeGraceTimer = null;
+          if (subscriberCount === 0) {
+            connectGeneration += 1;
+            closeSharedSocket();
+          }
+        }, 300);
+      }
     };
-  }, [connect]);
+  }, [uid]);
 }

@@ -79,14 +79,20 @@ async def create_payment(
     created_payment = await payments.find_one({"_id": result.inserted_id})
     created_payment["_id"] = str(created_payment["_id"])
     
-    await AuditLogger.log(
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
         action=AuditLogger.PAYMENT_CREATED,
-        actor_id=user.get("_id", ""),
-        actor_email=user.get("email", ""),
         resource_type="payment",
         resource_id=str(result.inserted_id),
+        resource_label=payment_data.title,
         session_id=str(session["_id"]),
-        details={"amount": payment_data.amount, "category": payment_data.category}
+        details={
+            "title": payment_data.title,
+            "amount": payment_data.amount,
+            "category": payment_data.category,
+            "mandatory": getattr(payment_data, "mandatory", True),
+        },
     )
     from app.routers.sse import publish
     from app.core.cache import cache_delete, cache_delete_pattern
@@ -96,21 +102,129 @@ async def create_payment(
     return Payment(**created_payment)
 
 
+def _is_basic_dues_doc(doc: dict) -> bool:
+    """Return True if a payment document represents annual Basic Departmental Dues."""
+    if doc.get("isBasicDues"):
+        return True
+    cat = str(doc.get("category") or "").strip().lower()
+    if cat == "dues":
+        return True
+    title = str(doc.get("title") or "").strip().lower()
+    return "basic dues" in title
+
+
+async def _is_payment_admin(db, user: dict) -> bool:
+    """Check whether the user has permission to inspect all session payments."""
+    role = str(user.get("role") or "").lower()
+    if role in ("admin", "superadmin"):
+        return True
+    try:
+        from app.core.permissions import get_user_permissions
+        uid = str(user.get("_id") or user.get("id") or "")
+        if not uid:
+            return False
+        active_session = await db["sessions"].find_one({"isActive": True}, {"_id": 1})
+        perms = await get_user_permissions(uid, str(active_session["_id"]) if active_session else None)
+        return "payment:view_all" in perms or "payment:create" in perms
+    except Exception:
+        return False
+
+
+@router.get("/sessions")
+async def list_payment_sessions(user: dict = Depends(get_current_user)):
+    """
+    List academic sessions available for dues payment.
+    - Default/first: active session (all dues counted).
+    - Past sessions: included if they have a Basic Dues item, showing paid/pending/unpaid status.
+    """
+    db = get_database()
+    if (
+        user.get("role") == "student"
+        and user.get("department", "Industrial Engineering") != "Industrial Engineering"
+    ):
+        return {"activeSessionId": None, "sessions": []}
+
+    user_id = str(user.get("_id") or user.get("id") or "")
+    all_sessions = await db["sessions"].find({}).sort("name", -1).to_list(length=50)
+    if not all_sessions:
+        return {"activeSessionId": None, "sessions": []}
+
+    # Sort active session first, then newest name descending
+    all_sessions.sort(key=lambda s: (0 if s.get("isActive") else 1, ""), reverse=False)
+    active_sess = next((s for s in all_sessions if s.get("isActive")), all_sessions[0])
+    active_id = str(active_sess["_id"])
+
+    session_ids = [str(s["_id"]) for s in all_sessions]
+    all_payments = await db["payments"].find({"sessionId": {"$in": session_ids}}).to_list(length=500)
+    pending_transfers = await db["bankTransfers"].find(
+        {"studentId": user_id, "status": "pending"},
+        {"paymentId": 1},
+    ).to_list(length=200)
+    pending_payment_ids = {str(t.get("paymentId")) for t in pending_transfers if t.get("paymentId")}
+
+    payments_by_session: dict[str, list[dict]] = {}
+    for p in all_payments:
+        sid = str(p.get("sessionId") or "")
+        payments_by_session.setdefault(sid, []).append(p)
+
+    result_sessions = []
+    for s in all_sessions:
+        sid = str(s["_id"])
+        is_active = bool(s.get("isActive"))
+        sess_payments = payments_by_session.get(sid, [])
+        basic_doc = next((p for p in sess_payments if _is_basic_dues_doc(p)), None)
+
+        if not is_active and not basic_doc:
+            continue
+
+        relevant = sess_payments if is_active else ([basic_doc] if basic_doc else [])
+        total_count = len(relevant)
+        unpaid_count = 0
+        for p in relevant:
+            paid_by_clean = {str(uid) for uid in (p.get("paidBy") or []) if uid is not None}
+            if user_id not in paid_by_clean:
+                unpaid_count += 1
+
+        basic_info = None
+        if basic_doc:
+            bid = str(basic_doc["_id"])
+            paid_by_clean = {str(uid) for uid in (basic_doc.get("paidBy") or []) if uid is not None}
+            dl = basic_doc.get("deadline")
+            basic_info = {
+                "id": bid,
+                "title": basic_doc.get("title", "Basic Dues"),
+                "amount": float(basic_doc.get("amount", 0)),
+                "hasPaid": user_id in paid_by_clean,
+                "pendingTransfer": bid in pending_payment_ids,
+                "deadline": dl.isoformat() if hasattr(dl, "isoformat") else str(dl) if dl else None,
+            }
+
+        result_sessions.append({
+            "id": sid,
+            "name": s.get("name", ""),
+            "isActive": is_active,
+            "isHistorical": bool(s.get("isHistorical", False)),
+            "totalCount": total_count,
+            "unpaidCount": unpaid_count,
+            "basicDues": basic_info,
+        })
+
+    return {"activeSessionId": active_id, "sessions": result_sessions}
+
+
 @router.get("/")
 async def list_payments(
     session_id: Optional[str] = Query(None, description="Filter by session ID. Defaults to active session."),
+    basic_dues_only: bool = Query(False, description="If true, only return Basic Dues items."),
+    include_all_sessions: bool = Query(False, description="Admin only: list payments across all sessions."),
     limit: int = Query(100, ge=1, le=500, description="Maximum number of payments to return"),
     skip: int = Query(0, ge=0, description="Number of payments to skip"),
     user: dict = Depends(get_current_user)
 ):
     """
-    List all payments for a specific session with pagination.
-    
-    The session_id parameter enables "time travel" - pass different
-    session IDs to view payments from different academic years.
-    
-    Returns payments with user's payment status.
-    Supports pagination via limit and skip parameters.
+    List payments for a specific session (defaults to active session).
+    For past (inactive) sessions, non-admin students only see Basic Dues items
+    so they can clear outstanding annual dues without seeing expired events/merch.
     """
     db = get_database()
     payments = db["payments"]
@@ -123,67 +237,79 @@ async def list_payments(
         and user.get("department", "Industrial Engineering") != "Industrial Engineering"
     ):
         return {"items": [], "total": 0}
-    
-    # Resolve session_id
-    if not session_id:
-        active_session = await sessions.find_one({"isActive": True})
-        if not active_session:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No active session found"
-            )
-        session_id = str(active_session["_id"])
-    
-    # Verify session exists
-    session = await _resolve_session_for_payments(db, session_id)
-    if not session:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid session reference: {session_id}"
-        )
-    session_id = str(session["_id"])
-    
-    # Get total count for pagination
-    total = await payments.count_documents({"sessionId": session_id})
-    
-    # Get payments for this session
-    cursor = payments.find({"sessionId": session_id}).sort("deadline", 1).skip(skip).limit(limit)
-    payment_list = await cursor.to_list(length=limit)
-    
-    # Enrich with user's payment status
+
+    is_admin = await _is_payment_admin(db, user)
+
+    # Pre-fetch sessions name map
+    all_sess_docs = await sessions.find({}, {"_id": 1, "name": 1, "isActive": 1}).to_list(length=100)
+    session_name_map = {str(s["_id"]): s.get("name", "") for s in all_sess_docs}
+
+    if include_all_sessions and is_admin:
+        query: dict = {}
+        total = await payments.count_documents(query)
+        payment_list = await payments.find(query).sort("deadline", -1).skip(skip).limit(limit).to_list(length=limit)
+    else:
+        # Resolve session_id
+        if not session_id:
+            active_session = await sessions.find_one({"isActive": True})
+            if not active_session:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No active session found"
+                )
+            session = active_session
+        else:
+            session = await _resolve_session_for_payments(db, session_id)
+            if not session:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid session reference: {session_id}"
+                )
+
+        resolved_sid = str(session["_id"])
+        is_active_session = bool(session.get("isActive", False))
+        session_name_map[resolved_sid] = session.get("name", "")
+
+        payment_list = await payments.find({"sessionId": resolved_sid}).sort("deadline", 1).skip(skip).limit(limit).to_list(length=limit)
+        if basic_dues_only or (not is_active_session and not is_admin):
+            payment_list = [p for p in payment_list if _is_basic_dues_doc(p)]
+        total = len(payment_list) if (basic_dues_only or (not is_active_session and not is_admin)) else await payments.count_documents({"sessionId": resolved_sid})
+
+    # Batch-fetch user's transactions for paid items (eliminates N+1)
     user_id = str(user.get("_id", ""))
-    result = []
+    paid_payment_ids = []
     for payment in payment_list:
-        payment["_id"] = str(payment["_id"])
-        
-        # Ensure paidBy is a list of clean string IDs
         raw_paid_by = payment.get("paidBy") or []
         paid_by_clean = [str(uid) for uid in raw_paid_by if uid is not None]
         payment["paidBy"] = paid_by_clean
-        
-        # Check if current user has paid
-        has_paid = user_id in paid_by_clean
-        
-        # Get transaction if exists
-        transaction_id = None
-        if has_paid:
-            transaction = await transactions.find_one({
-                "studentId": user_id,
-                "paymentId": str(payment["_id"])
-            })
-            if transaction:
-                transaction_id = str(transaction["_id"])
-        
-        # Prepare data for PaymentWithStatus, excluding keys that might conflict
-        payment_data = {k: v for k, v in payment.items() if k not in ["hasPaid", "transactionId"]}
-        
-        payment_with_status = PaymentWithStatus(
+        if user_id in paid_by_clean:
+            paid_payment_ids.append(str(payment["_id"]))
+
+    tx_by_payment: dict[str, str] = {}
+    if paid_payment_ids:
+        tx_cursor = transactions.find(
+            {"studentId": user_id, "paymentId": {"$in": paid_payment_ids}},
+            {"_id": 1, "paymentId": 1},
+        )
+        async for tx in tx_cursor:
+            pid = str(tx.get("paymentId") or "")
+            if pid and pid not in tx_by_payment:
+                tx_by_payment[pid] = str(tx["_id"])
+
+    result = []
+    for payment in payment_list:
+        pid_str = str(payment["_id"])
+        payment["_id"] = pid_str
+        has_paid = user_id in payment["paidBy"]
+        transaction_id = tx_by_payment.get(pid_str) if has_paid else None
+        payment_data = {k: v for k, v in payment.items() if k not in ["hasPaid", "transactionId", "sessionName"]}
+        result.append(PaymentWithStatus(
             **payment_data,
             hasPaid=has_paid,
-            transactionId=transaction_id
-        )
-        result.append(payment_with_status)
-    
+            transactionId=transaction_id,
+            sessionName=session_name_map.get(str(payment.get("sessionId") or "")),
+        ))
+
     return {"items": result, "total": total}
 
 
@@ -487,11 +613,19 @@ async def download_paid_students_pdf(
             "paidAt": paid_at,
         })
 
+    session_name = None
+    pay_sid = str(payment.get("sessionId") or "")
+    if pay_sid and ObjectId.is_valid(pay_sid):
+        s_doc = await db.sessions.find_one({"_id": ObjectId(pay_sid)}, {"name": 1})
+        if s_doc:
+            session_name = s_doc.get("name")
+
     pdf_buffer = generate_paid_students_pdf(
         payment_title=payment.get("title", "Payment"),
         payment_amount=payment.get("amount", 0),
         payment_category=payment.get("category", ""),
         rows=rows,
+        session_name=session_name,
     )
 
     # Sanitize title to prevent UnicodeEncodeError in HTTP headers
@@ -509,6 +643,7 @@ async def download_paid_students_pdf(
 
 @router.post("/{payment_id}/pay", response_model=Transaction, dependencies=[Depends(require_permission("payment:edit"))])
 async def record_payment(
+    request: Request,
     payment_id: str,
     transaction_data: TransactionCreate,
     user: dict = Depends(get_current_user)
@@ -560,12 +695,28 @@ async def record_payment(
     
     created_transaction = await transactions.find_one({"_id": result.inserted_id})
     created_transaction["_id"] = str(created_transaction["_id"])
-    
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_RECORDED_MANUAL,
+        resource_type="payment",
+        resource_id=payment_id,
+        resource_label=payment.get("title"),
+        session_id=payment.get("sessionId"),
+        details={
+            "title": payment.get("title"),
+            "transactionId": created_transaction["_id"],
+            "studentId": transaction_data.studentId,
+            "amount": transaction_data.amount,
+            "paymentMethod": getattr(transaction_data, "paymentMethod", "manual"),
+        },
+    )
     return Transaction(**created_transaction)
 
 
 @router.patch("/{payment_id}", response_model=Payment)
 async def update_payment(
+    request: Request,
     payment_id: str,
     payment_update: PaymentUpdate,
     user: dict = Depends(require_permission("payment:edit"))
@@ -583,6 +734,13 @@ async def update_payment(
             detail="Invalid payment ID format"
         )
     
+    existing_payment = await payments.find_one({"_id": ObjectId(payment_id)})
+    if not existing_payment:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Payment {payment_id} not found"
+        )
+    
     update_data = payment_update.model_dump(exclude_unset=True)
     if not update_data:
         raise HTTPException(
@@ -590,35 +748,35 @@ async def update_payment(
             detail="No fields to update"
         )
     
+    diff_keys = list(update_data.keys())
     update_data["updatedAt"] = datetime.now(timezone.utc)
     
-    result = await payments.update_one(
+    await payments.update_one(
         {"_id": ObjectId(payment_id)},
         {"$set": update_data}
     )
     
-    if result.matched_count == 0:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Payment {payment_id} not found"
-        )
-    
     updated_payment = await payments.find_one({"_id": ObjectId(payment_id)})
-    updated_payment["_id"] = str(updated_payment["_id"])
-    
-    await AuditLogger.log(
-        action=AuditLogger.PAYMENT_APPROVED,
-        actor_id=user.get("_id", ""),
-        actor_email=user.get("email", ""),
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_UPDATED,
         resource_type="payment",
         resource_id=payment_id,
-        details={"updated_fields": list(update_data.keys())}
+        resource_label=updated_payment.get("title"),
+        session_id=updated_payment.get("sessionId"),
+        details={"title": updated_payment.get("title")},
+        before=existing_payment,
+        after=updated_payment,
+        diff_fields=diff_keys,
     )
+    updated_payment["_id"] = str(updated_payment["_id"])
     return Payment(**updated_payment)
 
 
 @router.delete("/{payment_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_payment(
+    request: Request,
     payment_id: str,
     user: dict = Depends(require_permission("payment:delete"))
 ):
@@ -636,24 +794,33 @@ async def delete_payment(
             detail="Invalid payment ID format"
         )
     
-    # Delete payment
-    result = await payments.delete_one({"_id": ObjectId(payment_id)})
-    
-    if result.deleted_count == 0:
+    existing_payment = await payments.find_one({"_id": ObjectId(payment_id)})
+    if not existing_payment:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Payment {payment_id} not found"
         )
     
+    # Delete payment
+    await payments.delete_one({"_id": ObjectId(payment_id)})
+    
     # Also delete related transactions
     await transactions.delete_many({"paymentId": payment_id})
     
-    await AuditLogger.log(
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
         action=AuditLogger.PAYMENT_DELETED,
-        actor_id=user.get("_id", ""),
-        actor_email=user.get("email", ""),
         resource_type="payment",
         resource_id=payment_id,
+        resource_label=existing_payment.get("title"),
+        session_id=existing_payment.get("sessionId"),
+        details={
+            "title": existing_payment.get("title"),
+            "amount": existing_payment.get("amount"),
+            "category": existing_payment.get("category"),
+            "paidCount": len(existing_payment.get("paidBy") or []),
+        },
     )
     return None
 
@@ -725,13 +892,15 @@ async def send_payment_reminder(
         category="payments",
     )
 
-    await AuditLogger.log(
-        action="payment_reminder_sent",
-        actor_id=user.get("_id", ""),
-        actor_email=user.get("email", ""),
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_REMINDER_SENT,
         resource_type="payment",
         resource_id=payment_id,
-        details={"unpaid_count": len(unpaid_ids), "notified": count},
+        resource_label=title_text,
+        session_id=session_id,
+        details={"title": title_text, "unpaidCount": len(unpaid_ids), "notified": count},
     )
 
     return {"sent": count, "unpaid": len(unpaid_ids)}
@@ -741,6 +910,7 @@ async def send_payment_reminder(
 
 @router.post("/{payment_id}/ticket-template")
 async def upload_ticket_template_endpoint(
+    request: Request,
     payment_id: str,
     file: UploadFile = File(...),
     user: dict = Depends(require_permission("payment:edit"))
@@ -762,11 +932,20 @@ async def upload_ticket_template_endpoint(
     if not url:
         raise HTTPException(500, "Failed to upload image")
         
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_TICKET_TEMPLATE_UPLOADED,
+        resource_type="payment",
+        resource_id=payment_id,
+        details={"fileName": file.filename, "sizeBytes": len(file_data)},
+    )
     return {"url": url}
 
 
 @router.post("/{payment_id}/ticket-config", response_model=Payment)
 async def update_ticket_config(
+    request: Request,
     payment_id: str,
     config: TicketConfig,
     user: dict = Depends(require_permission("payment:edit"))
@@ -786,6 +965,16 @@ async def update_ticket_config(
         raise HTTPException(404, "Payment not found")
         
     payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_TICKET_CONFIG_UPDATED,
+        resource_type="payment",
+        resource_id=payment_id,
+        resource_label=payment.get("title"),
+        session_id=payment.get("sessionId"),
+        details={"title": payment.get("title"), "fontFamily": config.fontFamily},
+    )
     payment["_id"] = str(payment["_id"])
     return Payment(**payment)
 
@@ -880,32 +1069,15 @@ async def _process_ticket_dispatch(
                 }
                 _, html_content = email_service._render_template(EmailTemplate.ANNOUNCEMENT, context)
             else:
-                html_content = f"""<!DOCTYPE html>
-                <html lang="en">
-                <head>
-                  <meta charset="utf-8">
-                  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-                  <style>
-                    body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-                    a {{ color: #0F172A; }}
-                  </style>
-                </head>
-                <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-                  <div style="max-width:580px;margin:0 auto;text-align:left;">
-                    <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hello {escape(student_name)},</p>
-                    <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Your ticket for <strong>{escape(payment.get('title', 'Event'))}</strong> is attached to this email as an image.</p>
-                    <p style="margin:0 0 20px;font-size:14px;line-height:1.65;color:#64748B;">Please present the QR code at the entrance for verification.</p>
-
-                    <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                      <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                        Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                        Department of Industrial &amp; Production Engineering
-                      </p>
-                    </div>
-                  </div>
-                </body>
-                </html>
-                """
+                from ..core.email import EmailTemplate
+                _, html_content = email_service._render_template(
+                    EmailTemplate.TICKET_DISPATCH,
+                    {
+                        "name": student_name,
+                        "event_title": payment.get("title", "Event"),
+                        "subject": subject,
+                    },
+                )
 
             safe_title = payment.get('title', 'Ticket').replace(' ', '_')
             await email_service.send_email(
@@ -927,6 +1099,7 @@ async def _process_ticket_dispatch(
 
 @router.post("/{payment_id}/send-tickets")
 async def dispatch_tickets(
+    request: Request,
     payment_id: str,
     background_tasks: BackgroundTasks,
     payload: Optional[TicketDispatchPayload] = None,
@@ -979,6 +1152,16 @@ async def dispatch_tickets(
         admin_email=user.get("email"),
         custom_subject=subject,
         custom_content=content,
+    )
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_TICKETS_DISPATCHED,
+        resource_type="payment",
+        resource_id=payment_id,
+        resource_label=payment.get("title"),
+        session_id=payment.get("sessionId"),
+        details={"title": payment.get("title"), "recipientCount": len(payment.get("paidBy", [])), "isTest": False},
     )
     return {"message": "Ticket dispatch started", "count": len(payment.get("paidBy", []))}
 
@@ -1075,6 +1258,7 @@ class TicketCheckInRequest(BaseModel):
 
 @router.post("/{payment_id}/check-in")
 async def check_in_ticket(
+    request: Request,
     payment_id: str,
     payload: TicketCheckInRequest,
     user: dict = Depends(get_current_user),
@@ -1119,6 +1303,16 @@ async def check_in_ticket(
     student = await db.users.find_one({"_id": ObjectId(qr_student_id)})
     student_name = f"{student.get('firstName', '')} {student.get('lastName', '')}".strip() if student else "Student"
     
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_TICKET_CHECKED_IN,
+        resource_type="payment",
+        resource_id=payment_id,
+        resource_label=payment.get("title"),
+        session_id=payment.get("sessionId"),
+        details={"studentId": qr_student_id, "studentName": student_name, "title": payment.get("title")},
+    )
     return {"message": f"Check-in successful for {student_name}", "success": True}
 
 class SyncEventRequest(BaseModel):
@@ -1126,6 +1320,7 @@ class SyncEventRequest(BaseModel):
 
 @router.post("/{payment_id}/sync-event")
 async def sync_payment_to_event(
+    request: Request,
     payment_id: str,
     payload: SyncEventRequest,
     user: dict = Depends(get_current_user),
@@ -1172,4 +1367,14 @@ async def sync_payment_to_event(
         {"$set": {"linkedEventId": payload.eventId}}
     )
     
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.PAYMENT_SYNCED_TO_EVENT,
+        resource_type="payment",
+        resource_id=payment_id,
+        resource_label=payment.get("title"),
+        session_id=payment.get("sessionId"),
+        details={"eventId": payload.eventId, "eventTitle": event.get("title"), "syncedCount": len(new_regs)},
+    )
     return {"message": f"Successfully registered {len(new_regs)} paid students to {event.get('title')}", "synced": len(new_regs)}

@@ -1,14 +1,38 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
+import {
+  Archive,
+  CheckCircle2,
+  ExternalLink,
+  HelpCircle,
+  Mail,
+  Save,
+  Send,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { withAuth, PermissionGate } from "@/lib/withAuth";
-import { toast } from "sonner";
-import { ConfirmModal } from "@/components/ui/Modal";
 import Pagination from "@/components/ui/Pagination";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { throwApiError, getErrorMessage } from "@/lib/adminApiError";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  AdminConfirmModal,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 
 /* ── Types ──────────────────────────────── */
 
@@ -20,6 +44,8 @@ interface ContactMessage {
   message: string;
   status: "unread" | "read" | "replied" | "archived";
   adminNote: string | null;
+  replyMessage?: string | null;
+  repliedBy?: string | null;
   repliedAt: string | null;
   createdAt: string;
   updatedAt: string;
@@ -33,12 +59,26 @@ interface Stats {
   archived: number;
 }
 
-const STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
-  unread: { bg: "bg-coral-light", text: "text-coral", label: "Unread" },
-  read: { bg: "bg-lavender-light", text: "text-lavender", label: "Read" },
-  replied: { bg: "bg-teal-light", text: "text-teal", label: "Replied" },
-  archived: { bg: "bg-cloud", text: "text-slate", label: "Archived" },
+const STATUS_STYLES: Record<string, { className: string; label: string }> = {
+  unread: {
+    className: "border-[#F02B42]/50 bg-[#F02B42]/15 text-[#FF8A96]",
+    label: "Unread",
+  },
+  read: {
+    className: "border-[#8E74D1]/45 bg-[#8E74D1]/15 text-[#C4B5FD]",
+    label: "Read",
+  },
+  replied: {
+    className: "border-[#3EA898]/45 bg-[#3EA898]/15 text-[#7DE2D1]",
+    label: "Replied",
+  },
+  archived: {
+    className: "border-white/15 bg-white/[0.06] text-white/55",
+    label: "Archived",
+  },
 };
+
+const PAGE_SIZE = 20;
 
 /* ─── Component ──────────────────────────── */
 
@@ -52,35 +92,41 @@ function AdminMessagesPage() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const PAGE_SIZE = 20;
 
-  // Detail/reply state
   const [selected, setSelected] = useState<ContactMessage | null>(null);
   const [adminNote, setAdminNote] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Delete confirmation
-  const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; id: string }>({ isOpen: false, id: "" });
+  // Reply modal state
+  const [replyOpen, setReplyOpen] = useState(false);
+  const [replySubject, setReplySubject] = useState("");
+  const [replyBody, setReplyBody] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+
+  const [deleteTarget, setDeleteTarget] = useState<ContactMessage | null>(null);
   const [deleting, setDeleting] = useState(false);
-
-  // Archive confirmation
-  const [archiveConfirm, setArchiveConfirm] = useState<{ isOpen: boolean; id: string }>({ isOpen: false, id: "" });
+  const [archiveTarget, setArchiveTarget] = useState<ContactMessage | null>(null);
   const [archiving, setArchiving] = useState(false);
-
-  /* ── Fetch ──────────────────────── */
+  const detailRef = useRef<HTMLDivElement | null>(null);
 
   const fetchMessages = useCallback(async () => {
     setLoading(true);
     try {
       const token = await getAccessToken();
-      const params = new URLSearchParams({ page: String(page), pageSize: String(PAGE_SIZE) });
+      const params = new URLSearchParams({
+        page: String(page),
+        pageSize: String(PAGE_SIZE),
+      });
       if (statusFilter !== "all") params.set("status", statusFilter);
 
       const res = await fetch(getApiUrl(`/api/v1/contact?${params}`), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) await throwApiError(res, "load messages");
-      const data = await res.json();
+      const data = (await res.json()) as {
+        messages?: ContactMessage[];
+        total?: number;
+      };
       setMessages(data.messages ?? []);
       setTotal(data.total ?? 0);
     } catch (err) {
@@ -96,38 +142,55 @@ function AdminMessagesPage() {
       const res = await fetch(getApiUrl("/api/v1/contact/stats"), {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
-      if (res.ok) setStats(await res.json());
+      if (res.ok) setStats((await res.json()) as Stats);
     } catch {
-      /* silent */
+      // silent
     }
   }, [getAccessToken]);
 
-  useEffect(() => { setPage(1); }, [statusFilter]);
-  useEffect(() => { fetchMessages(); }, [fetchMessages]);
-  useEffect(() => { fetchStats(); }, [fetchStats]);
+  useEffect(() => {
+    void fetchMessages();
+  }, [fetchMessages]);
 
-  /* ── Actions ────────────────────── */
+  useEffect(() => {
+    void fetchStats();
+  }, [fetchStats]);
+
+  const handleFilterChange = (nextStatus: string) => {
+    setStatusFilter(nextStatus);
+    setPage(1);
+  };
 
   const openMessage = async (msg: ContactMessage) => {
     setSelected(msg);
     setAdminNote(msg.adminNote || "");
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      requestAnimationFrame(() => {
+        detailRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    }
 
-    // Auto-mark as read on the backend
     if (msg.status === "unread") {
       try {
         const token = await getAccessToken();
         await fetch(getApiUrl(`/api/v1/contact/${msg._id}`), {
           headers: token ? { Authorization: `Bearer ${token}` } : {},
         });
-        // Update local state
-        setMessages((prev) => prev.map((m) => m._id === msg._id ? { ...m, status: "read" } : m));
-        setSelected((prev) => prev ? { ...prev, status: "read" } : prev);
-        fetchStats();
-      } catch { /* silent */ }
+        setMessages((prev) =>
+          prev.map((m) => (m._id === msg._id ? { ...m, status: "read" } : m)),
+        );
+        setSelected((prev) => (prev ? { ...prev, status: "read" } : prev));
+        void fetchStats();
+      } catch {
+        // silent
+      }
     }
   };
 
-  const updateMessage = async (id: string, updates: { status?: string; adminNote?: string }) => {
+  const updateMessage = async (
+    id: string,
+    updates: { status?: string; adminNote?: string },
+  ) => {
     setSaving(true);
     try {
       const token = await getAccessToken();
@@ -139,12 +202,12 @@ function AdminMessagesPage() {
         },
         body: JSON.stringify(updates),
       });
-      if (!res.ok) await throwApiError(res, "reply to message");
-      const updated = await res.json();
-      setMessages((prev) => prev.map((m) => m._id === id ? updated : m));
+      if (!res.ok) await throwApiError(res, "update message");
+      const updated = (await res.json()) as ContactMessage;
+      setMessages((prev) => prev.map((m) => (m._id === id ? updated : m)));
       setSelected(updated);
       toast.success("Message updated");
-      fetchStats();
+      void fetchStats();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to update message"));
     } finally {
@@ -152,20 +215,69 @@ function AdminMessagesPage() {
     }
   };
 
-  const handleDelete = async (id: string) => {
+  const openReplyModal = () => {
+    if (!selected) return;
+    setReplySubject(`Re: ${selected.subject}`);
+    setReplyBody("");
+    setReplyOpen(true);
+  };
+
+  const handleSendReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    if (replyBody.trim().length < 3) {
+      toast.error("Write a reply message before sending.");
+      return;
+    }
+    setSendingReply(true);
+    try {
+      const token = await getAccessToken();
+      const res = await fetch(getApiUrl(`/api/v1/contact/${selected._id}/reply`), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          subject: replySubject.trim(),
+          replyMessage: replyBody.trim(),
+        }),
+      });
+      if (!res.ok) await throwApiError(res, "send reply email");
+      const data = (await res.json()) as {
+        message: ContactMessage;
+        provider?: string;
+      };
+      setMessages((prev) =>
+        prev.map((m) => (m._id === selected._id ? data.message : m)),
+      );
+      setSelected(data.message);
+      setReplyOpen(false);
+      setReplyBody("");
+      toast.success(`Reply emailed to ${selected.email}`);
+      void fetchStats();
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to send email reply"));
+    } finally {
+      setSendingReply(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
     setDeleting(true);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/contact/${id}`), {
+      const res = await fetch(getApiUrl(`/api/v1/contact/${deleteTarget._id}`), {
         method: "DELETE",
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) await throwApiError(res, "delete message");
       toast.success("Message deleted");
       setSelected(null);
-      setDeleteConfirm({ isOpen: false, id: "" });
-      fetchMessages();
-      fetchStats();
+      setDeleteTarget(null);
+      await fetchMessages();
+      void fetchStats();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete message"));
     } finally {
@@ -173,11 +285,12 @@ function AdminMessagesPage() {
     }
   };
 
-  const handleArchive = async (id: string) => {
+  const handleArchive = async () => {
+    if (!archiveTarget) return;
     setArchiving(true);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/contact/${id}`), {
+      const res = await fetch(getApiUrl(`/api/v1/contact/${archiveTarget._id}`), {
         method: "PATCH",
         headers: {
           "Content-Type": "application/json",
@@ -188,9 +301,9 @@ function AdminMessagesPage() {
       if (!res.ok) await throwApiError(res, "archive message");
       toast.success("Message archived");
       setSelected(null);
-      setArchiveConfirm({ isOpen: false, id: "" });
-      fetchMessages();
-      fetchStats();
+      setArchiveTarget(null);
+      await fetchMessages();
+      void fetchStats();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to archive message"));
     } finally {
@@ -214,100 +327,107 @@ function AdminMessagesPage() {
     }
   };
 
-  /* ── Render ─────────────────────── */
+  const filterItems = [
+    { key: "all", label: "All", count: stats?.total ?? total },
+    { key: "unread", label: "Unread", count: stats?.unread ?? 0 },
+    { key: "read", label: "Read", count: stats?.read ?? 0 },
+    { key: "replied", label: "Replied", count: stats?.replied ?? 0 },
+    { key: "archived", label: "Archived", count: stats?.archived ?? 0 },
+  ];
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6">
+    <div className="space-y-6">
       <ToolHelpModal toolId="admin-messages" isOpen={showHelp} onClose={closeHelp} />
-      <div className="flex justify-end mb-3">
-        <HelpButton onClick={openHelp} />
-      </div>
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="font-display font-black text-3xl text-navy">Contact Messages</h1>
-          <p className="text-slate text-sm mt-1">Messages from the public contact form</p>
-        </div>
-        {stats && (
-          <div className="flex gap-2 flex-wrap">
-            {stats.unread > 0 && (
-              <span className="px-3 py-1 rounded-md bg-coral-light text-coral text-xs font-bold">
-                {stats.unread} unread
-              </span>
-            )}
-            <span className="px-3 py-1 rounded-md bg-cloud text-navy text-xs font-bold">
-              {stats.total} total
-            </span>
-          </div>
-        )}
-      </div>
 
-      {/* Stats Badges */}
-      {stats && (
-        <div className="flex flex-wrap gap-2">
-          {[
-            { key: "unread", label: "Unread", count: stats.unread, activeBg: "bg-coral", activeText: "text-snow" },
-            { key: "read", label: "Read", count: stats.read, activeBg: "bg-lavender", activeText: "text-snow" },
-            { key: "replied", label: "Replied", count: stats.replied, activeBg: "bg-teal", activeText: "text-navy" },
-            { key: "archived", label: "Archived", count: stats.archived, activeBg: "bg-cloud", activeText: "text-navy" },
-          ].map((item) => {
-            const active = statusFilter === item.key;
-            return (
-              <button
-                key={item.key}
-                onClick={() => setStatusFilter(active ? "all" : item.key)}
-                className={`px-3 py-1.5 rounded-md text-xs font-bold uppercase tracking-wider border-2 transition-all ${
-                  active
-                    ? `${item.activeBg} ${item.activeText} border-navy press-2 press-navy`
-                    : "bg-snow text-navy border-navy/20 hover:border-navy"
+      <AdminPageHeader
+        kicker="IESAUI® · COMMUNICATIONS"
+        title="Contact Messages."
+        subtitle="Triage public inquiries, record internal notes, and send direct email replies."
+        action={
+          <button
+            type="button"
+            onClick={openHelp}
+            className={`${TACTILE_GHOST} inline-flex items-center gap-1.5 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+          >
+            <HelpCircle className="h-3.5 w-3.5" />
+            <span>Guide</span>
+          </button>
+        }
+        metrics={[
+          {
+            label: "Total Inquiries",
+            value: String(stats?.total ?? total),
+            sublabel: "Public contact submissions",
+            accentColor: "#84CC3D",
+          },
+          {
+            label: "Unread",
+            value: String(stats?.unread ?? 0),
+            sublabel: "Awaiting first review",
+            accentColor: "#F02B42",
+          },
+          {
+            label: "Replied",
+            value: String(stats?.replied ?? 0),
+            sublabel: "Marked resolved",
+            accentColor: "#3EA898",
+          },
+          {
+            label: "Archived",
+            value: String(stats?.archived ?? 0),
+            sublabel: "Stored for reference",
+            accentColor: "#8E74D1",
+          },
+        ]}
+      />
+
+      {/* Unified Status Filter Bar */}
+      <div className="flex flex-wrap gap-1.5 border border-white/15 bg-[#121215] p-1.5">
+        {filterItems.map((item) => {
+          const active = statusFilter === item.key;
+          return (
+            <button
+              key={item.key}
+              type="button"
+              onClick={() => handleFilterChange(item.key)}
+              className={`inline-flex items-center gap-2 px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                active
+                  ? "bg-white text-[#070707]"
+                  : "text-white/60 hover:text-white hover:bg-[#1E1E24]"
+              }`}
+            >
+              <span>{item.label}</span>
+              <span
+                className={`px-1.5 py-0.5 text-[9.5px] tabular-nums ${
+                  active ? "bg-[#070707] text-white" : "bg-white/10 text-white/75"
                 }`}
               >
-                {item.label}: {item.count}
-              </button>
-            );
-          })}
-        </div>
-      )}
-
-      {/* Filter Tabs */}
-      <div className="flex flex-wrap gap-2">
-        {["all", "unread", "read", "replied", "archived"].map((f) => (
-          <button
-            key={f}
-            onClick={() => setStatusFilter(f)}
-            className={`px-4 py-2 rounded-xl text-xs font-display font-bold border-[2px] transition-all ${
-              statusFilter === f
-                ? "bg-navy text-snow border-lime"
-                : "bg-snow text-navy border-navy/20 hover:border-navy"
-            }`}
-          >
-            {f.charAt(0).toUpperCase() + f.slice(1)}
-          </button>
-        ))}
+                {item.count}
+              </span>
+            </button>
+          );
+        })}
       </div>
 
-      {/* Content */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {/* Split-Pane Inbox */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Message List */}
-        <div className="lg:col-span-2 space-y-3">
+        <div className="lg:col-span-7 space-y-2.5">
           {loading ? (
-            <div className="space-y-3">
-              {[1, 2, 3].map((i) => (
-                <div key={i} className="bg-snow border-[3px] border-navy/10 rounded-2xl p-5 animate-pulse">
-                  <div className="h-4 bg-cloud rounded w-1/3 mb-3" />
-                  <div className="h-3 bg-cloud rounded w-2/3 mb-2" />
-                  <div className="h-3 bg-cloud rounded w-1/2" />
-                </div>
-              ))}
+            <div className={`${ADMIN_PANEL} py-20 flex flex-col items-center justify-center gap-3`}>
+              <GearSpinner size={30} tone="light" label="Loading messages" />
+              <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/50">
+                Loading inbox...
+              </p>
             </div>
           ) : messages.length === 0 ? (
-            <div className="bg-snow border-[3px] border-navy rounded-3xl p-12 text-center shadow-[4px_4px_0_0_#000]">
-              <svg aria-hidden="true" className="w-16 h-16 text-cloud mx-auto mb-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
-              </svg>
-              <h3 className="font-display font-black text-xl text-navy mb-1">No messages</h3>
-              <p className="text-slate text-sm">
-                {statusFilter !== "all" ? `No ${statusFilter} messages found.` : "No contact messages yet."}
+            <div className={`${ADMIN_PANEL} py-16 text-center space-y-2`}>
+              <Mail className="h-8 w-8 text-white/25 mx-auto" />
+              <p className="font-display font-medium text-lg text-white">No messages</p>
+              <p className="text-sm text-white/45">
+                {statusFilter !== "all"
+                  ? `No ${statusFilter} messages found.`
+                  : "No contact form submissions yet."}
               </p>
             </div>
           ) : (
@@ -317,35 +437,51 @@ function AdminMessagesPage() {
               return (
                 <button
                   key={msg._id}
-                  onClick={() => openMessage(msg)}
-                  className={`w-full text-left bg-snow border-[3px] rounded-2xl p-5 transition-all hover:translate-y-[-1px] ${
+                  type="button"
+                  onClick={() => void openMessage(msg)}
+                  className={`w-full text-left p-4 sm:p-5 border transition-colors cursor-pointer ${
                     isSelected
-                      ? "border-lime shadow-[4px_4px_0_0_#0F0F2D]"
+                      ? "bg-[#16161B] border-[#84CC3D]"
                       : msg.status === "unread"
-                      ? "border-navy shadow-[4px_4px_0_0_#000]"
-                      : "border-navy/20 hover:border-navy"
+                        ? "bg-[#121215] border-white/25 hover:border-white/45"
+                        : "bg-[#121215] border-white/[0.09] hover:border-white/25"
                   }`}
+                  style={
+                    msg.status === "unread" && !isSelected
+                      ? { borderLeftWidth: 3, borderLeftColor: "#F02B42" }
+                      : undefined
+                  }
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2">
                         {msg.status === "unread" && (
-                          <span className="w-2 h-2 rounded-full bg-coral shrink-0" />
+                          <span className="h-2 w-2 bg-[#F02B42] shrink-0" />
                         )}
-                        <h3 className={`font-display font-bold text-sm truncate ${
-                          msg.status === "unread" ? "text-navy" : "text-navy/70"
-                        }`}>
+                        <h3
+                          className={`font-display font-medium text-sm sm:text-base truncate ${
+                            msg.status === "unread" ? "text-white" : "text-white/75"
+                          }`}
+                        >
                           {msg.subject}
                         </h3>
                       </div>
-                      <p className="text-xs text-navy/50 truncate">{msg.name} &middot; {msg.email}</p>
-                      <p className="text-xs text-slate mt-1 line-clamp-2">{msg.message}</p>
+                      <p className="font-mono text-[10px] text-white/45 truncate">
+                        {msg.name} · {msg.email}
+                      </p>
+                      <p className="text-xs text-white/55 line-clamp-2 leading-relaxed pt-0.5">
+                        {msg.message}
+                      </p>
                     </div>
                     <div className="flex flex-col items-end gap-1.5 shrink-0">
-                      <span className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${style.bg} ${style.text}`}>
+                      <span
+                        className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] ${style.className}`}
+                      >
                         {style.label}
                       </span>
-                      <span className="text-[10px] text-slate whitespace-nowrap">{formatDate(msg.createdAt)}</span>
+                      <span className="font-mono text-[9.5px] text-white/40 whitespace-nowrap">
+                        {formatDate(msg.createdAt)}
+                      </span>
                     </div>
                   </div>
                 </button>
@@ -353,143 +489,254 @@ function AdminMessagesPage() {
             })
           )}
 
-          {/* Pagination */}
           {!loading && totalPages > 1 && (
-            <Pagination page={page} totalPages={totalPages} onPage={setPage} />
+            <Pagination page={page} totalPages={totalPages} onPage={setPage} variant="dark" />
           )}
         </div>
 
-        {/* Detail Panel */}
-        <div className="lg:col-span-1">
+        {/* Sticky Detail Panel */}
+        <div ref={detailRef} className="lg:col-span-5 lg:sticky lg:top-6">
           {selected ? (
-            <div className="bg-snow border-[3px] border-navy rounded-3xl shadow-[6px_6px_0_0_#000] sticky top-6 overflow-hidden">
-              {/* Detail Header */}
-              <div className="p-5 border-b-[3px] border-navy">
-                <div className="flex items-start justify-between gap-2 mb-3">
-                  <h2 className="font-display font-black text-lg text-navy leading-tight">{selected.subject}</h2>
+            <div className="bg-[#121215] border border-white/15 overflow-hidden">
+              <div className="p-5 bg-[#101014] border-b border-dashed border-white/15 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <h2 className="font-display font-medium text-lg text-white leading-snug">
+                    {selected.subject}
+                  </h2>
                   <button
+                    type="button"
                     onClick={() => setSelected(null)}
-                    className="p-1.5 rounded-lg hover:bg-ghost transition-colors shrink-0"
+                    aria-label="Close detail"
+                    className="h-8 w-8 border border-white/15 bg-[#0B0B0E] inline-flex items-center justify-center text-white/60 hover:border-[#F02B42] hover:text-white shrink-0 cursor-pointer"
                   >
-                    <svg aria-hidden="true" className="w-4 h-4 text-navy/40" viewBox="0 0 24 24" fill="currentColor">
-                      <path fillRule="evenodd" d="M5.47 5.47a.75.75 0 0 1 1.06 0L12 10.94l5.47-5.47a.75.75 0 1 1 1.06 1.06L13.06 12l5.47 5.47a.75.75 0 1 1-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 0 1-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 0 1 0-1.06Z" clipRule="evenodd" />
-                    </svg>
+                    <X className="h-4 w-4" />
                   </button>
                 </div>
-                <div className="space-y-1 text-xs">
-                  <p className="text-navy/60">
-                    <span className="font-bold text-navy">{selected.name}</span>
-                  </p>
-                  <p className="text-navy/60">{selected.email}</p>
-                  <p className="text-slate">{formatDate(selected.createdAt)}</p>
-                </div>
-                <div className="mt-3">
-                  {(() => {
-                    const style = STATUS_STYLES[selected.status] || STATUS_STYLES.unread;
-                    return (
-                      <span className={`px-2.5 py-1 rounded-md text-[10px] font-bold ${style.bg} ${style.text}`}>
-                        {style.label}
-                      </span>
-                    );
-                  })()}
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs text-white/65 space-y-0.5">
+                    <p className="font-medium text-white">{selected.name}</p>
+                    <p className="font-mono text-[10.5px] text-white/50">{selected.email}</p>
+                    <p className="font-mono text-[10px] text-white/40">
+                      {formatDate(selected.createdAt)}
+                    </p>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] ${
+                      (STATUS_STYLES[selected.status] || STATUS_STYLES.unread).className
+                    }`}
+                  >
+                    {(STATUS_STYLES[selected.status] || STATUS_STYLES.unread).label}
+                  </span>
                 </div>
               </div>
 
-              {/* Message Body */}
-              <div className="p-5 border-b-[3px] border-navy/10">
-                <p className="text-sm text-navy/80 whitespace-pre-wrap leading-relaxed">{selected.message}</p>
+              <div className="p-5 border-b border-dashed border-white/12 space-y-4">
+                <p className="text-sm text-white/80 whitespace-pre-wrap leading-relaxed">
+                  {selected.message}
+                </p>
+
+                {selected.replyMessage && (
+                  <div className="p-3.5 border border-[#3EA898]/40 bg-[#3EA898]/10 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2 font-mono text-[9.5px] font-bold uppercase tracking-[0.12em] text-[#7DE2D1]">
+                      <span>Reply Sent{selected.repliedBy ? ` · ${selected.repliedBy}` : ""}</span>
+                      {selected.repliedAt && (
+                        <span className="text-white/45">{formatDate(selected.repliedAt)}</span>
+                      )}
+                    </div>
+                    <p className="text-xs text-white/80 whitespace-pre-wrap leading-relaxed">
+                      {selected.replyMessage}
+                    </p>
+                  </div>
+                )}
               </div>
 
-              {/* Admin Note */}
-              <div className="p-5 space-y-3">
-                <label className="text-[10px] font-bold uppercase tracking-wider text-slate">Admin Note</label>
-                <textarea
-                  value={adminNote}
-                  onChange={(e) => setAdminNote(e.target.value)}
-                  placeholder="Add an internal note..."
-                  rows={3}
-                  className="w-full px-3 py-2 bg-ghost border-[2px] border-navy/10 rounded-xl text-sm text-navy placeholder:text-slate/50 focus:outline-none focus:border-navy resize-none"
-                />
+              <div className="p-5 space-y-4">
+                <div>
+                  <label className={ADMIN_LABEL}>Internal Admin Note</label>
+                  <textarea
+                    value={adminNote}
+                    onChange={(e) => setAdminNote(e.target.value)}
+                    placeholder="Add an internal note..."
+                    rows={3}
+                    className={`${ADMIN_INPUT} resize-none`}
+                  />
+                </div>
 
-                {/* Action Buttons */}
-                <PermissionGate permission="contact:manage">
-                  <div className="flex flex-wrap gap-2">
-                    <button
-                      onClick={() => updateMessage(selected._id, { adminNote, status: "replied" })}
-                      disabled={saving}
-                      className="flex-1 px-4 py-2.5 bg-teal border-[3px] border-navy rounded-xl text-xs font-display font-bold text-snow press-3 press-black transition-all disabled:opacity-50"
-                    >
-                      {saving ? "Saving..." : "Mark as Replied"}
-                    </button>
-                    {selected.status !== "archived" && (
+                <PermissionGate anyPermission={["contact:manage", "messages:manage"]}>
+                  <div className="space-y-3">
+                    {/* Joined Tactile Action Rail (Mark Replied · Archive · Delete) */}
+                    <div className="flex items-center gap-[6px]">
                       <button
-                        onClick={() => setArchiveConfirm({ isOpen: true, id: selected._id })}
-                        className="px-4 py-2.5 bg-ghost border-[3px] border-navy/20 rounded-xl text-xs font-display font-bold text-navy hover:border-navy transition-all"
+                        type="button"
+                        onClick={() =>
+                          void updateMessage(selected._id, {
+                            adminNote,
+                            status: "replied",
+                          })
+                        }
+                        disabled={saving}
+                        className={`${TACTILE_SNOW} nd-tactile-join-left flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] disabled:opacity-45 cursor-pointer`}
                       >
-                        Archive
+                        {saving ? (
+                          <GearSpinner size={12} tone="dark" label="Saving" />
+                        ) : (
+                          <CheckCircle2 className="h-3.5 w-3.5" />
+                        )}
+                        <span>Mark Replied</span>
+                      </button>
+
+                      {selected.status !== "archived" && (
+                        <button
+                          type="button"
+                          onClick={() => setArchiveTarget(selected)}
+                          className={`${TACTILE_GHOST} nd-tactile-join-mid inline-flex items-center gap-1.5 px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] cursor-pointer`}
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          <span>Archive</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(selected)}
+                        aria-label="Delete message"
+                        title="Delete message"
+                        className={`${TACTILE_CRIMSON} nd-tactile-join-right inline-flex items-center justify-center px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] cursor-pointer`}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
+                    {adminNote !== (selected.adminNote || "") && (
+                      <button
+                        type="button"
+                        onClick={() => void updateMessage(selected._id, { adminNote })}
+                        disabled={saving}
+                        className={`${TACTILE_GHOST} w-full inline-flex items-center justify-center gap-1.5 px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] disabled:opacity-45 cursor-pointer`}
+                      >
+                        <Save className="h-3.5 w-3.5" />
+                        <span>Save Note Only</span>
                       </button>
                     )}
+
                     <button
-                      onClick={() => setDeleteConfirm({ isOpen: true, id: selected._id })}
-                      className="px-4 py-2.5 bg-coral-light border-[3px] border-coral rounded-xl text-xs font-display font-bold text-coral hover:bg-coral hover:text-snow transition-all"
+                      type="button"
+                      onClick={openReplyModal}
+                      className={`${TACTILE_CRIMSON} w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
                     >
-                      Delete
+                      <Mail className="h-3.5 w-3.5" />
+                      <span>Reply via Email</span>
                     </button>
                   </div>
-                </PermissionGate>
-
-                {/* Save note only */}
-                <PermissionGate permission="contact:manage">
-                  {adminNote !== (selected.adminNote || "") && (
-                    <button
-                      onClick={() => updateMessage(selected._id, { adminNote })}
-                      disabled={saving}
-                      className="w-full px-4 py-2 bg-lime border-[3px] border-navy rounded-xl text-xs font-display font-bold text-navy press-3 press-navy transition-all disabled:opacity-50"
-                    >
-                      {saving ? "Saving..." : "Save Note"}
-                    </button>
-                  )}
-                </PermissionGate>
-
-                {/* Reply via email link */}
-                <PermissionGate permission="contact:manage">
-                  <a href={`mailto:${selected.email}?subject=Re: ${encodeURIComponent(selected.subject)}`}
-                    className="block w-full text-center px-4 py-2.5 bg-navy border-[3px] border-lime rounded-xl text-xs text-body font-bold text-snow press-3 press-lime transition-all"
-                  >
-                    Reply via Email
-                  </a>
                 </PermissionGate>
               </div>
             </div>
           ) : (
-            <div className="bg-snow border-[3px] border-navy/10 rounded-3xl p-10 text-center">
-              <svg aria-hidden="true" className="w-12 h-12 text-cloud mx-auto mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M21.75 6.75v10.5a2.25 2.25 0 0 1-2.25 2.25h-15a2.25 2.25 0 0 1-2.25-2.25V6.75m19.5 0A2.25 2.25 0 0 0 19.5 4.5h-15a2.25 2.25 0 0 0-2.25 2.25m19.5 0v.243a2.25 2.25 0 0 1-1.07 1.916l-7.5 4.615a2.25 2.25 0 0 1-2.36 0L3.32 8.91a2.25 2.25 0 0 1-1.07-1.916V6.75" />
-              </svg>
-              <p className="font-display font-bold text-navy/40">Select a message to view details</p>
+            <div className={`${ADMIN_PANEL} py-16 text-center space-y-2`}>
+              <Mail className="h-7 w-7 text-white/25 mx-auto" />
+              <p className="font-mono text-[10.5px] uppercase tracking-[0.12em] text-white/50">
+                Select a message to inspect
+              </p>
             </div>
           )}
         </div>
       </div>
 
-      {/* Confirm Modals */}
-      <ConfirmModal
-        isOpen={deleteConfirm.isOpen}
-        onClose={() => !deleting && setDeleteConfirm({ isOpen: false, id: "" })}
-        onConfirm={() => handleDelete(deleteConfirm.id)}
+      {/* Real Email Reply Modal */}
+      <AdminModal
+        isOpen={replyOpen}
+        onClose={() => !sendingReply && setReplyOpen(false)}
+        title="Reply via Email"
+        description={selected ? `To: ${selected.name} <${selected.email}>` : ""}
+        kicker="DIRECT DISPATCH"
+        accentColor="#3EA898"
+        size="md"
+        closeOnOverlayClick={!sendingReply}
+        closeOnEscape={!sendingReply}
+        footer={
+          <div className="w-full flex flex-wrap items-center justify-between gap-2.5">
+            {selected && (
+              <a
+                href={`mailto:${selected.email}?subject=${encodeURIComponent(replySubject)}`}
+                className="inline-flex items-center gap-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-white/50 hover:text-white transition-colors"
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Open Mail App</span>
+              </a>
+            )}
+            <div className="flex items-center gap-[6px]">
+              <button
+                type="button"
+                disabled={sendingReply}
+                onClick={() => setReplyOpen(false)}
+                className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="contact-reply-form"
+                disabled={sendingReply || replyBody.trim().length < 3}
+                className={`${TACTILE_SNOW} nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+              >
+                {sendingReply ? (
+                  <GearSpinner size={13} tone="dark" label="Sending reply" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                <span>{sendingReply ? "Sending..." : "Send Reply"}</span>
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <form id="contact-reply-form" onSubmit={handleSendReply} className="space-y-4">
+          <div>
+            <label className={ADMIN_LABEL}>Subject</label>
+            <input
+              type="text"
+              required
+              value={replySubject}
+              onChange={(e) => setReplySubject(e.target.value)}
+              className={ADMIN_INPUT}
+            />
+          </div>
+
+          <div>
+            <label className={ADMIN_LABEL}>Reply Message</label>
+            <textarea
+              required
+              rows={6}
+              value={replyBody}
+              onChange={(e) => setReplyBody(e.target.value)}
+              placeholder={`Write your response to ${selected?.name || "the sender"}...`}
+              className={`${ADMIN_INPUT} resize-none`}
+            />
+            <p className="mt-1.5 text-[11px] text-white/45">
+              Sent directly via the portal email service with the original inquiry quoted below.
+            </p>
+          </div>
+        </form>
+      </AdminModal>
+
+      <AdminConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleDelete}
         title="Delete Message"
-        message="Permanently delete this message? This cannot be undone."
+        message={`Permanently delete "${deleteTarget?.subject || ""}"? This cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
         isLoading={deleting}
       />
 
-      <ConfirmModal
-        isOpen={archiveConfirm.isOpen}
-        onClose={() => !archiving && setArchiveConfirm({ isOpen: false, id: "" })}
-        onConfirm={() => handleArchive(archiveConfirm.id)}
+      <AdminConfirmModal
+        isOpen={Boolean(archiveTarget)}
+        onClose={() => !archiving && setArchiveTarget(null)}
+        onConfirm={handleArchive}
         title="Archive Message"
-        message="Archive this message? You can still view it under the Archived filter."
+        message={`Archive "${archiveTarget?.subject || ""}"? You can retrieve it anytime under Archived.`}
         confirmLabel="Archive"
         variant="warning"
         isLoading={archiving}
@@ -499,5 +746,5 @@ function AdminMessagesPage() {
 }
 
 export default withAuth(AdminMessagesPage, {
-  requiredPermission: "messages:manage",
+  anyPermission: ["contact:view", "contact:manage", "messages:manage"],
 });

@@ -1,103 +1,148 @@
 "use client";
 
-import { useState, useEffect } from "react";
-import { getAuditLogs, AuditLogResponse } from "@/lib/api/audit";
-
-
-import { toast } from "sonner";
-import { format } from "date-fns";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Loader2, Search, ArrowLeft, Shield } from "lucide-react";
+import { format } from "date-fns";
+import { ArrowLeft, Search, Shield } from "lucide-react";
+import { getAuditLogs, type AuditLogResponse } from "@/lib/api/audit";
 import { usePermissions } from "@/context/PermissionsContext";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { ADMIN_INPUT, ADMIN_PANEL, ADMIN_SELECT } from "@/components/admin/AdminModal";
+import { TACTILE_CRIMSON, TACTILE_GHOST, TACTILE_SNOW } from "@/components/student/StudentPrimitives";
 
-export default function AuditLogsPage() {
+function getActionBadgeClass(action: string): string {
+  if (action.includes("assigned")) return "border-[#3EA898]/50 bg-[#3EA898]/15 text-[#7DE2D1]";
+  if (action.includes("revoked")) return "border-[#F02B42]/50 bg-[#F02B42]/15 text-[#FF8594]";
+  return "border-[#8E74D1]/50 bg-[#8E74D1]/15 text-[#C4B5FD]";
+}
+
+export default function RoleAuditLogsPage() {
   const { hasPermission, loading: permsLoading } = usePermissions();
   const [logs, setLogs] = useState<AuditLogResponse[]>([]);
   const [loading, setLoading] = useState(true);
-  
-  // Filters
   const [actionFilter, setActionFilter] = useState("role.assigned");
   const [emailFilter, setEmailFilter] = useState("");
-  
-  // Pagination
   const [skip, setSkip] = useState(0);
   const limit = 20;
 
+  const canView = hasPermission("audit:view");
+
+  const fetchLogs = useCallback(
+    async (resetPage = false) => {
+      try {
+        if (resetPage) setSkip(0);
+        setLoading(true);
+        const data = await getAuditLogs({
+          action: actionFilter || undefined,
+          actor_email: emailFilter || undefined,
+          limit,
+          skip: resetPage ? 0 : skip,
+        });
+        setLogs(data);
+      } catch (err) {
+        console.error("Failed to fetch audit logs:", err);
+      } finally {
+        setLoading(false);
+      }
+    },
+    [actionFilter, emailFilter, skip],
+  );
+
   useEffect(() => {
-    if (!permsLoading && hasPermission("audit:view")) {
-      fetchLogs();
+    if (!permsLoading && canView) {
+      void fetchLogs();
     }
-  }, [skip, actionFilter, permsLoading, hasPermission]);
-
-  const fetchLogs = async (isSearch = false) => {
-    try {
-      if (isSearch) setSkip(0);
-      setLoading(true);
-      
-      const currentSkip = isSearch ? 0 : skip;
-      
-      const data = await getAuditLogs({
-        action: actionFilter || undefined,
-        actor_email: emailFilter || undefined,
-        limit,
-        skip: currentSkip
-      });
-      
-      setLogs(data);
-    } catch (err: any) {
-      console.error("Failed to fetch audit logs:", err);
-      // Let global interceptor handle toast
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleSearch = (e: React.FormEvent) => {
-    e.preventDefault();
-    fetchLogs(true);
-  };
+  }, [permsLoading, canView, fetchLogs]);
 
   if (permsLoading) {
-    return <div className="flex-1 w-full bg-snow overflow-y-auto px-4 md:px-8 py-8 md:py-12"><div className="p-8 flex justify-center"><Loader2 className="w-8 h-8 animate-spin text-navy" /></div></div>;
+    return (
+      <div className="min-h-[420px] bg-[#121215] border border-white/[0.1] flex flex-col items-center justify-center gap-4">
+        <GearSpinner size={44} tone="light" accentColor="#8E74D1" label="Checking permissions" />
+        <span className="font-mono text-[10px] uppercase tracking-[0.18em] text-white/45">
+          Checking access
+        </span>
+      </div>
+    );
   }
 
-  if (!hasPermission("audit:view")) {
+  if (!canView) {
     return (
-      <div className="flex-1 w-full bg-snow overflow-y-auto px-4 md:px-8 py-8 md:py-12">
-        <div className="p-8 text-center max-w-md mx-auto mt-12 bg-coral/10 border-[3px] border-coral rounded-2xl">
-          <Shield className="w-12 h-12 text-coral mx-auto mb-4" />
-          <h2 className="font-display font-black text-2xl text-navy mb-2">Access Denied</h2>
-          <p className="text-slate font-medium mb-6">You do not have permission to view audit logs.</p>
-          <Link href="/admin/roles" className="px-6 py-3 bg-navy text-snow font-bold rounded-xl border-[3px] border-navy shadow-[4px_4px_0_0_#000] inline-block">
-            Go Back
-          </Link>
-        </div>
+      <div className="min-h-[420px] bg-[#121215] border border-[#F02B42]/40 border-t-[3px] border-t-[#F02B42] p-8 flex flex-col items-center justify-center text-center gap-4">
+        <Shield className="h-10 w-10 text-[#F02B42]" />
+        <h2 className="font-display !font-medium text-2xl text-white">Access Restricted</h2>
+        <p className="text-sm text-white/55 max-w-sm">
+          You need audit log viewing permissions to inspect permission elevations and role changes.
+        </p>
+        <Link
+          href="/admin/roles"
+          className={`${TACTILE_SNOW} px-5 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em]`}
+        >
+          ← Back to Roles
+        </Link>
       </div>
     );
   }
 
   return (
-    <div className="flex-1 w-full bg-snow overflow-y-auto px-4 md:px-8 py-8 md:py-12">
-      <div className="mb-6 flex items-center gap-4">
-        <Link href="/admin/roles" className="p-2 border-[3px] border-navy rounded-xl hover:bg-navy hover:text-snow transition-colors shadow-[2px_2px_0_0_#000]">
-          <ArrowLeft className="w-5 h-5" />
-        </Link>
-        <div>
-          <h1 className="font-display font-black text-3xl md:text-4xl text-navy">Audit Logs</h1>
-          <p className="text-slate mt-2">Track permission elevations and role assignments across the platform.</p>
-        </div>
-      </div>
+    <div className="flex flex-col gap-4 lg:gap-5">
+      <AdminPageHeader
+        kicker="PEOPLE & GOVERNANCE · AUDIT TRAIL"
+        title="Role Audit Logs."
+        subtitle="Record of permission changes, role assignments, and revocations."
+        action={
+          <Link
+            href="/admin/roles"
+            className={`${TACTILE_GHOST} inline-flex items-center gap-2 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em]`}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Roles</span>
+          </Link>
+        }
+        metrics={[
+          {
+            label: "SHOWN ENTRIES",
+            value: String(logs.length),
+            sublabel: `Limit ${limit} per page`,
+            accentColor: "#8E74D1",
+          },
+          {
+            label: "ACTIVE FILTER",
+            value: actionFilter ? actionFilter.split(".").pop()?.toUpperCase() || "ALL" : "ALL",
+            sublabel: "Event action filter",
+            accentColor: "#3EA898",
+          },
+          {
+            label: "CURRENT PAGE",
+            value: String(Math.floor(skip / limit) + 1),
+            sublabel: "Offset pagination",
+            accentColor: "#E0B434",
+          },
+          {
+            label: "SCOPE",
+            value: "Roles",
+            sublabel: "Roles & permissions",
+            accentColor: "#F02B42",
+          },
+        ]}
+      />
 
-      <div className="bg-snow border-[3px] border-navy shadow-[6px_6px_0_0_#000] rounded-2xl p-6 mb-8 animate-in fade-in slide-in-from-bottom-4">
-        <form onSubmit={handleSearch} className="flex flex-col md:flex-row gap-4 mb-6">
-          <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate" />
-            <input 
-              type="text" 
-              placeholder="Filter by admin email..." 
+      <section className={`${ADMIN_PANEL} space-y-5`}>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void fetchLogs(true);
+          }}
+          className="grid grid-cols-1 md:grid-cols-[1fr_200px_auto] gap-3 border-b border-dashed border-white/15 pb-4"
+        >
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/35" />
+            <input
+              type="text"
+              placeholder="Filter by admin email..."
               value={emailFilter}
               onChange={(e) => setEmailFilter(e.target.value)}
-              className="w-full pl-10 pr-4 py-3 border-[3px] border-navy rounded-xl focus:outline-none focus:ring-4 focus:ring-lavender/30 font-medium"
+              className={`${ADMIN_INPUT} pl-9`}
             />
           </div>
           <select
@@ -106,113 +151,141 @@ export default function AuditLogsPage() {
               setActionFilter(e.target.value);
               setSkip(0);
             }}
-            className="px-4 py-3 border-[3px] border-navy rounded-xl focus:outline-none font-bold bg-white"
+            aria-label="Filter by action"
+            className={ADMIN_SELECT}
           >
             <option value="">All Actions</option>
             <option value="role.assigned">Role Assigned</option>
             <option value="role.revoked">Role Revoked</option>
-            <option value="user.role.changed">Role Changed</option>
+            <option value="user.role_changed">Role Changed</option>
           </select>
-          <button 
+          <button
             type="submit"
-            className="px-8 py-3 bg-navy text-snow font-bold border-[3px] border-navy hover:bg-snow hover:text-navy transition-colors rounded-xl shadow-[4px_4px_0_0_#000]"
+            className={`${TACTILE_CRIMSON} px-6 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
           >
-            Filter
+            Apply Filter
           </button>
         </form>
 
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse">
-            <thead>
-              <tr className="border-b-[3px] border-navy">
-                <th className="py-4 px-4 font-black font-display text-navy">Timestamp</th>
-                <th className="py-4 px-4 font-black font-display text-navy">Actor (Admin)</th>
-                <th className="py-4 px-4 font-black font-display text-navy">Action</th>
-                <th className="py-4 px-4 font-black font-display text-navy">Target Resource</th>
-                <th className="py-4 px-4 font-black font-display text-navy">Details</th>
-              </tr>
-            </thead>
-            <tbody>
-              {loading ? (
-                <tr>
-                  <td colSpan={5} className="py-12 text-center">
-                    <Loader2 className="w-8 h-8 animate-spin text-navy mx-auto" />
-                  </td>
+        <div className="relative min-h-[240px]">
+          {loading && (
+            <div className="absolute inset-0 z-20 bg-[#121215]/80 backdrop-blur-[1px] flex items-center justify-center">
+              <GearSpinner size={36} tone="light" accentColor="#8E74D1" label="Loading audit trail" />
+            </div>
+          )}
+
+          {/* Desktop Table */}
+          <div className="hidden md:block overflow-x-auto border border-white/[0.1]">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-[#0B0B0E] border-b border-white/15">
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Timestamp</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Actor</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Action</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Resource</th>
+                  <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Details</th>
                 </tr>
-              ) : logs.length === 0 ? (
-                <tr>
-                  <td colSpan={5} className="py-12 text-center text-slate font-medium">
-                    No audit logs found matching your criteria.
-                  </td>
-                </tr>
-              ) : (
-                logs.map((log) => (
-                  <tr key={log.id} className="border-b-[2px] border-navy/10 hover:bg-lavender/5 transition-colors">
-                    <td className="py-4 px-4 font-medium text-sm text-slate whitespace-nowrap">
-                      {format(new Date(log.timestamp), "MMM d, yyyy HH:mm")}
-                    </td>
-                    <td className="py-4 px-4">
-                      <span className="font-bold text-navy">{log.actor.email}</span>
-                      <br/>
-                      <span className="text-xs text-slate">ID: {log.actor.id}</span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold border-[2px] ${
-                        log.action.includes('assigned') ? 'bg-teal/20 text-teal border-teal' :
-                        log.action.includes('revoked') ? 'bg-coral/20 text-coral border-coral' :
-                        'bg-lavender/20 text-lavender border-lavender'
-                      }`}>
-                        {log.action}
-                      </span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <span className="text-sm font-bold capitalize">{log.resource.type}</span>
-                      <br/>
-                      <span className="text-xs font-mono text-slate bg-ghost px-1 rounded border border-navy/20">
-                        {log.resource.id}
-                      </span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="text-sm">
-                        {log.details?.position && <div><span className="text-slate">Position:</span> <span className="font-bold">{log.details.position}</span></div>}
-                        {log.details?.oldRole && <div><span className="text-slate">Old Role:</span> <span className="font-bold">{log.details.oldRole}</span></div>}
-                        {log.details?.newRole && <div><span className="text-slate">New Role:</span> <span className="font-bold">{log.details.newRole}</span></div>}
-                        {log.details?.permissions?.length > 0 && (
-                          <div className="mt-1">
-                            <span className="text-xs text-slate">{log.details.permissions.length} permissions assigned</span>
-                          </div>
-                        )}
-                      </div>
+              </thead>
+              <tbody className="divide-y divide-white/[0.07]">
+                {!loading && logs.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-16 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
+                      No audit logs match your criteria
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
+                ) : (
+                  logs.map((log) => (
+                    <tr key={log.id} className="hover:bg-white/[0.03] transition-colors">
+                      <td className="px-4 py-3.5 font-mono text-[11px] text-white/60 whitespace-nowrap tabular-nums">
+                        {format(new Date(log.timestamp), "MMM d, yyyy HH:mm")}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="text-sm font-medium text-white">{log.actor.email}</p>
+                        <p className="font-mono text-[10px] text-white/40 truncate max-w-[180px]">{log.actor.id}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.06em] ${getActionBadgeClass(log.action)}`}>
+                          {log.action}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <p className="text-xs font-medium text-white/85 capitalize">{log.resource.type}</p>
+                        <p className="font-mono text-[10px] text-white/40 truncate max-w-[160px]">{log.resource.id}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-white/70 space-y-0.5">
+                        {log.details?.position && (
+                          <p><span className="text-white/45">Position:</span> {String(log.details.position)}</p>
+                        )}
+                        {log.details?.oldRole && (
+                          <p><span className="text-white/45">From:</span> {String(log.details.oldRole)}</p>
+                        )}
+                        {log.details?.newRole && (
+                          <p><span className="text-white/45">To:</span> {String(log.details.newRole)}</p>
+                        )}
+                        {Array.isArray(log.details?.permissions) && log.details.permissions.length > 0 && (
+                          <p className="font-mono text-[10px] text-white/50">
+                            {log.details.permissions.length} permissions assigned
+                          </p>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* Mobile Cards */}
+          <div className="md:hidden space-y-3">
+            {!loading && logs.length === 0 ? (
+              <div className="border border-dashed border-white/15 py-12 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
+                No audit logs found
+              </div>
+            ) : (
+              logs.map((log) => (
+                <div key={log.id} className="bg-[#16161B] border border-white/[0.1] p-4 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={`px-2 py-0.5 border font-mono text-[9px] font-bold uppercase ${getActionBadgeClass(log.action)}`}>
+                      {log.action}
+                    </span>
+                    <span className="font-mono text-[10px] text-white/45 tabular-nums">
+                      {format(new Date(log.timestamp), "MMM d, HH:mm")}
+                    </span>
+                  </div>
+                  <p className="text-sm font-medium text-white truncate">{log.actor.email}</p>
+                  <p className="font-mono text-[10px] text-white/50 capitalize">
+                    {log.resource.type} · {log.resource.id}
+                  </p>
+                </div>
+              ))
+            )}
+          </div>
         </div>
-        
+
         {!loading && logs.length > 0 && (
-          <div className="mt-6 flex justify-between items-center pt-4 border-t-[3px] border-navy">
+          <div className="flex items-center justify-between border-t border-dashed border-white/15 pt-4">
             <button
+              type="button"
               disabled={skip === 0}
               onClick={() => setSkip(Math.max(0, skip - limit))}
-              className="px-4 py-2 font-bold border-[2px] border-navy rounded-xl hover:bg-navy hover:text-snow disabled:opacity-50 disabled:pointer-events-none transition-colors"
+              className="px-4 py-2 border border-white/15 bg-[#141418] font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/75 hover:border-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
-              Previous
+              ← Prev
             </button>
-            <span className="font-bold text-navy">
+            <span className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/55 tabular-nums">
               Page {Math.floor(skip / limit) + 1}
             </span>
             <button
+              type="button"
               disabled={logs.length < limit}
               onClick={() => setSkip(skip + limit)}
-              className="px-4 py-2 font-bold border-[2px] border-navy rounded-xl hover:bg-navy hover:text-snow disabled:opacity-50 disabled:pointer-events-none transition-colors"
+              className="px-4 py-2 border border-white/15 bg-[#141418] font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/75 hover:border-white disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
             >
-              Next
+              Next →
             </button>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import { withAuth } from "@/lib/withAuth";
-import { AdminTimpPage } from "@/app/(admin)/admin/timp/page";
+import { AdminTimpPage } from "@/components/timp/AdminTimpPortal";
 
 function StudentTimpManagePage() {
   return <AdminTimpPage />;

@@ -5,21 +5,40 @@ import {
   listApplications,
   reviewApplication,
   fetchTeamRegistry,
-  getTeamColors,
 } from "@/lib/api";
 import type { TeamApplication, TeamRegistryEntry } from "@/lib/api";
 import { PermissionGate } from "@/lib/withAuth";
 import Pagination from "@/components/ui/Pagination";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  ADMIN_SELECT,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 
-/* ─── Constants ─────────────────────────────────── */
-
-const STATUS_STYLES: Record<string, { bg: string; text: string; label: string }> = {
-  pending: { bg: "bg-sunny-light", text: "text-navy", label: "Pending" },
-  accepted: { bg: "bg-teal", text: "text-snow", label: "Accepted" },
-  rejected: { bg: "bg-coral", text: "text-snow", label: "Rejected" },
+const STATUS_STYLES: Record<string, { className: string; label: string }> = {
+  pending: {
+    className: "border-[#E0B434]/45 bg-[#E0B434]/12 text-[#F6D570]",
+    label: "Pending",
+  },
+  accepted: {
+    className: "border-[#3EA898]/45 bg-[#3EA898]/12 text-[#7DE2D1]",
+    label: "Accepted",
+  },
+  rejected: {
+    className: "border-[#F02B42]/45 bg-[#F02B42]/12 text-[#FF8A96]",
+    label: "Rejected",
+  },
 };
 
-/* ─── Component ───────────────────────────── */
+const APP_PAGE_SIZE = 10;
 
 export default function ApplicationsTab() {
   const [applications, setApplications] = useState<TeamApplication[]>([]);
@@ -29,20 +48,16 @@ export default function ApplicationsTab() {
   const [filterStatus, setFilterStatus] = useState<string>("pending");
   const [teamOptions, setTeamOptions] = useState<TeamRegistryEntry[]>([]);
 
-  // Review modal state
   const [reviewingApp, setReviewingApp] = useState<TeamApplication | null>(null);
   const [reviewAction, setReviewAction] = useState<"accepted" | "rejected">("accepted");
   const [reviewFeedback, setReviewFeedback] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [appPage, setAppPage] = useState(1);
-  const APP_PAGE_SIZE = 10;
 
-  /* ── Fetch registry ─────────────────────── */
   useEffect(() => {
     fetchTeamRegistry().then(setTeamOptions).catch(() => {});
   }, []);
 
-  /* ── Fetch ─────────────────────────────── */
   const fetchApplications = useCallback(async () => {
     setLoading(true);
     try {
@@ -62,14 +77,10 @@ export default function ApplicationsTab() {
     }
   }, [filterTeam, filterStatus, appPage]);
 
-  // Reset page when filters change
-  useEffect(() => { setAppPage(1); }, [filterTeam, filterStatus]);
-
   useEffect(() => {
-    fetchApplications();
+    void fetchApplications();
   }, [fetchApplications]);
 
-  /* ── Review ────────────────────────────── */
   const handleReview = async () => {
     if (!reviewingApp) return;
     setSubmitting(true);
@@ -80,7 +91,7 @@ export default function ApplicationsTab() {
       });
       setReviewingApp(null);
       setReviewFeedback("");
-      fetchApplications();
+      await fetchApplications();
     } catch {
       // toast handled by api client
     } finally {
@@ -88,48 +99,57 @@ export default function ApplicationsTab() {
     }
   };
 
-  /* ── Stats ─────────────────────────────── */
-  const pageCount = applications.length;
-  const showingTotal = totalApplications;
-
-  /* ── Render ────────────────────────────── */
   return (
-    <div className="space-y-6">
-      {/* ─── Stats Row ─────────────────── */}
+    <div className="space-y-5">
+      {/* Stats */}
       <div className="grid grid-cols-2 gap-4">
-        <div className="bg-sunny-light border-[3px] border-navy rounded-3xl p-4 shadow-[5px_5px_0_0_#000]">
-          <p className="text-label text-navy mb-1">Showing</p>
-          <p className="font-display font-black text-2xl text-navy">{pageCount}</p>
+        <div className={ADMIN_PANEL}>
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/50">
+            Showing
+          </p>
+          <p className="font-display font-medium text-2xl text-white mt-1 tabular-nums">
+            {applications.length}
+          </p>
         </div>
-        <div className="bg-teal-light border-[3px] border-navy rounded-3xl p-4 shadow-[5px_5px_0_0_#000]">
-          <p className="text-label text-navy mb-1">Total Matching</p>
-          <p className="font-display font-black text-2xl text-navy">{showingTotal}</p>
+        <div className={ADMIN_PANEL}>
+          <p className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/50">
+            Total Matching
+          </p>
+          <p className="font-display font-medium text-2xl text-[#3EA898] mt-1 tabular-nums">
+            {totalApplications}
+          </p>
         </div>
       </div>
 
-      {/* ─── Filters ───────────────────── */}
-      <div className="bg-snow border-[3px] border-navy rounded-3xl p-4 shadow-[5px_5px_0_0_#000] flex flex-col sm:flex-row gap-3">
-        <div className="flex-1">
-          <label className="block text-label text-navy mb-1">Team</label>
+      {/* Filters */}
+      <div className={`${ADMIN_PANEL} grid grid-cols-1 sm:grid-cols-2 gap-3.5`}>
+        <div>
+          <label className={ADMIN_LABEL}>Team</label>
           <select
             value={filterTeam}
-            onChange={(e) => setFilterTeam(e.target.value)}
-            title="Filter by team"
-            className="w-full border-[3px] border-navy rounded-xl px-3 py-2 text-sm text-navy font-medium focus:outline-none focus:ring-2 focus:ring-lime"
+            onChange={(e) => {
+              setFilterTeam(e.target.value);
+              setAppPage(1);
+            }}
+            className={ADMIN_SELECT}
           >
             <option value="">All Teams</option>
             {teamOptions.map((t) => (
-              <option key={t.slug} value={t.slug}>{t.label}</option>
+              <option key={t.slug} value={t.slug}>
+                {t.label}
+              </option>
             ))}
           </select>
         </div>
-        <div className="flex-1">
-          <label className="block text-label text-navy mb-1">Status</label>
+        <div>
+          <label className={ADMIN_LABEL}>Status</label>
           <select
             value={filterStatus}
-            onChange={(e) => setFilterStatus(e.target.value)}
-            title="Filter by status"
-            className="w-full border-[3px] border-navy rounded-xl px-3 py-2 text-sm text-navy font-medium focus:outline-none focus:ring-2 focus:ring-lime"
+            onChange={(e) => {
+              setFilterStatus(e.target.value);
+              setAppPage(1);
+            }}
+            className={ADMIN_SELECT}
           >
             <option value="">All</option>
             <option value="pending">Pending</option>
@@ -139,236 +159,209 @@ export default function ApplicationsTab() {
         </div>
       </div>
 
-      {/* ─── Applications List ─────────── */}
+      {/* List */}
       {loading ? (
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-12 shadow-[6px_6px_0_0_#000] flex items-center justify-center">
-          <div className="w-8 h-8 border-4 border-navy border-t-lime rounded-full animate-spin" />
+        <div className={`${ADMIN_PANEL} py-16 flex items-center justify-center`}>
+          <GearSpinner size={28} tone="light" label="Loading applications" />
         </div>
       ) : applications.length === 0 ? (
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-8 shadow-[6px_6px_0_0_#000] text-center">
-          <p className="text-slate font-medium">No applications found.</p>
+        <div className={`${ADMIN_PANEL} py-14 text-center font-mono text-[11px] uppercase tracking-[0.12em] text-white/45`}>
+          No applications found.
         </div>
       ) : (
-        <div className="space-y-4">
+        <div className="space-y-3">
           {applications.map((app) => {
-            const teamEntry = teamOptions.find((t) => t.slug === app.team);
-            const colors = getTeamColors(teamEntry?.colorKey ?? "slate");
-            const statusStyle = STATUS_STYLES[app.status];
-
+            const statusStyle = STATUS_STYLES[app.status] || STATUS_STYLES.pending;
             return (
-              <div
+              <article
                 key={app.id}
-                className="bg-snow border-[3px] border-navy rounded-3xl shadow-[5px_5px_0_0_#000] overflow-hidden"
+                className="bg-[#121215] border border-white/[0.1] overflow-hidden"
               >
-                {/* Card header with team color */}
-                <div className={`${colors.bg} border-b-[3px] border-navy px-5 py-3 flex items-center justify-between`}>
-                  <div className="flex items-center gap-3">
-                    <span className={`${colors.badge} text-navy text-label px-3 py-1 rounded-full border-[2px] border-navy`}>
+                <div className="px-5 py-3 bg-[#0B0B0E] border-b border-dashed border-white/12 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="px-2 py-0.5 border border-white/20 bg-white/[0.06] font-mono text-[9.5px] font-bold uppercase text-white">
                       {app.teamLabel}
                     </span>
                     {app.subTeam && (
-                      <span className="bg-cloud text-navy text-label px-3 py-1 rounded-full border-[2px] border-navy">
+                      <span className="px-2 py-0.5 border border-white/15 bg-white/[0.04] font-mono text-[9.5px] text-white/65">
                         {app.subTeam}
                       </span>
                     )}
-                    <span className={`${statusStyle.bg} ${statusStyle.text} text-label px-3 py-1 rounded-full border-[2px] border-navy`}>
+                    <span
+                      className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase ${statusStyle.className}`}
+                    >
                       {statusStyle.label}
                     </span>
                   </div>
-                  <span className="text-xs text-navy-muted font-medium">
-                    {new Date(app.createdAt).toLocaleDateString("en-NG", { day: "numeric", month: "short", year: "numeric" })}
+                  <span className="font-mono text-[10px] text-white/45">
+                    {new Date(app.createdAt).toLocaleDateString("en-NG", {
+                      day: "numeric",
+                      month: "short",
+                      year: "numeric",
+                    })}
                   </span>
                 </div>
 
-                {/* Card body */}
-                <div className="p-5">
-                  <div className="flex flex-col sm:flex-row sm:items-start gap-4">
-                    {/* Applicant info */}
-                    <div className="flex-1">
-                      <h3 className="font-display font-bold text-navy text-lg">{app.userName}</h3>
-                      <p className="text-sm text-slate">{app.userEmail}</p>
-                      {app.userGender && (
-                        <span className="inline-block mt-1 mr-2 text-label bg-teal-light text-navy px-2 py-0.5 rounded-full uppercase">
-                          {app.userGender}
-                        </span>
-                      )}
-                      {app.userLevel && (
-                        <span className="inline-block mt-1 text-label bg-cloud text-navy px-2 py-0.5 rounded-full">
-                          {app.userLevel}
-                        </span>
-                      )}
-
-                      {/* Motivation */}
-                      <div className="mt-4">
-                        <p className="text-label text-navy mb-1">Motivation</p>
-                        <p className="text-sm text-navy-muted leading-relaxed">{app.motivation}</p>
-                      </div>
-
-                      {/* Skills */}
-                      {app.skills && (
-                        <div className="mt-3">
-                          <p className="text-label text-navy mb-1">Skills</p>
-                          <p className="text-sm text-navy-muted">{app.skills}</p>
-                        </div>
-                      )}
-
-                      {/* Custom Answers */}
-                      {app.customAnswers && Object.keys(app.customAnswers).length > 0 && (
-                        <div className="mt-3">
-                          <p className="text-label text-navy mb-1">Additional Info</p>
-                          <div className="space-y-1">
-                            {Object.entries(app.customAnswers).map(([key, val]) => (
-                              <p key={key} className="text-sm text-navy-muted">
-                                <span className="font-medium text-navy">{key}:</span> {String(val)}
-                              </p>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Feedback (if reviewed) */}
-                      {app.feedback && (
-                        <div className="mt-3 p-3 bg-ghost rounded-xl border-[2px] border-cloud">
-                          <p className="text-label text-navy mb-1">Feedback</p>
-                          <p className="text-sm text-navy-muted italic">&ldquo;{app.feedback}&rdquo;</p>
-                          {app.reviewerName && (
-                            <p className="text-xs text-slate mt-1">— {app.reviewerName}</p>
-                          )}
-                        </div>
-                      )}
+                <div className="p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                  <div className="flex-1 min-w-0 space-y-2.5">
+                    <div>
+                      <h3 className="font-display font-medium text-lg text-white">
+                        {app.userName}
+                      </h3>
+                      <p className="font-mono text-[10px] text-white/45">
+                        {app.userEmail}
+                        {app.userGender ? ` · ${app.userGender.toUpperCase()}` : ""}
+                        {app.userLevel ? ` · ${app.userLevel}` : ""}
+                      </p>
                     </div>
 
-                    {/* Action buttons (only for pending) */}
-                    {app.status === "pending" && (
-                      <PermissionGate permission="team:review">
-                        <div className="flex sm:flex-col gap-2 shrink-0">
-                          <button
-                            onClick={() => {
-                              setReviewingApp(app);
-                              setReviewAction("accepted");
-                              setReviewFeedback("");
-                            }}
-                            className="bg-teal border-[3px] border-navy px-4 py-2 rounded-xl font-display font-bold text-sm text-snow
-                              press-3 press-navy flex-1 sm:flex-none"
-                          >
-                            Accept
-                          </button>
-                          <button
-                            onClick={() => {
-                              setReviewingApp(app);
-                              setReviewAction("rejected");
-                              setReviewFeedback("");
-                            }}
-                            className="bg-coral border-[3px] border-navy px-4 py-2 rounded-xl font-display font-bold text-sm text-snow
-                              press-3 press-navy flex-1 sm:flex-none"
-                          >
-                            Reject
-                          </button>
-                        </div>
-                      </PermissionGate>
+                    <div>
+                      <p className={ADMIN_LABEL + " !mb-0.5"}>Motivation</p>
+                      <p className="text-sm text-white/75 leading-relaxed">{app.motivation}</p>
+                    </div>
+
+                    {app.skills && (
+                      <div>
+                        <p className={ADMIN_LABEL + " !mb-0.5"}>Skills</p>
+                        <p className="text-sm text-white/70">{app.skills}</p>
+                      </div>
+                    )}
+
+                    {app.feedback && (
+                      <div className="p-3 bg-[#0B0B0E] border border-white/10 text-xs text-white/65 italic">
+                        &ldquo;{app.feedback}&rdquo;
+                        {app.reviewerName ? ` — ${app.reviewerName}` : ""}
+                      </div>
                     )}
                   </div>
+
+                  {app.status === "pending" && (
+                    <PermissionGate permission="team:review">
+                      <div className="flex sm:flex-col gap-[6px] shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewingApp(app);
+                            setReviewAction("accepted");
+                            setReviewFeedback("");
+                          }}
+                          className={`${TACTILE_SNOW} px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] cursor-pointer`}
+                        >
+                          Accept
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReviewingApp(app);
+                            setReviewAction("rejected");
+                            setReviewFeedback("");
+                          }}
+                          className={`${TACTILE_CRIMSON} px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] cursor-pointer`}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </PermissionGate>
+                  )}
                 </div>
-              </div>
+              </article>
             );
           })}
         </div>
       )}
 
-      <Pagination page={appPage} totalPages={Math.ceil(totalApplications / APP_PAGE_SIZE)} onPage={setAppPage} className="mt-4" />
+      {totalApplications > APP_PAGE_SIZE && (
+        <Pagination
+          page={appPage}
+          totalPages={Math.ceil(totalApplications / APP_PAGE_SIZE)}
+          onPage={setAppPage}
+          variant="dark"
+        />
+      )}
 
-      {/* ─── Review Modal ──────────────── */}
-      {reviewingApp && (
-        <div className="fixed inset-0 bg-navy/60 z-[70] flex items-center justify-center p-4" onClick={() => setReviewingApp(null)}>
-          <div
-            className="bg-snow border-[3px] border-navy rounded-3xl shadow-[10px_10px_0_0_#000] w-full max-w-md max-h-[calc(100vh-2rem)] sm:max-h-[85vh] flex flex-col overflow-hidden"
-            onClick={(e) => e.stopPropagation()}
-          >
-            {/* Modal Header */}
-            <div className={`${reviewAction === "accepted" ? "bg-teal-light" : "bg-coral-light"} border-b-[4px] border-navy rounded-t-[20px] p-5`}>
-              <h3 className="font-display font-black text-lg text-navy">
-                {reviewAction === "accepted" ? "Accept" : "Reject"} Application
-              </h3>
-              <p className="text-sm text-navy-muted mt-1">
-                {reviewingApp.userName} — {reviewingApp.teamLabel}
-              </p>
-            </div>
-
-            {/* Modal Body */}
-            <div className="p-5 flex-1 overflow-y-auto">
-              {/* Action toggle */}
-              <div className="flex gap-2 mb-4">
-                <button
-                  onClick={() => setReviewAction("accepted")}
-                  className={`flex-1 py-2 rounded-xl font-display font-bold text-sm border-[3px] transition-all ${
-                    reviewAction === "accepted"
-                      ? "bg-teal border-navy text-snow"
-                      : "bg-snow border-cloud text-slate"
-                  }`}
-                >
-                  Accept
-                </button>
-                <button
-                  onClick={() => setReviewAction("rejected")}
-                  className={`flex-1 py-2 rounded-xl font-display font-bold text-sm border-[3px] transition-all ${
-                    reviewAction === "rejected"
-                      ? "bg-coral border-navy text-snow"
-                      : "bg-snow border-cloud text-slate"
-                  }`}
-                >
-                  Reject
-                </button>
-              </div>
-
-              {/* Feedback */}
-              <label className="block text-body font-bold text-sm text-navy mb-2">
-                Feedback <span className="text-slate font-normal">(optional)</span>
-              </label>
-              <textarea
-                value={reviewFeedback}
-                onChange={(e) => setReviewFeedback(e.target.value)}
-                placeholder={
-                  reviewAction === "accepted"
-                    ? "Welcome message or next steps..."
-                    : "Reason for rejection or encouragement to reapply..."
-                }
-                rows={3}
-                maxLength={500}
-                className="w-full border-[3px] border-navy rounded-2xl px-4 py-3 text-sm text-navy placeholder:text-slate
-                  focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-              />
-            </div>
-
-            {/* Modal Footer */}
-            <div className="border-t-[3px] border-cloud px-5 py-4 flex items-center justify-end gap-3">
-              <button
-                onClick={() => setReviewingApp(null)}
-                className="bg-transparent border-[3px] border-navy px-5 py-2 rounded-xl font-display font-bold text-sm text-navy
-                  hover:bg-navy hover:text-lime hover:border-lime transition-all"
-              >
-                Cancel
-              </button>
-              <button
-                onClick={handleReview}
-                disabled={submitting}
-                className={`${reviewAction === "accepted" ? "bg-teal" : "bg-coral"} border-[3px] border-navy 
-                  px-6 py-2 rounded-xl font-display font-bold text-sm text-snow
-                  press-3 press-navy
-                  disabled:opacity-50 disabled:cursor-not-allowed transition-all`}
-              >
-                {submitting ? (
-                  <span className="flex items-center gap-2">
-                    <span className="w-4 h-4 border-2 border-snow border-t-transparent rounded-full animate-spin" />
-                    Processing...
-                  </span>
-                ) : (
-                  `Confirm ${reviewAction === "accepted" ? "Accept" : "Reject"}`
-                )}
-              </button>
-            </div>
+      <AdminModal
+        isOpen={Boolean(reviewingApp)}
+        onClose={() => !submitting && setReviewingApp(null)}
+        title={`${reviewAction === "accepted" ? "Accept" : "Reject"} Application`}
+        description={reviewingApp ? `${reviewingApp.userName} · ${reviewingApp.teamLabel}` : ""}
+        kicker="DECISION"
+        accentColor={reviewAction === "accepted" ? "#3EA898" : "#F02B42"}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setReviewingApp(null)}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleReview()}
+              disabled={submitting}
+              className={`${
+                reviewAction === "accepted" ? TACTILE_SNOW : TACTILE_CRIMSON
+              } nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+            >
+              {submitting && (
+                <GearSpinner
+                  size={12}
+                  tone={reviewAction === "accepted" ? "dark" : "light"}
+                  label="Processing"
+                />
+              )}
+              <span>
+                {submitting
+                  ? "Processing..."
+                  : `Confirm ${reviewAction === "accepted" ? "Accept" : "Reject"}`}
+              </span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setReviewAction("accepted")}
+              className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase cursor-pointer ${
+                reviewAction === "accepted"
+                  ? "bg-[#3EA898] text-[#070707] border-[#3EA898]"
+                  : "bg-[#0B0B0E] text-white/60 border-white/15"
+              }`}
+            >
+              Accept
+            </button>
+            <button
+              type="button"
+              onClick={() => setReviewAction("rejected")}
+              className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase cursor-pointer ${
+                reviewAction === "rejected"
+                  ? "bg-[#F02B42] text-white border-[#F02B42]"
+                  : "bg-[#0B0B0E] text-white/60 border-white/15"
+              }`}
+            >
+              Reject
+            </button>
+          </div>
+          <div>
+            <label className={ADMIN_LABEL}>Feedback (optional)</label>
+            <textarea
+              value={reviewFeedback}
+              onChange={(e) => setReviewFeedback(e.target.value)}
+              placeholder={
+                reviewAction === "accepted"
+                  ? "Welcome message or next steps..."
+                  : "Reason for rejection..."
+              }
+              rows={3}
+              maxLength={500}
+              className={`${ADMIN_INPUT} resize-none`}
+            />
           </div>
         </div>
-      )}
+      </AdminModal>
     </div>
   );
 }

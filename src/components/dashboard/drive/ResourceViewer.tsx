@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { Document, Page, pdfjs } from "react-pdf";
 import "react-pdf/dist/Page/AnnotationLayer.css";
 import "react-pdf/dist/Page/TextLayer.css";
@@ -19,7 +20,13 @@ import {
   getFileTypeLabel,
 } from "@/lib/api/drive";
 import { useAuth } from "@/context/AuthContext";
+import { getApiUrl } from "@/lib/api";
+import { useScrollLock } from "@/hooks/useScrollLock";
 import { getCachedFile, cacheFile, evictCachedFile } from "@/lib/driveCache";
+import LatexNotePreview from "@/components/dashboard/drive/LatexNotePreview";
+import HighlightOverlay from "@/components/dashboard/drive/HighlightOverlay";
+import StudyToolsPanel from "@/components/dashboard/drive/StudyToolsPanel";
+import type { SharedErrataNote, StudyHighlight } from "@/lib/readerIntelligence";
 
 // Configure PDF.js worker
 pdfjs.GlobalWorkerOptions.workerSrc = new URL(
@@ -115,18 +122,29 @@ function ProgressLoader({
   tone?: "dark" | "light";
 }) {
   const safeProgress = Math.max(0, Math.min(100, Math.round(progress)));
-  const titleClass = tone === "dark" ? "text-snow" : "text-navy";
-  const subtitleClass = tone === "dark" ? "text-slate" : "text-navy-muted";
-  const progressClass = tone === "dark"
-    ? "w-full h-2.5 [&::-webkit-progress-bar]:bg-navy [&::-webkit-progress-value]:bg-lime [&::-moz-progress-bar]:bg-lime rounded-full overflow-hidden"
-    : "w-full h-2.5 [&::-webkit-progress-bar]:bg-cloud [&::-webkit-progress-value]:bg-lime-dark [&::-moz-progress-bar]:bg-lime-dark rounded-full overflow-hidden";
-  const percentClass = tone === "dark" ? "text-lime" : "text-navy";
+  const titleClass = tone === "dark" ? "text-white" : "text-[#070707]";
+  const subtitleClass = tone === "dark" ? "text-white/55" : "text-black/55";
+  const trackClass = tone === "dark" ? "bg-white/10" : "bg-black/10";
+  const fillClass = tone === "dark" ? "bg-[#84CC3D]" : "bg-[#F02B42]";
+  const percentClass = tone === "dark" ? "text-[#84CC3D]" : "text-[#F02B42]";
   return (
-    <div className={`text-center w-full max-w-xs space-y-2 ${className}`}>
-      <p className={`text-sm font-bold ${titleClass}`}>{title}</p>
-      {subtitle && <p className={`text-xs ${subtitleClass}`}>{subtitle}</p>}
-      <progress value={safeProgress} max={100} className={progressClass} aria-label={`${safeProgress}% loaded`} />
-      <p className={`text-[11px] font-bold ${percentClass}`}>{safeProgress}%</p>
+    <div className={`text-center w-full max-w-xs space-y-2.5 ${className}`}>
+      <p className={`font-display text-sm font-bold ${titleClass}`}>{title}</p>
+      {subtitle && <p className={`font-mono text-[10px] uppercase tracking-[0.14em] ${subtitleClass}`}>{subtitle}</p>}
+      <div
+        role="progressbar"
+        aria-valuenow={safeProgress}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-label={`${safeProgress}% loaded`}
+        className={`w-full h-1.5 overflow-hidden ${trackClass}`}
+      >
+        <div
+          className={`h-full transition-[width] duration-200 ${fillClass}`}
+          style={{ width: `${safeProgress}%` }}
+        />
+      </div>
+      <p className={`font-mono text-[10px] font-bold tracking-wider ${percentClass}`}>{safeProgress}%</p>
     </div>
   );
 }
@@ -161,6 +179,55 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
   const [cacheStatus, setCacheStatus] = useState<CacheStatus>("checking");
   const [loadingProgress, setLoadingProgress] = useState(8);
+  const [pageRatios, setPageRatios] = useState<Record<number, number>>({});
+  const [readingMode, setReadingMode] = useState<"normal" | "sepia" | "invert">("normal");
+  const [spreadMode, setSpreadMode] = useState<"single" | "double">("single");
+  const [errataList, setErrataList] = useState<SharedErrataNote[]>([]);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarTab, setSidebarTab] = useState<"pages" | "pins">("pages");
+  const [pinnedPages, setPinnedPages] = useState<number[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(`iesaui_pdf_pins_${fileId}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === "number") : [];
+    } catch {
+      return [];
+    }
+  });
+  const [findOpen, setFindOpen] = useState(false);
+  const [findQuery, setFindQuery] = useState("");
+  const [searching, setSearching] = useState(false);
+  const [searchMatches, setSearchMatches] = useState<Array<{ page: number; count: number }>>([]);
+  const [activeMatchIdx, setActiveMatchIdx] = useState(0);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const [highlightMode, setHighlightMode] = useState(false);
+  const [highlightColor, setHighlightColor] = useState<StudyHighlight["color"]>("#E0B434");
+  const [highlights, setHighlights] = useState<StudyHighlight[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const raw = window.localStorage.getItem(`iesaui_highlights_${fileId}`);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  });
+  const [ocrCache, setOcrCache] = useState<Record<number, string>>(() => {
+    if (typeof window === "undefined") return {};
+    try {
+      const raw = window.localStorage.getItem(`iesaui_ocr_${fileId}`);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  });
+  const findInputRef = useRef<HTMLInputElement>(null);
+  const { userProfile } = useAuth();
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const pdfDocRef = useRef<any>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const pageRefs = useRef<Map<number, HTMLDivElement>>(new Map());
 
@@ -171,7 +238,7 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
   const zoomRef = useRef(zoom);
   const urlToRevokeRef = useRef<string | null>(null);
   const hasRetriedAfterEmptyRef = useRef(false);
-  const loadStartedAtRef = useRef<number>(typeof performance !== "undefined" ? performance.now() : Date.now());
+  const loadStartedAtRef = useRef<number>(0);
   const peakRenderedPagesRef = useRef(1);
   const didLoadRef = useRef(false);
   const pinchStateRef = useRef<{
@@ -257,14 +324,10 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
 
   // Cache-aware file loader:
   // 1. Check IndexedDB — if HIT, create object URL immediately (instant load)
-  // 2. If MISS, fetch with auth token, store in IDB, then create object URL
+  // 2. If MISS, stream with auth token directly for faster first paint
   useEffect(() => {
     let cancelled = false;
     hasRetriedAfterEmptyRef.current = false;
-    setCacheStatus("checking");
-    setPdfUrl(null);
-    setPdfLoading(true);
-    setPdfError(null);
 
     (async () => {
       // 1 — try cache
@@ -351,7 +414,10 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
     }
   }, [fileId, getAccessToken, meta.mimeType, meta.name, streamUrl, token]);
 
-  const handleDocumentLoadSuccess = useCallback(({ numPages }: { numPages: number }) => {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const handleDocumentLoadSuccess = useCallback((pdfProxy: any) => {
+    const numPages = Number(pdfProxy?.numPages || 0);
+    pdfDocRef.current = pdfProxy;
     setLoadingProgress(100);
     setTotalPages(numPages);
     setPdfLoading(false);
@@ -525,8 +591,270 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
   }, [zoom, totalPages, resolveCurrentPageFromScroll]);
 
   useEffect(() => {
-    updateRenderedWindow(currentPage);
+    const rafId = window.requestAnimationFrame(() => {
+      updateRenderedWindow(currentPage);
+    });
+    return () => window.cancelAnimationFrame(rafId);
   }, [currentPage, totalPages, updateRenderedWindow]);
+
+  const togglePinPage = useCallback((pageNum: number) => {
+    setPinnedPages((prev) => {
+      const next = prev.includes(pageNum)
+        ? prev.filter((p) => p !== pageNum)
+        : [...prev, pageNum].sort((a, b) => a - b);
+      try {
+        window.localStorage.setItem(`iesaui_pdf_pins_${fileId}`, JSON.stringify(next));
+      } catch {
+        // non-fatal
+      }
+      return next;
+    });
+  }, [fileId]);
+
+  // Cross-device MongoDB sync: hydrate highlights, shared OCR text, and community errata
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const authToken = token || (await getAccessToken());
+        const res = await fetch(getApiUrl(`/api/v1/drive/annotations/${encodeURIComponent(fileId)}`), {
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+        });
+        if (!res.ok || cancelled) return;
+        const data = await res.json();
+        if (cancelled) return;
+        if (Array.isArray(data?.highlights) && data.highlights.length > 0) {
+          setHighlights(data.highlights);
+          try {
+            window.localStorage.setItem(`iesaui_highlights_${fileId}`, JSON.stringify(data.highlights));
+          } catch { /* ignore */ }
+        }
+        if (data?.ocrPages && typeof data.ocrPages === "object") {
+          setOcrCache((prev) => {
+            const merged: Record<number, string> = { ...prev };
+            for (const [k, v] of Object.entries(data.ocrPages as Record<string, string>)) {
+              const pNum = Number(k);
+              if (pNum > 0 && typeof v === "string" && v.trim()) merged[pNum] = v;
+            }
+            try {
+              window.localStorage.setItem(`iesaui_ocr_${fileId}`, JSON.stringify(merged));
+            } catch { /* ignore */ }
+            return merged;
+          });
+        }
+        if (Array.isArray(data?.errata)) {
+          setErrataList(data.errata);
+        }
+      } catch {
+        // offline fallback stays on localStorage
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [fileId, getAccessToken, token]);
+
+  const syncHighlightsRemote = useCallback(async (next: StudyHighlight[]) => {
+    try {
+      const authToken = token || (await getAccessToken());
+      await fetch(getApiUrl(`/api/v1/drive/annotations/${encodeURIComponent(fileId)}/highlights`), {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+        },
+        body: JSON.stringify({ highlights: next }),
+      });
+    } catch {
+      // offline fallback remains in localStorage
+    }
+  }, [fileId, getAccessToken, token]);
+
+  const addHighlight = useCallback((h: StudyHighlight) => {
+    setHighlights((prev) => {
+      const next = [...prev, h];
+      try {
+        window.localStorage.setItem(`iesaui_highlights_${fileId}`, JSON.stringify(next));
+      } catch {
+        // non-fatal
+      }
+      void syncHighlightsRemote(next);
+      return next;
+    });
+  }, [fileId, syncHighlightsRemote]);
+
+  const undoLastHighlight = useCallback(() => {
+    setHighlights((prev) => {
+      const pageIdx = [...prev].reverse().findIndex((h) => h.page === currentPage);
+      if (pageIdx < 0) return prev;
+      const removeIdx = prev.length - 1 - pageIdx;
+      const next = prev.filter((_, idx) => idx !== removeIdx);
+      try {
+        window.localStorage.setItem(`iesaui_highlights_${fileId}`, JSON.stringify(next));
+      } catch {
+        // non-fatal
+      }
+      void syncHighlightsRemote(next);
+      return next;
+    });
+  }, [currentPage, fileId, syncHighlightsRemote]);
+
+  const saveOcrPage = useCallback((pageNum: number, text: string) => {
+    setOcrCache((prev) => {
+      const next = { ...prev, [pageNum]: text };
+      try {
+        window.localStorage.setItem(`iesaui_ocr_${fileId}`, JSON.stringify(next));
+      } catch {
+        // non-fatal
+      }
+      return next;
+    });
+    // Share extracted OCR text across classmates via MongoDB
+    void (async () => {
+      try {
+        const authToken = token || (await getAccessToken());
+        await fetch(getApiUrl(`/api/v1/drive/annotations/${encodeURIComponent(fileId)}/ocr`), {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          body: JSON.stringify({ page: pageNum, text }),
+        });
+      } catch {
+        // offline fallback remains in localStorage
+      }
+    })();
+  }, [fileId, getAccessToken, token]);
+
+  const extractCurrentPageText = useCallback(async (): Promise<string> => {
+    if (ocrCache[currentPage]) return ocrCache[currentPage];
+    const doc = pdfDocRef.current;
+    if (!doc) return "";
+    try {
+      const page = await doc.getPage(currentPage);
+      const content = await page.getTextContent();
+      return (content.items as Array<{ str?: string }>)
+        .map((item) => item.str || "")
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+    } catch {
+      return "";
+    }
+  }, [currentPage, ocrCache]);
+
+  const getCurrentPageCanvas = useCallback((): HTMLCanvasElement | null => {
+    const el = pageRefs.current.get(currentPage);
+    if (!el) return null;
+    return el.querySelector("canvas");
+  }, [currentPage]);
+
+  const runPdfSearch = useCallback(async (query: string) => {
+    const q = query.trim().toLowerCase();
+    const doc = pdfDocRef.current;
+    if (!q || !doc) {
+      setSearchMatches([]);
+      setActiveMatchIdx(0);
+      return;
+    }
+    setSearching(true);
+    try {
+      const found: Array<{ page: number; count: number }> = [];
+      for (let p = 1; p <= doc.numPages; p += 1) {
+        let text = "";
+        if (ocrCache[p]) {
+          text = ocrCache[p].toLowerCase();
+        } else {
+          const page = await doc.getPage(p);
+          const content = await page.getTextContent();
+          text = (content.items as Array<{ str?: string }>)
+            .map((item) => item.str || "")
+            .join(" ")
+            .toLowerCase();
+        }
+        if (text.includes(q)) {
+          const count = text.split(q).length - 1;
+          found.push({ page: p, count: Math.max(1, count) });
+        }
+      }
+      setSearchMatches(found);
+      setActiveMatchIdx(0);
+      if (found.length > 0) {
+        const target = found[0].page;
+        setCurrentPage(target);
+        pageRefs.current.get(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+    } catch {
+      // non-fatal search failure
+    } finally {
+      setSearching(false);
+    }
+  }, [ocrCache]);
+
+  const jumpSearchMatch = useCallback((dir: -1 | 1) => {
+    if (searchMatches.length === 0) return;
+    const nextIdx = (activeMatchIdx + dir + searchMatches.length) % searchMatches.length;
+    setActiveMatchIdx(nextIdx);
+    const target = searchMatches[nextIdx].page;
+    setCurrentPage(target);
+    pageRefs.current.get(target)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [activeMatchIdx, searchMatches]);
+
+  // Scoped keyboard shortcuts for PDF reading
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = Boolean(
+        target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
+      );
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
+        e.preventDefault();
+        setFindOpen(true);
+        requestAnimationFrame(() => findInputRef.current?.focus());
+        return;
+      }
+
+      if (e.key === "Escape") {
+        if (findOpen) {
+          e.stopPropagation();
+          setFindOpen(false);
+          return;
+        }
+        if (sidebarOpen) {
+          e.stopPropagation();
+          setSidebarOpen(false);
+        }
+        return;
+      }
+
+      if (inInput) return;
+
+      if (e.key === "ArrowLeft" || e.key === "PageUp") {
+        e.preventDefault();
+        setCurrentPage((prev) => {
+          const next = Math.max(1, prev - 1);
+          pageRefs.current.get(next)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return next;
+        });
+      } else if (e.key === "ArrowRight" || e.key === "PageDown") {
+        e.preventDefault();
+        setCurrentPage((prev) => {
+          const max = totalPages > 0 ? totalPages : prev;
+          const next = Math.min(max, prev + 1);
+          pageRefs.current.get(next)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          return next;
+        });
+      } else if (e.key === "+" || e.key === "=") {
+        e.preventDefault();
+        setZoom((z) => Math.min(3, +(z + 0.25).toFixed(2)));
+      } else if (e.key === "-") {
+        e.preventDefault();
+        setZoom((z) => Math.max(0.6, +(z - 0.25).toFixed(2)));
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [findOpen, sidebarOpen, totalPages]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -658,84 +986,379 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
   return (
     <div className="flex flex-col h-full">
       {/* Controls bar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-snow border-b-2 border-navy">
-        {/* Page navigation */}
-        <div className="flex items-center gap-1">
+      <div className="flex items-center justify-between gap-2 px-3 sm:px-4 py-2 bg-[#FAFAFA] border-b border-black/15">
+        {/* Left: Sidebar toggle + Page navigation */}
+        <div className="flex items-center gap-1.5">
           <button
-            onClick={() => goToPage(currentPage - 1)}
-            disabled={currentPage <= 1}
-            title="Previous page"
-            className="w-7 h-7 rounded-lg bg-ghost flex items-center justify-center disabled:opacity-30 hover:bg-cloud transition-colors"
+            type="button"
+            onClick={() => setSidebarOpen((v) => !v)}
+            title={sidebarOpen ? "Hide pages panel" : "Show pages & pins"}
+            className={`hidden sm:inline-flex px-2.5 h-7 border font-mono text-[10px] font-bold uppercase tracking-wider items-center justify-center transition-colors ${
+              sidebarOpen
+                ? "bg-[#0B0B0B] text-white border-[#0B0B0B]"
+                : "bg-white text-[#070707] border-black/20 hover:border-[#070707]"
+            }`}
           >
-            <ChevronLeftIcon className="w-4 h-4" />
+            Pages
           </button>
 
-          <div className="flex items-center gap-1 text-sm">
-            <input
-              type="number"
-              value={currentPage}
-              onChange={(e) => goToPage(parseInt(e.target.value) || 1)}
-              className="w-12 text-center bg-ghost border border-cloud rounded-lg py-0.5 text-sm text-navy focus:outline-none focus:ring-1 focus:ring-lime"
-              min={1}
-              max={totalPages || undefined}
-              title="Current page"
-              placeholder="Page"
-            />
-            <span className="text-slate">/</span>
-            <span className="text-sm text-navy font-medium">{totalPages || "..."}</span>
+          <button
+            type="button"
+            onClick={() => goToPage(currentPage - 1)}
+            disabled={currentPage <= 1}
+            title="Previous page (←)"
+            className="w-7 h-7 border border-black/20 bg-white text-[#070707] flex items-center justify-center disabled:opacity-30 hover:bg-[#0B0B0B] hover:text-white hover:border-[#0B0B0B] transition-colors"
+          >
+            <ChevronLeftIcon className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="flex items-center gap-1 text-xs font-mono">
+            {spreadMode === "double" && totalPages > 1 ? (
+              <>
+                <span className="px-2 py-1 bg-white border border-black/25 font-bold text-[#070707]">
+                  {(() => {
+                    const left = currentPage % 2 === 0 ? Math.max(1, currentPage - 1) : currentPage;
+                    const right = Math.min(totalPages, left + 1);
+                    return left === right ? `${left}` : `${left}–${right}`;
+                  })()}
+                </span>
+                <span className="text-black/40">/</span>
+                <span className="text-xs text-[#070707] font-bold">{totalPages}</span>
+              </>
+            ) : (
+              <>
+                <input
+                  type="number"
+                  value={currentPage}
+                  onChange={(e) => goToPage(parseInt(e.target.value) || 1)}
+                  className="w-12 text-center bg-white border border-black/25 py-1 text-xs font-mono font-bold text-[#070707] focus:outline-none focus:border-[#070707]"
+                  min={1}
+                  max={totalPages || undefined}
+                  title="Current page"
+                  placeholder="Page"
+                />
+                <span className="text-black/40">/</span>
+                <span className="text-xs text-[#070707] font-bold">{totalPages || "..."}</span>
+              </>
+            )}
           </div>
 
           <button
+            type="button"
             onClick={() => goToPage(currentPage + 1)}
             disabled={totalPages > 0 && currentPage >= totalPages}
-            title="Next page"
-            className="w-7 h-7 rounded-lg bg-ghost flex items-center justify-center disabled:opacity-30 hover:bg-cloud transition-colors"
+            title="Next page (→)"
+            className="w-7 h-7 border border-black/20 bg-white text-[#070707] flex items-center justify-center disabled:opacity-30 hover:bg-[#0B0B0B] hover:text-white hover:border-[#0B0B0B] transition-colors"
           >
-            <ChevronRightIcon className="w-4 h-4" />
+            <ChevronRightIcon className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => togglePinPage(currentPage)}
+            title={pinnedPages.includes(currentPage) ? "Unpin this page" : "Pin this page"}
+            aria-label={pinnedPages.includes(currentPage) ? "Unpin this page" : "Pin this page"}
+            className={`w-7 h-7 border font-mono text-xs flex items-center justify-center transition-colors ${
+              pinnedPages.includes(currentPage)
+                ? "bg-[#E0B434] text-[#070707] border-[#070707]"
+                : "bg-white text-black/60 border-black/20 hover:border-[#070707] hover:text-[#070707]"
+            }`}
+          >
+            {pinnedPages.includes(currentPage) ? "★" : "☆"}
           </button>
         </div>
 
-        {/* Cache status badge */}
-        {cacheStatus === "cached" && (
-          <span className="text-label-sm text-teal bg-teal-light px-1.5 py-0.5 rounded font-bold uppercase tracking-wide hidden sm:inline">
-            Cached
-          </span>
-        )}
+        {/* Right: Clean essential tools + unified View menu */}
+        <div className="flex items-center gap-1.5 relative">
+          <button
+            type="button"
+            onClick={() => setHighlightMode((v) => !v)}
+            title="Freehand highlighter"
+            className={`hidden sm:inline-flex px-2.5 h-7 border font-mono text-[10px] font-bold uppercase tracking-wider items-center justify-center transition-colors ${
+              highlightMode
+                ? "bg-[#E0B434] text-[#070707] border-[#070707]"
+                : "bg-white text-[#070707] border-black/20 hover:border-[#070707]"
+            }`}
+          >
+            Mark
+          </button>
+          {highlightMode && (
+            <div className="hidden md:inline-flex items-center gap-1 px-1.5 h-7 border border-black/20 bg-white">
+              {(["#E0B434", "#F02B42", "#84CC3D", "#3EA898"] as const).map((c) => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setHighlightColor(c)}
+                  aria-label={`Highlight color ${c}`}
+                  className={`w-3.5 h-3.5 border ${highlightColor === c ? "border-[#070707] scale-110" : "border-black/20"}`}
+                  style={{ backgroundColor: c }}
+                />
+              ))}
+              <button
+                type="button"
+                onClick={undoLastHighlight}
+                title="Undo last highlight on this page"
+                className="px-1 font-mono text-[9px] font-bold text-black/65 hover:text-[#F02B42]"
+              >
+                Undo
+              </button>
+            </div>
+          )}
 
-        {/* Zoom */}
-        <div className="flex items-center gap-1">
           <button
+            type="button"
             onClick={() => {
-              setFitMode((prev) => (prev === "width" ? "actual" : "width"));
-              setZoom(1);
+              setFindOpen((v) => !v);
+              requestAnimationFrame(() => findInputRef.current?.focus());
             }}
-            title={fitMode === "width" ? "Switch to actual size" : "Switch to fit width"}
-            className="px-2.5 h-7 rounded-lg bg-ghost flex items-center justify-center hover:bg-cloud text-[9px] font-bold text-navy"
+            title="Find in PDF (Ctrl+F)"
+            className={`px-2.5 h-7 border font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center transition-colors ${
+              findOpen
+                ? "bg-[#F02B42] text-white border-[#F02B42]"
+                : "bg-white text-[#070707] border-black/20 hover:border-[#070707]"
+            }`}
           >
-            {fitMode === "width" ? "Fit" : "Cover"}
+            Find
           </button>
+
           <button
-            onClick={() => setZoom(Math.max(minZoom, zoom - 0.25))}
-            title="Zoom out"
-            className="w-7 h-7 rounded-lg bg-ghost flex items-center justify-center hover:bg-cloud"
+            type="button"
+            onClick={() => {
+              setViewMenuOpen(false);
+              setToolsOpen((v) => !v);
+            }}
+            title="Audio, OCR, Study tools & Tips"
+            className={`px-2.5 h-7 border font-mono text-[10px] font-bold uppercase tracking-wider flex items-center justify-center transition-colors ${
+              toolsOpen
+                ? "bg-[#8E74D1] text-white border-[#8E74D1]"
+                : "bg-white text-[#070707] border-black/20 hover:border-[#070707]"
+            }`}
           >
-            <ZoomOutIcon className="w-4 h-4" />
+            Tools
           </button>
-          <span className="text-xs text-slate w-10 text-center">{Math.round(zoom * 100)}%</span>
-          <button
-            onClick={() => setZoom(Math.min(maxZoom, zoom + 0.25))}
-            title="Zoom in"
-            className="w-7 h-7 rounded-lg bg-ghost flex items-center justify-center hover:bg-cloud"
-          >
-            <ZoomInIcon className="w-4 h-4" />
-          </button>
+
+          <div className="relative hidden sm:block">
+            <button
+              type="button"
+              onClick={() => setViewMenuOpen((v) => !v)}
+              aria-expanded={viewMenuOpen}
+              className={`px-2.5 h-7 border font-mono text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 transition-colors ${
+                viewMenuOpen
+                  ? "bg-[#0B0B0B] text-white border-[#0B0B0B]"
+                  : "bg-white text-[#070707] border-black/20 hover:border-[#070707]"
+              }`}
+            >
+              <span>View</span>
+              <span className="text-[9px] opacity-60">▾</span>
+            </button>
+
+            {viewMenuOpen && (
+              <div className="absolute right-0 top-[calc(100%+6px)] w-56 bg-white border-2 border-[#070707] p-3 shadow-[0_12px_28px_rgba(0,0,0,0.2)] z-40 space-y-3">
+                {/* Layout */}
+                <div className="space-y-1">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-black/45 block">Layout</span>
+                  <div className="grid grid-cols-2 gap-1 font-mono text-[10px] font-bold uppercase">
+                    <button
+                      type="button"
+                      onClick={() => setSpreadMode("single")}
+                      className={`py-1.5 border ${spreadMode === "single" ? "bg-[#0B0B0B] text-white border-[#0B0B0B]" : "border-black/20 text-black/70 hover:border-black"}`}
+                    >
+                      1 Page
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSpreadMode("double")}
+                      className={`py-1.5 border ${spreadMode === "double" ? "bg-[#3EA898] text-[#070707] border-[#070707]" : "border-black/20 text-black/70 hover:border-black"}`}
+                    >
+                      2 Pages
+                    </button>
+                  </div>
+                </div>
+
+                {/* Tone */}
+                <div className="space-y-1">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-black/45 block">Tone</span>
+                  <div className="grid grid-cols-3 gap-1 font-mono text-[10px] font-bold uppercase">
+                    {(
+                      [
+                        { key: "normal", label: "Day" },
+                        { key: "sepia", label: "Sepia" },
+                        { key: "invert", label: "Night" },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.key}
+                        type="button"
+                        onClick={() => setReadingMode(m.key)}
+                        className={`py-1.5 border ${readingMode === m.key ? "bg-[#0B0B0B] text-white border-[#0B0B0B]" : "border-black/20 text-black/70 hover:border-black"}`}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Zoom */}
+                <div className="space-y-1">
+                  <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-black/45 block">Zoom</span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setZoom(Math.max(minZoom, zoom - 0.25))}
+                      className="w-8 h-7 border border-black/20 flex items-center justify-center hover:bg-[#0B0B0B] hover:text-white"
+                    >
+                      <ZoomOutIcon className="w-3.5 h-3.5" />
+                    </button>
+                    <span className="flex-1 text-center font-mono text-[10px] font-bold text-[#070707]">{Math.round(zoom * 100)}%</span>
+                    <button
+                      type="button"
+                      onClick={() => setZoom(Math.min(maxZoom, zoom + 0.25))}
+                      className="w-8 h-7 border border-black/20 flex items-center justify-center hover:bg-[#0B0B0B] hover:text-white"
+                    >
+                      <ZoomInIcon className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFitMode((prev) => (prev === "width" ? "actual" : "width"));
+                        setZoom(1);
+                      }}
+                      className="px-2 h-7 border border-black/20 font-mono text-[9px] font-bold uppercase hover:bg-[#0B0B0B] hover:text-white"
+                    >
+                      {fitMode === "width" ? "Fit" : "1:1"}
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* In-PDF Find Bar */}
+      {findOpen && (
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            void runPdfSearch(findQuery);
+          }}
+          className="flex flex-wrap items-center gap-2 px-3 sm:px-4 py-2 bg-[#0B0B0B] text-white border-b border-white/15"
+        >
+          <input
+            ref={findInputRef}
+            type="text"
+            value={findQuery}
+            onChange={(e) => setFindQuery(e.target.value)}
+            placeholder="Search text in this PDF…"
+            className="flex-1 min-w-[160px] px-3 py-1.5 bg-[#191919] border border-white/25 text-xs text-white placeholder:text-white/40 focus:outline-none focus:border-[#84CC3D]"
+          />
+          <button
+            type="submit"
+            disabled={!findQuery.trim() || searching}
+            className="px-3 py-1.5 bg-[#84CC3D] text-[#070707] font-mono text-[10px] font-bold uppercase tracking-wider disabled:opacity-40 disabled:cursor-not-allowed"
+          >
+            {searching ? "Scanning…" : "Search"}
+          </button>
+          {searchMatches.length > 0 && (
+            <div className="inline-flex items-center gap-1 font-mono text-[10px]">
+              <span className="text-white/75 px-1">
+                {activeMatchIdx + 1}/{searchMatches.length} pages (p.{searchMatches[activeMatchIdx]?.page})
+              </span>
+              <button type="button" onClick={() => jumpSearchMatch(-1)} className="px-2 py-1 border border-white/25 hover:bg-white hover:text-[#070707]">‹</button>
+              <button type="button" onClick={() => jumpSearchMatch(1)} className="px-2 py-1 border border-white/25 hover:bg-white hover:text-[#070707]">›</button>
+            </div>
+          )}
+          {!searching && findQuery.trim() && searchMatches.length === 0 && (
+            <span className="font-mono text-[10px] text-[#F02B42]">No matches</span>
+          )}
+          <button
+            type="button"
+            onClick={() => setFindOpen(false)}
+            aria-label="Close search bar"
+            className="px-2 py-1 border border-white/20 text-white/70 hover:text-white text-xs"
+          >
+            ×
+          </button>
+        </form>
+      )}
+
+      {/* Main row: Optional Pages/Pins sidebar + PDF content */}
+      <div className="flex-1 flex min-h-0 overflow-hidden">
+        {sidebarOpen && totalPages > 0 && (
+          <aside className="hidden sm:flex w-44 shrink-0 flex-col bg-[#0B0B0B] text-white border-r border-white/15">
+            <div className="grid grid-cols-2 border-b border-white/15 font-mono text-[10px] font-bold uppercase">
+              <button
+                type="button"
+                onClick={() => setSidebarTab("pages")}
+                className={`py-2 transition-colors ${sidebarTab === "pages" ? "bg-[#F02B42] text-white" : "text-white/60 hover:text-white"}`}
+              >
+                Pages
+              </button>
+              <button
+                type="button"
+                onClick={() => setSidebarTab("pins")}
+                className={`py-2 transition-colors ${sidebarTab === "pins" ? "bg-[#E0B434] text-[#070707]" : "text-white/60 hover:text-white"}`}
+              >
+                Pins ({pinnedPages.length})
+              </button>
+            </div>
+            <div data-lenis-prevent className="flex-1 overflow-y-auto overscroll-contain p-2 space-y-1.5">
+              {sidebarTab === "pages" ? (
+                Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => {
+                  const isCurrent = p === currentPage;
+                  const isPinned = pinnedPages.includes(p);
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => goToPage(p)}
+                      className={`w-full flex items-center justify-between px-2.5 py-2 font-mono text-[11px] border transition-colors ${
+                        isCurrent
+                          ? "bg-white text-[#070707] border-white font-bold"
+                          : "bg-white/[0.04] text-white/75 border-white/10 hover:border-white/40"
+                      }`}
+                    >
+                      <span>Page {p}</span>
+                      {isPinned && <span className="text-[#E0B434]">★</span>}
+                    </button>
+                  );
+                })
+              ) : pinnedPages.length === 0 ? (
+                <p className="text-[11px] text-white/45 px-2 py-4 text-center">
+                  No pinned pages yet. Click Pin on any page to bookmark it.
+                </p>
+              ) : (
+                pinnedPages.map((p) => (
+                  <div
+                    key={p}
+                    className="flex items-center justify-between gap-1 bg-white/[0.05] border border-white/15 px-2.5 py-2"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => goToPage(p)}
+                      className="font-mono text-[11px] text-white hover:text-[#E0B434] text-left flex-1"
+                    >
+                      ★ Page {p}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => togglePinPage(p)}
+                      aria-label={`Remove pin on page ${p}`}
+                      className="text-white/40 hover:text-[#F02B42] text-xs"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+          </aside>
+        )}
 
       {/* PDF content area */}
       <div
         ref={containerRef}
-        className="flex-1 overflow-auto bg-navy-light touch-pan-x touch-pan-y"
+        className="flex-1 overflow-auto bg-[#141414] touch-pan-x touch-pan-y overscroll-contain"
         onTouchStart={handleTouchStart}
         onTouchMove={handleTouchMove}
         onTouchEnd={handleTouchEnd}
@@ -758,13 +1381,13 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
         )}
 
         {pdfError && (
-          <div className="flex items-center justify-center h-full">
-            <div className="text-center space-y-3 max-w-sm">
-              <p className="text-coral font-medium">{pdfError}</p>
+          <div className="flex items-center justify-center h-full px-6">
+            <div className="text-center space-y-4 max-w-sm border border-white/15 bg-[#0B0B0B] p-6">
+              <p className="text-[#F02B42] text-sm font-medium">{pdfError}</p>
               <a href={`https://drive.google.com/file/d/${fileId}/preview`}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-2 px-4 py-2 bg-lime border-[3px] border-navy rounded-xl text-body font-bold text-sm text-navy press-3 press-navy"
+                className="inline-flex items-center gap-2 px-4 py-2.5 bg-[#84CC3D] border border-[#84CC3D] font-mono font-bold text-[11px] uppercase tracking-wider text-[#070707] hover:bg-white hover:border-white transition-colors"
               >
                 Open in Google Drive <ExternalLinkIcon className="w-4 h-4" />
               </a>
@@ -780,38 +1403,121 @@ function PDFViewer({ fileId, meta, token, onProgressUpdate, onTelemetry }: PDFVi
             onLoadError={handleDocumentLoadError}
             loading={null}
           >
-            <div className="inline-flex flex-col items-center gap-2 py-4 min-w-full">
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => (
+            <div
+              className={`py-4 pb-16 sm:pb-6 min-w-full transition-[filter] duration-200 ${
+                spreadMode === "double"
+                  ? "grid grid-cols-1 md:grid-cols-2 gap-3 px-3 justify-items-center"
+                  : "inline-flex flex-col items-center gap-3"
+              }`}
+              style={{
+                filter:
+                  readingMode === "sepia"
+                    ? "sepia(0.32) contrast(0.96)"
+                    : readingMode === "invert"
+                      ? "invert(0.92) hue-rotate(180deg)"
+                      : undefined,
+              }}
+            >
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((pageNum) => {
+                const targetWidth =
+                  fitMode === "width"
+                    ? spreadMode === "double"
+                      ? Math.max(240, Math.floor(((pageWidth || 960) - 36) / 2))
+                      : pageWidth || undefined
+                    : undefined;
+                const ratio = pageRatios[pageNum] ?? 1.414;
+                const estHeight = Math.max(320, Math.round((targetWidth || 640) * zoom * ratio));
+                return (
                 <div
                   key={pageNum}
                   ref={(el) => setPageRef(pageNum, el)}
                   data-page-number={pageNum}
-                  className="w-full flex justify-center min-h-[420px]"
+                  className="w-full flex justify-center"
+                  style={renderedPages.has(pageNum) ? undefined : { height: estHeight }}
                 >
                   {renderedPages.has(pageNum) ? (
-                    <div className="shadow-lg">
+                    <div className="relative shadow-lg">
                       <Page
                         pageNumber={pageNum}
-                        width={fitMode === "width" ? (pageWidth || undefined) : undefined}
+                        width={targetWidth}
                         scale={zoom}
                         devicePixelRatio={effectiveDpr}
-                        renderTextLayer={showDetailedLayers && pageNum === currentPage}
-                        renderAnnotationLayer={showDetailedLayers && pageNum === currentPage}
+                        renderTextLayer={showDetailedLayers && Math.abs(pageNum - currentPage) <= 1}
+                        renderAnnotationLayer={showDetailedLayers && Math.abs(pageNum - currentPage) <= 1}
+                        onLoadSuccess={(page) => {
+                          if (page?.originalWidth && page?.originalHeight) {
+                            const nextRatio = +(page.originalHeight / page.originalWidth).toFixed(3);
+                            setPageRatios((prev) => (prev[pageNum] === nextRatio ? prev : { ...prev, [pageNum]: nextRatio }));
+                          }
+                        }}
                         loading={
                           <div className="flex items-center justify-center h-32">
-                            <div className="animate-spin rounded-full h-6 w-6 border-2 border-lime border-t-transparent" />
+                            <div className="animate-spin h-6 w-6 border-2 border-[#84CC3D] border-t-transparent" />
                           </div>
                         }
+                      />
+                      <HighlightOverlay
+                        page={pageNum}
+                        active={highlightMode}
+                        color={highlightColor}
+                        highlights={highlights.filter((h) => h.page === pageNum)}
+                        onAdd={addHighlight}
                       />
                     </div>
                   ) : (
                     <div className="w-full" />
                   )}
                 </div>
-              ))}
+                );
+              })}
             </div>
           </Document>
         )}
+      </div>
+
+      {/* Study Tools Drawer: Read Aloud TTS, On-Demand OCR, Local AI, Community Errata */}
+      <StudyToolsPanel
+        open={toolsOpen}
+        fileId={fileId}
+        fileName={meta.name}
+        page={currentPage}
+        authorName={`${userProfile?.firstName || "Student"} ${userProfile?.lastName?.charAt(0) || ""}`.trim()}
+        extractCurrentPageText={extractCurrentPageText}
+        getCurrentPageCanvas={getCurrentPageCanvas}
+        onOcrComplete={saveOcrPage}
+        ocrCache={ocrCache}
+        errataList={errataList}
+        onErrataListChange={setErrataList}
+        onClose={() => setToolsOpen(false)}
+      />
+      </div>
+
+      {/* Thumb-friendly mobile bottom bar */}
+      <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-2 bg-[#0B0B0B] text-white border-t border-white/15 shrink-0">
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => goToPage(currentPage - 1)} disabled={currentPage <= 1} className="w-8 h-8 border border-white/20 flex items-center justify-center disabled:opacity-30">
+            <ChevronLeftIcon className="w-4 h-4" />
+          </button>
+          <span className="font-mono text-[11px] font-bold px-2">{currentPage}/{totalPages || "…"}</span>
+          <button type="button" onClick={() => goToPage(currentPage + 1)} disabled={totalPages > 0 && currentPage >= totalPages} className="w-8 h-8 border border-white/20 flex items-center justify-center disabled:opacity-30">
+            <ChevronRightIcon className="w-4 h-4" />
+          </button>
+        </div>
+        <div className="flex items-center gap-1">
+          <button type="button" onClick={() => setZoom(Math.max(minZoom, zoom - 0.25))} className="w-8 h-8 border border-white/20 flex items-center justify-center">
+            <ZoomOutIcon className="w-4 h-4" />
+          </button>
+          <button type="button" onClick={() => setZoom(Math.min(maxZoom, zoom + 0.25))} className="w-8 h-8 border border-white/20 flex items-center justify-center">
+            <ZoomInIcon className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setReadingMode((m) => (m === "normal" ? "sepia" : m === "sepia" ? "invert" : "normal"))}
+            className="px-2.5 h-8 border border-white/20 font-mono text-[9px] font-bold uppercase"
+          >
+            {readingMode === "normal" ? "Day" : readingMode === "sepia" ? "Sep" : "Ngt"}
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -842,25 +1548,51 @@ function PageNoteFab({
   onSave,
   onClear,
 }: PageNoteFabProps) {
+  const [previewMode, setPreviewMode] = useState(false);
+
   return (
-    <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
+    <div className="absolute bottom-14 sm:bottom-4 right-4 z-30 flex flex-col items-end gap-2">
       {open && (
-        <div className="w-[min(90vw,320px)] rounded-2xl border-[3px] border-navy bg-snow p-3 shadow-[5px_5px_0_0_#000] space-y-2">
-          <div className="flex items-center justify-between">
-            <p className="text-xs font-bold text-navy uppercase tracking-wide">Page {page} note</p>
-            {hasSavedNote && <span className="text-[10px] font-bold text-teal uppercase tracking-wide">Saved</span>}
+        <div className="w-[min(90vw,340px)] border-2 border-[#070707] bg-white p-3.5 shadow-[0_12px_32px_rgba(0,0,0,0.28)] space-y-2.5">
+          <div className="flex items-center justify-between border-b border-black/10 pb-2">
+            <p className="font-mono text-[10px] font-bold text-[#070707] uppercase tracking-[0.14em]">Page {page} Note</p>
+            <div className="flex items-center gap-1.5">
+              {hasSavedNote && <span className="font-mono text-[9px] font-bold bg-[#3EA898] text-[#070707] px-1.5 py-0.5 uppercase tracking-wider">Saved</span>}
+              <div className="inline-flex border border-black/20 font-mono text-[9px] font-bold uppercase">
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode(false)}
+                  className={`px-2 py-0.5 ${!previewMode ? "bg-[#0B0B0B] text-white" : "text-black/60"}`}
+                >
+                  Write
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode(true)}
+                  className={`px-2 py-0.5 ${previewMode ? "bg-[#8E74D1] text-white" : "text-black/60"}`}
+                >
+                  Math
+                </button>
+              </div>
+            </div>
           </div>
-          <textarea
-            value={noteDraft}
-            onChange={(e) => onChange(e.target.value)}
-            placeholder="Write your note for this page..."
-            className="w-full min-h-28 resize-y rounded-xl border-2 border-cloud bg-ghost px-3 py-2 text-sm text-navy"
-          />
+          {previewMode ? (
+            <div className="min-h-28 max-h-52 overflow-y-auto border border-black/15 bg-[#FAFAFA] px-3 py-2">
+              <LatexNotePreview content={noteDraft} />
+            </div>
+          ) : (
+            <textarea
+              value={noteDraft}
+              onChange={(e) => onChange(e.target.value)}
+              placeholder={"Write notes or KaTeX math like $\\sigma = F/A$ or $$\\int_0^1 x\\,dx$$"}
+              className="w-full min-h-28 resize-y border border-black/25 bg-[#FAFAFA] px-3 py-2 text-xs text-[#070707] placeholder:text-black/40 focus:outline-none focus:border-[#070707] focus:bg-white"
+            />
+          )}
           <div className="flex items-center justify-between gap-2">
             <button
               onClick={onClear}
               type="button"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg border-2 border-navy bg-coral-light text-navy font-bold text-xs press-2 press-navy"
+              className="inline-flex items-center gap-1 px-3 py-1.5 border border-black/20 bg-white text-[#F02B42] font-mono font-bold text-[10px] uppercase tracking-wider hover:bg-[#FFF1F2] hover:border-[#F02B42] transition-colors"
             >
               <TrashIcon className="w-3.5 h-3.5" />
               Clear
@@ -868,10 +1600,10 @@ function PageNoteFab({
             <button
               onClick={onSave}
               type="button"
-              disabled={saving}
-              className="px-3 py-1.5 rounded-lg border-2 border-navy bg-lime text-navy font-bold text-xs press-2 press-navy disabled:opacity-60"
+              disabled={saving || !noteDraft.trim()}
+              className="px-3.5 py-1.5 border border-[#070707] bg-[#84CC3D] text-[#070707] font-mono font-bold text-[10px] uppercase tracking-wider hover:bg-[#0B0B0B] hover:text-white transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
             >
-              {saving ? "Saving..." : "Save note"}
+              {saving ? "Saving…" : "Save Note"}
             </button>
           </div>
         </div>
@@ -880,7 +1612,7 @@ function PageNoteFab({
       <button
         type="button"
         onClick={onToggle}
-        className="w-12 h-12 rounded-full border-[3px] border-navy bg-lime text-navy flex items-center justify-center press-3 press-navy"
+        className="w-11 h-11 border-2 border-[#070707] bg-[#84CC3D] text-[#070707] flex items-center justify-center hover:bg-[#F02B42] hover:text-white transition-colors"
         title={open ? "Close notes" : "Take note"}
         aria-label={open ? "Close notes" : "Take note"}
       >
@@ -1212,28 +1944,31 @@ function ImageViewer({ fileId, meta, token }: { fileId: string; meta: FileMetaRe
       onDoubleClick={handleDoubleClick}
       style={{ touchAction: "none" }}
     >
-      <div className="absolute top-3 right-3 z-10 flex items-center gap-1.5 bg-snow/95 border-2 border-navy rounded-xl px-2 py-1.5">
+      <div className="absolute top-3 right-3 z-10 flex items-center gap-1 bg-[#0B0B0B]/95 border border-white/20 px-2 py-1.5">
         <button
+          type="button"
           onClick={handleZoomOut}
           disabled={zoom <= 1}
           title="Zoom out"
-          className="w-7 h-7 rounded-lg bg-ghost border border-navy/20 flex items-center justify-center disabled:opacity-40"
+          className="w-7 h-7 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-white hover:text-[#070707] disabled:opacity-35 transition-colors"
         >
-          <ZoomOutIcon className="w-4 h-4 text-navy" />
+          <ZoomOutIcon className="w-3.5 h-3.5" />
         </button>
-        <span className="text-xs font-bold text-navy min-w-11 text-center">{Math.round(zoom * 100)}%</span>
+        <span className="font-mono text-[10px] font-bold text-white min-w-11 text-center">{Math.round(zoom * 100)}%</span>
         <button
+          type="button"
           onClick={handleZoomIn}
           disabled={zoom >= 4}
           title="Zoom in"
-          className="w-7 h-7 rounded-lg bg-ghost border border-navy/20 flex items-center justify-center disabled:opacity-40"
+          className="w-7 h-7 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-white hover:text-[#070707] disabled:opacity-35 transition-colors"
         >
-          <ZoomInIcon className="w-4 h-4 text-navy" />
+          <ZoomInIcon className="w-3.5 h-3.5" />
         </button>
         <button
+          type="button"
           onClick={handleZoomReset}
           title="Reset zoom"
-          className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider bg-lime border border-navy rounded-md text-navy"
+          className="px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-wider bg-[#84CC3D] text-[#070707] hover:bg-white transition-colors"
         >
           Reset
         </button>
@@ -1337,6 +2072,7 @@ export interface ResourceViewerProps {
   onPrev?: () => void;
   onNext?: () => void;
   onShareOffline?: () => void;
+  companionFiles?: Array<{ id: string; name: string; fileType: string }>;
 }
 
 export default function ResourceViewer({
@@ -1349,9 +2085,11 @@ export default function ResourceViewer({
   onPrev,
   onNext,
   onShareOffline,
+  companionFiles = [],
 }: ResourceViewerProps) {
   const { getAccessToken } = useAuth();
   const [resolvedToken, setResolvedToken] = useState<string | null>(token || null);
+  const [splitFileId, setSplitFileId] = useState<string | null>(null);
   const [pageNotes, setPageNotes] = useState<Record<number, FilePageNote>>(() => {
     const entries = meta?.pageNotes || [];
     const map: Record<number, FilePageNote> = {};
@@ -1361,7 +2099,7 @@ export default function ResourceViewer({
     return map;
   });
   const [currentPage, setCurrentPage] = useState(meta?.progress?.currentPage || 1);
-  const [currentTime, setCurrentTime] = useState(meta?.progress?.currentTime || 0);
+  const [, setCurrentTime] = useState(meta?.progress?.currentTime || 0);
   const [showActionMenu, setShowActionMenu] = useState(false);
   const [notePanelOpen, setNotePanelOpen] = useState(false);
   const [noteDraft, setNoteDraft] = useState("");
@@ -1609,18 +2347,49 @@ export default function ResourceViewer({
     }
   }, [meta, currentPage]);
 
+  useScrollLock(true);
+
+  useEffect(() => {
+    document.documentElement.dataset.resourceViewerOpen = "true";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
+        if (showActionMenu) {
+          setShowActionMenu(false);
+          return;
+        }
+        if (notePanelOpen) {
+          setNotePanelOpen(false);
+          return;
+        }
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      delete document.documentElement.dataset.resourceViewerOpen;
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [notePanelOpen, onClose, showActionMenu]);
+
   if (loading && !meta) {
-    return (
-      <div className="fixed inset-0 z-50 bg-snow flex items-center justify-center">
+    const loadingNode = (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Opening resource"
+        data-lenis-prevent
+        className="fixed inset-0 z-[90] bg-[#0B0B0B] text-white flex items-center justify-center overscroll-contain"
+      >
         <ProgressLoader
           title="Opening resource"
           subtitle="Fetching file details..."
           progress={viewerProgress}
-          tone="light"
-          className="max-w-sm"
+          tone="dark"
+          className="max-w-sm px-6"
         />
       </div>
     );
+    return typeof document !== "undefined" ? createPortal(loadingNode, document.body) : loadingNode;
   }
 
   if (!meta) return null;
@@ -1718,51 +2487,62 @@ export default function ResourceViewer({
     }
   };
 
-  return (
-    <div className="fixed inset-0 z-50 bg-snow flex flex-col">
-      {/* Top bar */}
-      <header className="flex items-center gap-3 px-4 py-3 bg-snow border-b-[3px] border-navy shrink-0">
+  const viewerNode = (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={meta.name}
+      data-lenis-prevent
+      className="fixed inset-0 z-[90] bg-[#141414] flex flex-col overscroll-contain"
+    >
+      {/* Top obsidian architectural bar */}
+      <header className="flex items-center gap-3 px-3 sm:px-4 py-2.5 bg-[#0B0B0B] text-white border-b border-white/15 shrink-0">
         <button
+          type="button"
           onClick={onClose}
-          className="shrink-0 w-9 h-9 rounded-xl bg-ghost border-2 border-navy flex items-center justify-center press-2 press-navy"
+          className="shrink-0 w-8 h-8 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-[#F02B42] hover:border-[#F02B42] transition-colors"
           title="Close viewer"
+          aria-label="Close viewer"
         >
-          <BackIcon className="w-4 h-4 text-navy" />
+          <BackIcon className="w-4 h-4" />
         </button>
         <div className="flex-1 min-w-0">
-          <h2 className="font-display font-black text-navy text-sm truncate">{meta.name}</h2>
+          <h2 className="font-display font-medium text-white text-sm truncate">{meta.name}</h2>
           <div className="flex items-center gap-2 mt-0.5">
-            <span className={`text-label-sm ${colors.text} px-1.5 py-0.5 rounded ${colors.bg}`}>
+            <span className={`font-mono text-[9px] font-bold uppercase tracking-[0.12em] px-1.5 py-0.5 ${colors.bg} ${colors.text}`}>
               {typeLabel}
             </span>
             {meta.size && (
-              <span className="text-xs text-slate">{formatFileSize(meta.size)}</span>
+              <span className="font-mono text-[10px] text-white/50">{formatFileSize(meta.size)}</span>
             )}
           </div>
         </div>
         <div className="shrink-0 flex items-center gap-1">
           <button
+            type="button"
             onClick={onPrev}
             disabled={!hasPrev || !onPrev}
-            className="w-9 h-9 rounded-xl bg-ghost border-2 border-navy flex items-center justify-center press-2 press-navy disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-8 h-8 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-white hover:text-[#070707] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             title="Previous resource (←)"
           >
-            <ChevronLeftIcon className="w-4 h-4 text-navy" />
+            <ChevronLeftIcon className="w-3.5 h-3.5" />
           </button>
           <button
+            type="button"
             onClick={onNext}
             disabled={!hasNext || !onNext}
-            className="w-9 h-9 rounded-xl bg-ghost border-2 border-navy flex items-center justify-center press-2 press-navy disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-8 h-8 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-white hover:text-[#070707] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
             title="Next resource (→)"
           >
-            <ChevronRightIcon className="w-4 h-4 text-navy" />
+            <ChevronRightIcon className="w-3.5 h-3.5" />
           </button>
         </div>
         <div className="hidden lg:flex shrink-0 items-center gap-2">
           {onShareOffline && !isVideo && (
             <button
+              type="button"
               onClick={onShareOffline}
-              className="text-xs border-2 rounded-lg px-3 py-1.5 font-bold flex items-center gap-1 bg-lavender text-snow border-navy press-2 press-navy"
+              className="font-mono text-[10px] uppercase tracking-wider border border-[#8E74D1] px-3 py-1.5 font-bold flex items-center gap-1.5 bg-[#8E74D1] text-white hover:bg-white hover:text-[#070707] hover:border-white transition-colors"
               title="Share offline natively"
             >
               <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path d="M18 16.08c-.76 0-1.44.3-1.96.77L8.91 12.7c.05-.23.09-.46.09-.7s-.04-.47-.09-.7l7.05-4.11c.54.5 1.25.81 2.04.81 1.66 0 3-1.34 3-3s-1.34-3-3-3-3 1.34-3 3c0 .24.04.47.09.7L8.04 9.81C7.5 9.31 6.79 9 6 9c-1.66 0-3 1.34-3 3s1.34 3 3 3c.79 0 1.5-.31 2.04-.81l7.12 4.16c-.05.21-.08.43-.08.65 0 1.61 1.31 2.92 2.92 2.92 1.61 0 2.92-1.31 2.92-2.92 0-1.61-1.31-2.92-2.92-2.92z"/></svg>
@@ -1771,61 +2551,66 @@ export default function ResourceViewer({
           )}
           {canConvertToPdf && (
             <button
+              type="button"
               onClick={handleConvertToPdf}
               disabled={isConvertingPdf}
-              className="text-xs border-2 rounded-lg px-3 py-1.5 font-bold flex items-center gap-1 bg-sunny text-navy border-navy press-2 press-navy disabled:opacity-60 disabled:cursor-not-allowed"
+              className="font-mono text-[10px] uppercase tracking-wider border border-[#E0B434] px-3 py-1.5 font-bold flex items-center gap-1.5 bg-[#E0B434] text-[#070707] hover:bg-white hover:border-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               title="Convert and download as PDF"
             >
-              {isConvertingPdf ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-navy border-t-transparent rounded-full animate-spin" />
-                  Converting...
-                </>
-              ) : (
-                <>
-                  <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                    <path fillRule="evenodd" d="M12 3a.75.75 0 0 1 .75.75v8.69l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 1 1 1.06-1.06l2.72 2.72V3.75A.75.75 0 0 1 12 3Zm-6.75 12a.75.75 0 0 1 .75.75v2.25A1.5 1.5 0 0 0 7.5 19.5h9a1.5 1.5 0 0 0 1.5-1.5v-2.25a.75.75 0 0 1 1.5 0v2.25A3 3 0 0 1 16.5 21h-9a3 3 0 0 1-3-3v-2.25a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-                  </svg>
-                  Convert to PDF
-                </>
-              )}
+              {isConvertingPdf ? "Converting…" : "To PDF"}
             </button>
           )}
 
           {canDirectDownload && (
             <button
+              type="button"
               onClick={handleDownload}
               disabled={isDownloading || downloadCooldown}
-              className="text-xs border-2 rounded-lg px-3 py-1.5 font-bold flex items-center gap-1 bg-lime text-navy border-navy press-2 press-navy disabled:opacity-60 disabled:cursor-not-allowed"
+              className="font-mono text-[10px] uppercase tracking-wider border border-[#84CC3D] px-3 py-1.5 font-bold flex items-center gap-1.5 bg-[#84CC3D] text-[#070707] hover:bg-white hover:border-white transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
               title="Download file"
             >
-              {isDownloading ? (
-                <>
-                  <span className="w-3.5 h-3.5 border-2 border-navy border-t-transparent rounded-full animate-spin" />
-                  Downloading...
-                </>
-              ) : downloadCooldown ? (
-                <>
-                  <span className="w-3.5 h-3.5 rounded-full bg-navy/50" />
-                  Please wait...
-                </>
-              ) : (
-                <>
-                  <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                    <path fillRule="evenodd" d="M12 2.25a.75.75 0 0 1 .75.75v10.19l2.72-2.72a.75.75 0 1 1 1.06 1.06l-4 4a.75.75 0 0 1-1.06 0l-4-4a.75.75 0 1 1 1.06-1.06l2.72 2.72V3a.75.75 0 0 1 .75-.75Zm-8.25 12a.75.75 0 0 1 .75.75v3a1.5 1.5 0 0 0 1.5 1.5h12a1.5 1.5 0 0 0 1.5-1.5v-3a.75.75 0 0 1 1.5 0v3a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3v-3a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-                  </svg>
-                  Download
-                </>
-              )}
+              {isDownloading ? "Downloading…" : downloadCooldown ? "Wait…" : "Download"}
             </button>
           )}
+
+          {companionFiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (splitFileId) {
+                  setSplitFileId(null);
+                } else {
+                  const other = companionFiles.find((f) => f.id !== meta.id);
+                  if (other) setSplitFileId(other.id);
+                }
+              }}
+              className={`font-mono text-[10px] uppercase tracking-wider border px-3 py-1.5 font-bold flex items-center gap-1.5 transition-colors ${
+                splitFileId
+                  ? "border-[#E0B434] bg-[#E0B434] text-[#070707]"
+                  : "border-white/25 bg-white/[0.06] text-white hover:bg-white hover:text-[#070707]"
+              }`}
+              title="Open a second file side-by-side"
+            >
+              {splitFileId ? "Close Split" : "Split"}
+            </button>
+          )}
+
+          <a
+            href="/dashboard/growth/timer"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-[10px] uppercase tracking-wider border border-[#3EA898] bg-[#3EA898]/15 text-[#3EA898] px-3 py-1.5 font-bold flex items-center gap-1.5 hover:bg-[#3EA898] hover:text-[#070707] transition-colors"
+            title="Start a Focus / Pomodoro timer in a new tab"
+          >
+            Focus ↗
+          </a>
 
           {meta.webViewLink && (
             <a
               href={meta.webViewLink}
               target="_blank"
               rel="noopener noreferrer"
-              className="text-xs bg-navy text-lime border-2 border-lime rounded-lg px-3 py-1.5 press-2 press-lime font-bold flex items-center gap-1"
+              className="font-mono text-[10px] uppercase tracking-wider border border-white/25 bg-white/[0.06] text-white px-3 py-1.5 font-bold flex items-center gap-1.5 hover:bg-white hover:text-[#070707] transition-colors"
             >
               <ExternalLinkIcon className="w-3.5 h-3.5" />
               Drive
@@ -1835,16 +2620,17 @@ export default function ResourceViewer({
 
         <div className="lg:hidden relative shrink-0">
           <button
+            type="button"
             onClick={() => setShowActionMenu((prev) => !prev)}
-            className="w-9 h-9 rounded-xl bg-ghost border-2 border-navy flex items-center justify-center press-2 press-navy"
+            className="w-8 h-8 border border-white/20 bg-white/[0.06] text-white flex items-center justify-center hover:bg-white hover:text-[#070707] transition-colors"
             title="More actions"
             aria-label="More actions"
           >
-            <EllipsisVerticalIcon className="w-4 h-4 text-navy" />
+            <EllipsisVerticalIcon className="w-4 h-4" />
           </button>
 
           {showActionMenu && (
-            <div className="absolute right-0 mt-2 w-44 rounded-2xl border-[3px] border-navy bg-snow shadow-[3px_3px_0_0_#000] p-2 z-30">
+            <div className="absolute right-0 mt-2 w-48 border-2 border-[#070707] bg-white p-2 shadow-[0_12px_28px_rgba(0,0,0,0.28)] z-30 space-y-1.5">
               {onShareOffline && !isVideo && (
                 <button
                   onClick={() => {
@@ -1906,7 +2692,39 @@ export default function ResourceViewer({
                 </button>
               )}
 
-              {meta.webViewLink && (
+              {companionFiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (splitFileId) {
+                  setSplitFileId(null);
+                } else {
+                  const other = companionFiles.find((f) => f.id !== meta.id);
+                  if (other) setSplitFileId(other.id);
+                }
+              }}
+              className={`font-mono text-[10px] uppercase tracking-wider border px-3 py-1.5 font-bold flex items-center gap-1.5 transition-colors ${
+                splitFileId
+                  ? "border-[#E0B434] bg-[#E0B434] text-[#070707]"
+                  : "border-white/25 bg-white/[0.06] text-white hover:bg-white hover:text-[#070707]"
+              }`}
+              title="Open a second file side-by-side"
+            >
+              {splitFileId ? "Close Split" : "Split"}
+            </button>
+          )}
+
+          <a
+            href="/dashboard/growth/timer"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-[10px] uppercase tracking-wider border border-[#3EA898] bg-[#3EA898]/15 text-[#3EA898] px-3 py-1.5 font-bold flex items-center gap-1.5 hover:bg-[#3EA898] hover:text-[#070707] transition-colors"
+            title="Start a Focus / Pomodoro timer in a new tab"
+          >
+            Focus ↗
+          </a>
+
+          {meta.webViewLink && (
                 <a
                   href={meta.webViewLink}
                   target="_blank"
@@ -1923,10 +2741,16 @@ export default function ResourceViewer({
         </div>
       </header>
 
-      {/* Viewer area */}
-      <div className="flex-1 overflow-hidden relative">
+      {/* Viewer area (supports side-by-side Split View on desktop) */}
+      <div
+        data-lenis-prevent
+        className={`flex-1 overflow-hidden relative overscroll-contain ${
+          splitFileId ? "flex flex-col lg:flex-row" : ""
+        }`}
+      >
+        <div className={splitFileId ? "flex-1 min-w-0 min-h-0 relative flex flex-col border-b lg:border-b-0 lg:border-r-2 lg:border-[#070707]" : "w-full h-full relative"}>
         {loading && (
-          <div className="absolute top-3 right-3 z-20 rounded-xl border-2 border-navy bg-snow px-2.5 py-1 text-[11px] font-bold text-navy shadow-[2px_2px_0_0_#000]">
+          <div className="absolute top-3 right-3 z-20 border-2 border-[#070707] bg-white px-2.5 py-1 font-mono text-[10px] font-bold uppercase text-[#070707]">
             Loading next resource...
           </div>
         )}
@@ -1949,6 +2773,17 @@ export default function ResourceViewer({
         )}
         {isImage && <ImageViewer fileId={meta.id} meta={meta} token={resolvedToken} />}
         {isEmbed && !isPDF && !isVideo && !isImage && <EmbedViewer meta={meta} />}
+        </div>
+
+        {splitFileId && (
+          <SplitCompanionPane
+            fileId={splitFileId}
+            files={companionFiles.filter((f) => f.id !== meta.id)}
+            token={resolvedToken}
+            onChangeFile={setSplitFileId}
+            onClose={() => setSplitFileId(null)}
+          />
+        )}
 
         {!canPreview && (
           <div className="flex flex-col items-center justify-center h-full gap-4 p-8">
@@ -1961,7 +2796,39 @@ export default function ResourceViewer({
             <div className="text-center">
               <h3 className="font-display font-black text-navy text-lg mb-1">Preview not available</h3>
               <p className="text-slate text-sm mb-4">This file type can&apos;t be previewed in-app.</p>
-              {meta.webViewLink && (
+              {companionFiles.length > 1 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (splitFileId) {
+                  setSplitFileId(null);
+                } else {
+                  const other = companionFiles.find((f) => f.id !== meta.id);
+                  if (other) setSplitFileId(other.id);
+                }
+              }}
+              className={`font-mono text-[10px] uppercase tracking-wider border px-3 py-1.5 font-bold flex items-center gap-1.5 transition-colors ${
+                splitFileId
+                  ? "border-[#E0B434] bg-[#E0B434] text-[#070707]"
+                  : "border-white/25 bg-white/[0.06] text-white hover:bg-white hover:text-[#070707]"
+              }`}
+              title="Open a second file side-by-side"
+            >
+              {splitFileId ? "Close Split" : "Split"}
+            </button>
+          )}
+
+          <a
+            href="/dashboard/growth/timer"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="font-mono text-[10px] uppercase tracking-wider border border-[#3EA898] bg-[#3EA898]/15 text-[#3EA898] px-3 py-1.5 font-bold flex items-center gap-1.5 hover:bg-[#3EA898] hover:text-[#070707] transition-colors"
+            title="Start a Focus / Pomodoro timer in a new tab"
+          >
+            Focus ↗
+          </a>
+
+          {meta.webViewLink && (
                 <a
                   href={meta.webViewLink}
                   target="_blank"
@@ -1990,6 +2857,121 @@ export default function ResourceViewer({
           />
         )}
       </div>
+    </div>
+  );
+
+  return typeof document !== "undefined" ? createPortal(viewerNode, document.body) : viewerNode;
+}
+
+/** Authenticated Blob loader for Split-View companion PDFs (fixes 401 in iframe + uses IndexedDB cache). */
+function SplitCompanionPane({
+  fileId,
+  files,
+  token,
+  onChangeFile,
+  onClose,
+}: {
+  fileId: string;
+  files: Array<{ id: string; name: string; fileType: string }>;
+  token: string | null;
+  onChangeFile: (id: string) => void;
+  onClose: () => void;
+}) {
+  const { getAccessToken } = useAuth();
+  const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
+  const companion = files.find((f) => f.id === fileId);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl: string | null = null;
+
+    (async () => {
+      setStatus("loading");
+      setBlobUrl(null);
+      try {
+        const cached = await getCachedFile(fileId);
+        if (cached && cached.size > 0 && !cancelled) {
+          objectUrl = URL.createObjectURL(cached);
+          setBlobUrl(objectUrl);
+          setStatus("ready");
+          return;
+        }
+        const authToken = token || (await getAccessToken());
+        const res = await fetch(getDriveStreamUrl(fileId), {
+          headers: authToken ? { Authorization: `Bearer ${authToken}` } : {},
+          credentials: "include",
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const blob = await res.blob();
+        if (cancelled || blob.size === 0) return;
+        void cacheFile(fileId, blob, companion?.name || "Document", blob.type || "application/pdf");
+        objectUrl = URL.createObjectURL(blob);
+        setBlobUrl(objectUrl);
+        setStatus("ready");
+      } catch {
+        if (!cancelled) setStatus("error");
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [companion?.name, fileId, getAccessToken, token]);
+
+  return (
+    <div className="flex-1 min-w-0 min-h-0 flex flex-col bg-[#141414]">
+      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[#0B0B0B] text-white border-b border-white/15 shrink-0">
+        <span className="font-mono text-[9px] font-bold uppercase tracking-wider text-[#E0B434] shrink-0">
+          Split View
+        </span>
+        <select
+          value={fileId}
+          onChange={(e) => onChangeFile(e.target.value)}
+          aria-label="Choose companion file"
+          className="flex-1 min-w-0 bg-[#191919] border border-white/25 px-2 py-1 text-[11px] text-white focus:outline-none focus:border-[#E0B434]"
+        >
+          {files.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.name}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Close split view"
+          className="w-6 h-6 border border-white/20 text-white/70 hover:text-white flex items-center justify-center shrink-0"
+        >
+          ×
+        </button>
+      </div>
+      {status === "loading" && (
+        <div className="flex-1 flex items-center justify-center">
+          <div className="text-center space-y-2">
+            <div className="mx-auto w-6 h-6 border-2 border-[#E0B434] border-t-transparent animate-spin" />
+            <p className="font-mono text-[10px] uppercase tracking-wider text-white/60">
+              Loading companion PDF…
+            </p>
+          </div>
+        </div>
+      )}
+      {status === "error" && (
+        <div className="flex-1 flex items-center justify-center p-6 text-center">
+          <p className="font-mono text-xs text-[#F02B42]">
+            Could not load this companion file right now.
+          </p>
+        </div>
+      )}
+      {status === "ready" && blobUrl && (
+        <iframe
+          key={blobUrl}
+          src={blobUrl}
+          title={companion?.name || "Companion document"}
+          className="flex-1 w-full bg-white"
+        />
+      )}
     </div>
   );
 }

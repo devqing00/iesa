@@ -1,42 +1,26 @@
 """
-PDF Receipt Generator for IESA Payments
+PDF Receipt Generator for IESAUI Payments — Pixel-Perfect 1:1 Web Receipt Parity
 
-Generates professional PDF receipts with:
-- IESA logo and branding
-- Student information
-- Payment details
-- QR code for verification
-- Transaction reference
-- Modern card-based layout
-
-NOTE: Heavy imports (reportlab, qrcode) are lazy-loaded inside methods
-to avoid consuming ~30-50MB on startup when receipts aren't being generated.
+Uses bundled static TTF fonts via pdf_theme:
+  - Bricolage Grotesque (display headlines, wordmark, giant ₦ amount — native ₦ U+20A6!)
+  - DM Sans (crisp UI body values)
+  - JetBrains Mono (kickers, labels, references, stamps)
+  - Sharp white-boxed logo badge on Obsidian #070707 masthead (never black-on-black!)
+  - Exact single-sheet layout matching /dashboard/receipt 1:1:
+      5-color signal bar -> Obsidian masthead -> flush #FAFAFA amount slab
+      -> dashed tear-line -> 01 // PAYER RECORD -> 02 // PAYMENT SPECIFICATION
+      -> QR verification strip -> Obsidian footer bar.
 """
 
 from io import BytesIO
 from datetime import datetime
 from typing import Optional
-import os
 
-
-# Resolve logo path relative to this file
-_LOGO_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
-    "public", "assets", "images", "logo.png"
-)
+from . import pdf_theme as T
 
 
 class ReceiptGenerator:
-    """Generate PDF receipts for payments"""
-
-    # Brand colors
-    NAVY = "#0F0F2D"
-    LIME = "#C8F31D"
-    TEAL = "#5BD4C0"
-    TEAL_LIGHT = "#ECFDF5"
-    LAVENDER = "#9B72CF"
-    GHOST = "#F8F8FC"
-    CORAL = "#E06050"
+    """Generate pixel-perfect Swiss-Brutalist A4 PDF receipts."""
 
     def __init__(self):
         from reportlab.lib.pagesizes import A4
@@ -44,21 +28,18 @@ class ReceiptGenerator:
         self.width, self.height = self.pagesize
 
     def generate_qr_code(self, data: str) -> BytesIO:
-        """Generate QR code as BytesIO"""
         import qrcode as qr_module
         qr = qr_module.QRCode(
             version=1,
-            error_correction=qr_module.constants.ERROR_CORRECT_L,
+            error_correction=qr_module.constants.ERROR_CORRECT_M,
             box_size=8,
             border=1,
         )
         qr.add_data(data)
         qr.make(fit=True)
-
-        img = qr.make_image(fill_color=self.NAVY, back_color="white")
-
+        img = qr.make_image(fill_color=T.OBSIDIAN, back_color="white")
         buffer = BytesIO()
-        img.save(buffer, format='PNG')
+        img.save(buffer, format="PNG")
         buffer.seek(0)
         return buffer
 
@@ -72,253 +53,312 @@ class ReceiptGenerator:
         payment_title: str,
         amount: float,
         paid_at: datetime,
-        channel: str = "Paystack",
+        channel: str = "Online Payment",
         payment_type: str = "Departmental Dues",
-        student_matric: Optional[str] = None
+        student_matric: Optional[str] = None,
+        session_name: Optional[str] = None,
+        student_department: Optional[str] = None,
+        destination_bank: Optional[str] = None,
+        destination_account: Optional[str] = None,
+        destination_account_name: Optional[str] = None,
+        status_label: str = "SUCCESSFUL",
     ) -> BytesIO:
-        """Generate a professional PDF receipt."""
-        from reportlab.lib.units import inch, mm
+        from reportlab.lib.units import inch
         from reportlab.lib import colors
         from reportlab.pdfgen import canvas
         from reportlab.lib.utils import ImageReader
 
+        T.ensure_fonts()
+        disp_bold = T.font_name(T.DISPLAY_BOLD)
+        disp_extra = T.font_name(T.DISPLAY_EXTRA)
+        body_reg = T.font_name(T.BODY_REG)
+        body_bold = T.font_name(T.BODY_BOLD)
+        mono_reg = T.font_name(T.MONO_REG)
+        mono_bold = T.font_name(T.MONO_BOLD)
+
+        session_label = (session_name or "").strip()
+        dept_label = (student_department or "Industrial Engineering").strip()
+        clean_status = (status_label or "SUCCESSFUL").strip().upper()
+
         buffer = BytesIO()
         pdf = canvas.Canvas(buffer, pagesize=self.pagesize)
-        pdf.setTitle(f"Payment Receipt - {reference}")
+        T.set_pdf_metadata(
+            pdf,
+            title=f"IESAUI Payment Receipt - {reference}",
+            subject=(
+                f"Official Payment Receipt | {payment_title}"
+                + (f" | Session {session_label}" if session_label else "")
+                + f" | Ref {reference}"
+            ),
+            keywords=", ".join(filter(None, [
+                "IESAUI", "University of Ibadan", "IPE", "Payment Receipt",
+                session_label, str(payment_type or "dues"), str(reference),
+                str(student_matric or ""), clean_status,
+            ])),
+        )
 
-        W = self.width
-        H = self.height
-        left = 1 * inch
-        right = W - 1 * inch
-        content_w = right - left
+        W, H = self.width, self.height
+        margin = 0.56 * inch
+        card_x = margin
+        card_w = W - 2 * margin
+        card_right = card_x + card_w
+        inner_pad = 0.34 * inch
+        ix = card_x + inner_pad
+        ir = card_right - inner_pad
 
-        # ═══════════════════════════════════════════════════════
-        # BACKGROUND — subtle off-white
-        # ═══════════════════════════════════════════════════════
-        pdf.setFillColor(colors.HexColor(self.GHOST))
+        # Build rows BEFORE drawing so the sheet height is razor-tight (zero wasted gaps)
+        payer_rows = [
+            ("FULL NAME", student_name, False),
+            ("MATRIC NUMBER", student_matric or "N/A", False),
+            ("LEVEL", str(student_level or "N/A"), False),
+            ("DEPARTMENT", dept_label, False),
+        ]
+
+        spec_rows: list[tuple[str, str, bool]] = []
+        if session_label:
+            spec_rows.append(("ACADEMIC SESSION", session_label, False))
+        spec_rows.extend([
+            ("PAYMENT ITEM", str(payment_title or "Payment"), False),
+            ("CATEGORY", str(payment_type or "dues"), False),
+            ("METHOD", str(channel or "Online Payment"), False),
+            ("REFERENCE", str(reference), True),
+            ("DATE & TIME", paid_at.strftime("%d %b %Y, %H:%M"), False),
+        ])
+        if destination_bank:
+            spec_rows.append(("DESTINATION BANK", str(destination_bank), False))
+        if destination_account:
+            spec_rows.append(("ACCOUNT NUMBER", str(destination_account), True))
+        if destination_account_name:
+            spec_rows.append(("ACCOUNT NAME", str(destination_account_name), False))
+
+        # Exact section heights
+        signal_h = 6.5
+        header_h = 92
+        amount_h = 104
+        row_h = 24.5
+        sec_head_h = 24
+        sec_gap = 20
+        body_top_pad = 24
+        body_bot_pad = 22
+        qr_strip_h = 78
+        footer_h = 34
+
+        payer_h = sec_head_h + len(payer_rows) * row_h
+        spec_h = sec_head_h + len(spec_rows) * row_h
+        body_h = body_top_pad + payer_h + sec_gap + spec_h + body_bot_pad
+        total_card_h = signal_h + header_h + amount_h + body_h + qr_strip_h + footer_h
+
+        # Center vertically on A4 cleanly (clamped safely to margins)
+        card_top = min(H - 0.52 * inch, (H + total_card_h) / 2.0 + 6)
+        card_bottom = card_top - total_card_h
+
+        # ── Page paper background ──
+        pdf.setFillColor(colors.HexColor(T.PAPER))
         pdf.rect(0, 0, W, H, fill=True, stroke=False)
 
-        # ═══════════════════════════════════════════════════════
-        # HEADER BAR — navy strip at top
-        # ═══════════════════════════════════════════════════════
-        header_h = 1.4 * inch
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.rect(0, H - header_h, W, header_h, fill=True, stroke=False)
+        # ── Hard sharp offset shadow (matches web shadow-[6px_6px_0_0_#070707]) ──
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        pdf.rect(card_x + 5, card_bottom - 5, card_w, total_card_h, fill=True, stroke=False)
 
-        # Lime accent bar under header
-        accent_h = 4 * mm
-        pdf.setFillColor(colors.HexColor(self.LIME))
-        pdf.rect(0, H - header_h - accent_h, W, accent_h, fill=True, stroke=False)
-        pdf.setFillColor(colors.HexColor(self.TEAL))
-        pdf.rect(0, H - header_h - accent_h - 2 * mm, W * 0.36, 2 * mm, fill=True, stroke=False)
-        pdf.setFillColor(colors.HexColor(self.CORAL))
-        pdf.rect(W * 0.64, H - header_h - accent_h - 2 * mm, W * 0.36, 2 * mm, fill=True, stroke=False)
-
-        # Logo (if available)
-        logo_y = H - header_h + 0.25 * inch
-        try:
-            if os.path.exists(_LOGO_PATH):
-                logo = ImageReader(_LOGO_PATH)
-                logo_size = 0.9 * inch
-                pdf.drawImage(logo, left, logo_y, width=logo_size, height=logo_size,
-                              preserveAspectRatio=True, mask='auto')
-                text_x = left + 1.05 * inch
-            else:
-                text_x = left
-        except Exception:
-            text_x = left
-
-        # Header text
+        # ── White card base ──
         pdf.setFillColor(colors.white)
-        pdf.setFont("Helvetica-Bold", 22)
-        pdf.drawString(text_x, logo_y + 0.55 * inch, "IESA")
+        pdf.rect(card_x, card_bottom, card_w, total_card_h, fill=True, stroke=False)
 
-        pdf.setFont("Helvetica", 9)
-        pdf.setFillColor(colors.HexColor("#CCCCCC"))
-        pdf.drawString(text_x, logo_y + 0.32 * inch, "Industrial Engineering Students' Association")
-        pdf.drawString(text_x, logo_y + 0.12 * inch, "University of Ibadan, Ibadan")
+        # ── 1. 5-segment Swiss signal bar ──
+        cur_y = card_top - signal_h
+        T.draw_signal_bar(pdf, card_x, cur_y, card_w, signal_h)
 
-        # Receipt title — right side of header
-        pdf.setFillColor(colors.HexColor(self.LIME))
-        pdf.setFont("Helvetica-Bold", 16)
-        pdf.drawRightString(right, logo_y + 0.55 * inch, "PAYMENT RECEIPT")
+        # ── 2. Full-width Obsidian Masthead ──
+        cur_y -= header_h
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        pdf.rect(card_x, cur_y, card_w, header_h, fill=True, stroke=False)
+        # Crimson rule under masthead
+        pdf.setFillColor(colors.HexColor(T.CRIMSON))
+        pdf.rect(card_x, cur_y, card_w, 2.2, fill=True, stroke=False)
 
-        pdf.setFillColor(colors.white)
-        pdf.setFont("Helvetica", 9)
-        pdf.drawRightString(right, logo_y + 0.32 * inch, f"Receipt No: {reference}")
-        pdf.drawRightString(right, logo_y + 0.12 * inch, f"Date: {paid_at.strftime('%B %d, %Y')}")
+        # Sharp white square logo badge (razor-sharp on black!)
+        logo_box_size = 48
+        logo_y = cur_y + (header_h - logo_box_size) / 2.0 + 1
+        T.draw_logo_badge(pdf, ix, logo_y, logo_box_size, pad=5, border_color=T.WHITE, border_width=1.5)
 
-        # ═══════════════════════════════════════════════════════
-        # MAIN CONTENT CARD — white rounded rect
-        # ═══════════════════════════════════════════════════════
-        card_top = H - header_h - accent_h - 0.3 * inch
-        card_bottom = 1.8 * inch
-        card_h = card_top - card_bottom
-        card_x = left - 0.1 * inch
-        card_w = content_w + 0.2 * inch
+        text_x = ix + logo_box_size + 14
+        T.draw_wordmark(pdf, text_x, logo_y + 23, size=23, text_color=T.WHITE, reg_color=T.CRIMSON)
+        pdf.setFillColor(colors.HexColor("#9CA3AF"))
+        T.draw_tracked_text(
+            pdf, text_x, logo_y + 8,
+            "INDUSTRIAL & PRODUCTION ENGINEERING · UNIVERSITY OF IBADAN",
+            mono_reg, 6.2, char_space=0.55, align="left",
+        )
 
-        # Card shadow
-        pdf.setFillColor(colors.HexColor("#000000"))
-        pdf.roundRect(card_x + 5, card_bottom - 5, card_w, card_h, 14, fill=True, stroke=False)
+        # Right side masthead label + green Session stamp (matches web 1:1)
+        pdf.setFillColor(colors.HexColor(T.LIME))
+        T.draw_tracked_text(
+            pdf, ir, logo_y + 29,
+            "OFFICIAL PAYMENT RECEIPT",
+            mono_bold, 7.6, char_space=1.1, align="right",
+        )
+        if session_label:
+            stamp_txt = f"SESSION: {session_label}"
+            stamp_w = pdf.stringWidth(stamp_txt, mono_bold, 7.4) + max(len(stamp_txt) - 1, 0) * 0.7 + 16
+            stamp_h = 19
+            stamp_x = ir - stamp_w
+            stamp_y = logo_y + 4
+            pdf.setFillColor(colors.HexColor(T.LIME))
+            pdf.rect(stamp_x, stamp_y, stamp_w, stamp_h, fill=True, stroke=False)
+            pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+            T.draw_tracked_text(
+                pdf, stamp_x + stamp_w / 2.0, stamp_y + 6.5,
+                stamp_txt, mono_bold, 7.4, char_space=0.7, align="center",
+            )
 
-        # Card body
-        pdf.setFillColor(colors.white)
-        pdf.setStrokeColor(colors.HexColor(self.NAVY))
-        pdf.setLineWidth(2)
-        pdf.roundRect(card_x, card_bottom, card_w, card_h, 14, fill=True, stroke=True)
+        # ── 3. Flush #FAFAFA Amount Slab (1:1 with web!) ──
+        cur_y -= amount_h
+        pdf.setFillColor(colors.HexColor(T.SUBTLE))
+        pdf.rect(card_x, cur_y, card_w, amount_h, fill=True, stroke=False)
 
-        # ── Student Information Section ──
-        y = card_top - 0.35 * inch
-        section_x = left + 0.1 * inch
+        # Kicker
+        pdf.setFillColor(colors.HexColor("#71717A"))
+        T.draw_tracked_text(
+            pdf, ix, cur_y + amount_h - 30,
+            "00 // TOTAL AMOUNT SETTLED",
+            mono_bold, 7.2, char_space=1.0, align="left",
+        )
 
-        # Section header accent
-        pdf.setFillColor(colors.HexColor(self.LAVENDER))
-        pdf.rect(section_x, y - 2, 3, 14, fill=True, stroke=False)
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(section_x + 10, y, "STUDENT INFORMATION")
+        # Giant ₦ amount in Bricolage Grotesque ExtraBold (supports native ₦!)
+        amount_str = T.fmt_currency(amount, decimals=2)
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        T.draw_tracked_text(
+            pdf, ix, cur_y + 26,
+            amount_str, disp_extra, 36, char_space=-1.1, align="left",
+        )
 
-        y -= 0.1 * inch
-        pdf.setStrokeColor(colors.HexColor("#E8E8E8"))
-        pdf.setLineWidth(0.5)
-        pdf.line(section_x, y, right - 0.1 * inch, y)
-
-        y -= 0.28 * inch
-        details = [
-            ("Name", student_name),
-            ("Email", student_email),
-            ("Level", student_level),
-        ]
-        if student_matric:
-            details.append(("Matric No", student_matric))
-        for label, value in details:
-            pdf.setFont("Helvetica", 9)
-            pdf.setFillColor(colors.HexColor("#888888"))
-            pdf.drawString(section_x, y, label)
-            pdf.setFont("Helvetica-Bold", 10)
-            pdf.setFillColor(colors.HexColor(self.NAVY))
-            pdf.drawString(section_x + 1.3 * inch, y, str(value))
-            y -= 0.24 * inch
-
-        # ── Payment Details Section ──
-        y -= 0.15 * inch
-        pdf.setFillColor(colors.HexColor(self.CORAL))
-        pdf.rect(section_x, y - 2, 3, 14, fill=True, stroke=False)
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.drawString(section_x + 10, y, "PAYMENT DETAILS")
-
-        y -= 0.1 * inch
-        pdf.setStrokeColor(colors.HexColor("#E8E8E8"))
-        pdf.line(section_x, y, right - 0.1 * inch, y)
-
-        y -= 0.28 * inch
-        payment_details = [
-            ("Category", payment_type),
-            ("Description", payment_title),
-            ("Method", channel),
-            ("Reference", reference),
-            ("Transaction ID", transaction_id),
-            ("Date & Time", paid_at.strftime("%B %d, %Y at %I:%M %p")),
-        ]
-        for label, value in payment_details:
-            pdf.setFont("Helvetica", 9)
-            pdf.setFillColor(colors.HexColor("#888888"))
-            pdf.drawString(section_x, y, label)
-            pdf.setFont("Helvetica-Bold", 10)
-            pdf.setFillColor(colors.HexColor(self.NAVY))
-            # Truncate long values
-            display_val = str(value)
-            if len(display_val) > 50:
-                display_val = display_val[:47] + "..."
-            pdf.drawString(section_x + 1.3 * inch, y, display_val)
-            y -= 0.24 * inch
-
-        # ── Amount Box ──
-        y -= 0.2 * inch
-        amount_box_h = 0.7 * inch
-        amount_box_y = y - amount_box_h + 0.1 * inch
-
-        # Amount highlight box
-        pdf.setFillColor(colors.HexColor(self.LIME))
-        pdf.setStrokeColor(colors.HexColor(self.NAVY))
-        pdf.setLineWidth(2)
-        pdf.roundRect(section_x, amount_box_y, content_w - 0.2 * inch, amount_box_h, 8, fill=True, stroke=True)
-
-        # Label
-        pdf.setFont("Helvetica-Bold", 11)
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.drawString(section_x + 12, amount_box_y + amount_box_h - 0.28 * inch, "TOTAL AMOUNT PAID")
-
-        # Amount
-        pdf.setFont("Helvetica-Bold", 26)
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        amount_text = f"NGN {amount:,.2f}"
-        pdf.drawRightString(right - 0.2 * inch, amount_box_y + amount_box_h - 0.48 * inch, amount_text)
-
-        # ── Status Badge ──
-        y = amount_box_y - 0.35 * inch
-        badge_w = 1.6 * inch
-        badge_h = 0.3 * inch
-        pdf.setFillColor(colors.HexColor(self.NAVY))
-        pdf.roundRect(section_x, y, badge_w, badge_h, 6, fill=True, stroke=False)
-        pdf.setFillColor(colors.HexColor(self.LIME))
-        pdf.setFont("Helvetica-Bold", 10)
-        pdf.drawCentredString(section_x + badge_w / 2, y + 0.08 * inch, "PAID SUCCESSFULLY")
-
-        # ═══════════════════════════════════════════════════════
-        # QR CODE — bottom right
-        # ═══════════════════════════════════════════════════════
-        qr_data = f"IESA-RECEIPT|{reference}|{amount}|{paid_at.isoformat()}"
-        qr_buffer = self.generate_qr_code(qr_data)
-        qr_image = ImageReader(qr_buffer)
-
-        qr_size = 1.0 * inch
-        qr_x = right - qr_size
-        qr_y = 0.5 * inch
-
-        pdf.setFillColor(colors.white)
-        pdf.setStrokeColor(colors.HexColor(self.NAVY))
+        # Right side PAID · SUCCESSFUL badge + Ref
+        badge_txt = f"PAID · {clean_status}"
+        badge_w = pdf.stringWidth(badge_txt, mono_bold, 7.2) + max(len(badge_txt) - 1, 0) * 0.75 + 20
+        badge_h = 22
+        badge_x = ir - badge_w
+        badge_y = cur_y + amount_h - 49
+        pdf.setFillColor(colors.HexColor(T.LIME))
+        pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
         pdf.setLineWidth(1.2)
-        pdf.roundRect(qr_x - 0.1 * inch, qr_y - 0.12 * inch, qr_size + 0.2 * inch, qr_size + 0.22 * inch, 6, fill=True, stroke=True)
+        pdf.rect(badge_x, badge_y, badge_w, badge_h, fill=True, stroke=True)
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        T.draw_tracked_text(
+            pdf, badge_x + badge_w / 2.0, badge_y + 7.5,
+            badge_txt, mono_bold, 7.2, char_space=0.75, align="center",
+        )
 
+        ref_disp = str(reference)
+        if len(ref_disp) > 36:
+            ref_disp = ref_disp[:33] + "..."
+        pdf.setFillColor(colors.HexColor("#52525B"))
+        pdf.setFont(mono_reg, 7.2)
+        pdf.drawRightString(ir, cur_y + 30, f"Ref: {ref_disp}")
+
+        # Dashed separator rule under amount slab (exact match to web!)
+        T.draw_dashed_rule(pdf, card_x, cur_y, card_right, color="#B8B8C0", dash=(5, 3), width=1.1)
+
+        # ── 4. Structured Specification Sections ──
+        sy = cur_y - body_top_pad
+
+        def draw_section(kicker: str, accent_hex: str, rows: list[tuple[str, str, bool]], start_y: float) -> float:
+            # Square swatch + bold mono heading
+            pdf.setFillColor(colors.HexColor(accent_hex))
+            pdf.rect(ix, start_y - 10.5, 8.5, 8.5, fill=True, stroke=False)
+            pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+            T.draw_tracked_text(pdf, ix + 15, start_y - 9.5, kicker, mono_bold, 7.8, char_space=1.0, align="left")
+
+            rule_y = start_y - 18
+            pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+            pdf.setLineWidth(1.5)
+            pdf.line(ix, rule_y, ir, rule_y)
+
+            ry = rule_y
+            for i, (lbl, val, is_mono) in enumerate(rows):
+                if i > 0:
+                    pdf.setStrokeColor(colors.HexColor(T.SOFT_LINE))
+                    pdf.setLineWidth(0.6)
+                    pdf.line(ix, ry, ir, ry)
+                text_y = ry - row_h + 8.5
+                pdf.setFillColor(colors.HexColor("#71717A"))
+                T.draw_tracked_text(pdf, ix, text_y, lbl, mono_reg, 6.8, char_space=0.75, align="left")
+
+                pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+                raw_val = str(val or "—")
+                if is_mono:
+                    val_font, val_size = mono_bold, 8.0
+                else:
+                    val_font, val_size = (disp_bold if "₦" in raw_val else body_bold), 9.0
+                label_w = pdf.stringWidth(lbl, mono_reg, 6.8) + max(len(lbl) - 1, 0) * 0.75
+                max_val_w = max((ir - ix) - label_w - 22, 120)
+                val_str = T.fit_text_width(pdf, raw_val, val_font, val_size, max_val_w)
+                pdf.setFont(val_font, val_size)
+                pdf.drawRightString(ir, text_y, val_str)
+                ry -= row_h
+            return ry
+
+        sy = draw_section("01 // PAYER RECORD", T.TEAL, payer_rows, sy)
+        sy -= sec_gap
+        sy = draw_section("02 // PAYMENT SPECIFICATION", T.CRIMSON, spec_rows, sy)
+
+        # ── 5. QR Verification Strip ──
+        qr_top = card_bottom + footer_h + qr_strip_h
+        T.draw_dashed_rule(pdf, card_x, qr_top, card_right, color="#D4D4D8", dash=(4, 3), width=0.8)
+
+        qr_data = T.receipt_qr_url(reference)
+        qr_image = ImageReader(self.generate_qr_code(qr_data))
+        qr_size = 54
+        qr_x = ir - qr_size
+        qr_y = card_bottom + footer_h + (qr_strip_h - qr_size) / 2.0
+        pdf.setFillColor(colors.white)
+        pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+        pdf.setLineWidth(1.2)
+        pdf.rect(qr_x - 3, qr_y - 3, qr_size + 6, qr_size + 6, fill=True, stroke=True)
         pdf.drawImage(qr_image, qr_x, qr_y, width=qr_size, height=qr_size,
-                       preserveAspectRatio=True, mask='auto')
+                      preserveAspectRatio=True, mask="auto")
 
-        pdf.setFont("Helvetica", 7)
-        pdf.setFillColor(colors.HexColor("#999999"))
-        pdf.drawCentredString(qr_x + qr_size / 2, qr_y - 0.12 * inch, "Scan to verify")
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        pdf.setFont(body_bold, 8.8)
+        pdf.drawString(ix, qr_y + 34, "Scan to verify this receipt")
+        pdf.setFillColor(colors.HexColor(T.MUTED))
+        pdf.setFont(body_reg, 7.6)
+        pdf.drawString(ix, qr_y + 20, "Issued automatically after verified payment. No physical signature required.")
+        if transaction_id:
+            pdf.setFillColor(colors.HexColor("#9CA3AF"))
+            pdf.setFont(mono_reg, 6.5)
+            pdf.drawString(ix, qr_y + 6, f"TXN ID: {str(transaction_id)[:32]}")
 
-        # ═══════════════════════════════════════════════════════
-        # FOOTER
-        # ═══════════════════════════════════════════════════════
-        footer_y = 1.1 * inch
-        pdf.setFont("Helvetica-Oblique", 8)
-        pdf.setFillColor(colors.HexColor("#999999"))
-        pdf.drawString(left, footer_y,
-                      "This is an electronically generated receipt and does not require a signature.")
+        # ── 6. Obsidian Footer Bar (matches web!) ──
+        pdf.setFillColor(colors.HexColor(T.OBSIDIAN))
+        pdf.rect(card_x, card_bottom, card_w, footer_h, fill=True, stroke=False)
+        pdf.setFillColor(colors.HexColor("#A1A1AA"))
+        T.draw_tracked_text(
+            pdf, ix, card_bottom + 13.5,
+            "iesaui® · VERIFIED ELECTRONICALLY · NO SIGNATURE REQUIRED",
+            mono_reg, 6.3, char_space=0.55, align="left",
+        )
+        T.draw_tracked_text(
+            pdf, ir, card_bottom + 13.5,
+            f"GENERATED {datetime.now().strftime('%d/%m/%Y')}",
+            mono_reg, 6.3, char_space=0.55, align="right",
+        )
 
-        pdf.setFont("Helvetica", 7)
-        pdf.drawString(left, footer_y - 0.18 * inch,
-                      f"IESA · University of Ibadan · iesa@ui.edu.ng · Generated {datetime.now().strftime('%B %d, %Y')}")
+        # Subtle low-opacity logo watermark embossed across the receipt ledger body
+        body_top_y = card_top - signal_h - header_h - amount_h
+        body_bot_y = card_bottom + footer_h + qr_strip_h
+        T.draw_watermark_logo(pdf, card_x + card_w / 2.0, (body_top_y + body_bot_y) / 2.0, size=min(body_h * 0.74, 235), angle=-8)
 
-        # Bottom accent line
-        pdf.setStrokeColor(colors.HexColor(self.NAVY))
-        pdf.setLineWidth(2)
-        pdf.line(0, 0.3 * inch, W, 0.3 * inch)
-        pdf.setStrokeColor(colors.HexColor(self.LIME))
-        pdf.setLineWidth(1)
-        pdf.line(0, 0.25 * inch, W, 0.25 * inch)
+        # ── Outer 2pt Obsidian Frame around entire card ──
+        pdf.setStrokeColor(colors.HexColor(T.OBSIDIAN))
+        pdf.setLineWidth(1.8)
+        pdf.rect(card_x, card_bottom, card_w, total_card_h, fill=False, stroke=True)
 
-        # Save PDF
         pdf.showPage()
         pdf.save()
-
         buffer.seek(0)
         return buffer
 
 
-# Lazy singleton — only created when first receipt is generated
 _receipt_generator = None
 
 
@@ -331,19 +371,21 @@ def generate_payment_receipt(
     payment_title: str,
     amount: float,
     paid_at: datetime,
-    channel: str = "Paystack",
+    channel: str = "Online Payment",
     payment_type: str = "Departmental Dues",
-    student_matric: Optional[str] = None
+    student_matric: Optional[str] = None,
+    session_name: Optional[str] = None,
+    student_department: Optional[str] = None,
+    destination_bank: Optional[str] = None,
+    destination_account: Optional[str] = None,
+    destination_account_name: Optional[str] = None,
+    status_label: str = "SUCCESSFUL",
 ) -> BytesIO:
-    """
-    Generate a payment receipt PDF
-    
-    Convenience function that uses a lazy singleton ReceiptGenerator.
-    """
+    """Generate a pixel-perfect Swiss-Brutalist payment receipt PDF."""
     global _receipt_generator
     if _receipt_generator is None:
         _receipt_generator = ReceiptGenerator()
-    
+
     return _receipt_generator.generate_receipt(
         transaction_id=transaction_id,
         reference=reference,
@@ -355,5 +397,11 @@ def generate_payment_receipt(
         paid_at=paid_at,
         channel=channel,
         payment_type=payment_type,
-        student_matric=student_matric
+        student_matric=student_matric,
+        session_name=session_name,
+        student_department=student_department,
+        destination_bank=destination_bank,
+        destination_account=destination_account,
+        destination_account_name=destination_account_name,
+        status_label=status_label,
     )

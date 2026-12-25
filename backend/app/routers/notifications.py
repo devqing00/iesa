@@ -52,8 +52,19 @@ def _resolve_notification_link(
         "timetable": "/dashboard/timetable",
         "timetable_reminder": "/dashboard/timetable",
         "role_assigned": "/dashboard/profile",
-        "enrollment": "/dashboard/archive",
+        "enrollment": "/dashboard/profile",
         "system": "/dashboard",
+        # Admin operational alerts
+        "admin_transfer": "/admin/payments",
+        "admin_contact": "/admin/messages",
+        "admin_report": "/admin/moderation",
+        "admin_resource": "/admin/resources",
+        "admin_alumni": "/admin/alumni",
+        "admin_donation": "/admin/alumni",
+        "admin_team_application": "/admin/teams",
+        # Alumni alerts
+        "alumni_mentorship": "/alumni/mentorship?tab=inbox",
+        "alumni_opportunity": "/alumni/opportunities",
     }
 
     base = (link or "").strip() or default_links.get(type_, "/dashboard")
@@ -85,7 +96,50 @@ def _resolve_notification_link(
     return _append_query_params(base, route_params)
 
 
-# ─── Helper (for other routers to import) ────────────────────────
+def _infer_scope(type_: str, link: str | None) -> str:
+    """Classify a notification into 'admin', 'alumni', or 'student' audience."""
+    t = (type_ or "").strip().lower()
+    l = (link or "").strip().lower()
+    if t.startswith("admin_") or l.startswith("/admin"):
+        return "admin"
+    if t.startswith("alumni_") or l.startswith("/alumni"):
+        return "alumni"
+    return "student"
+
+
+def _scope_filter(scope: Optional[str]) -> dict:
+    """Build a MongoDB filter separating admin, alumni, and student notifications.
+
+    Supports legacy docs that predate the explicit ``scope`` field by inspecting ``link``.
+    """
+    if not scope:
+        return {}
+    s = scope.strip().lower()
+    if s == "admin":
+        return {
+            "$or": [
+                {"scope": "admin"},
+                {"scope": {"$exists": False}, "link": {"$regex": "^/admin"}},
+            ]
+        }
+    if s == "alumni":
+        return {
+            "$or": [
+                {"scope": "alumni"},
+                {"scope": {"$exists": False}, "link": {"$regex": "^/alumni"}},
+            ]
+        }
+    if s == "student":
+        return {
+            "$or": [
+                {"scope": "student"},
+                {"scope": {"$exists": False}, "link": {"$not": {"$regex": "^/(admin|alumni)"}}},
+            ]
+        }
+    return {}
+
+
+# ─── Helpers (for other routers to import) ───────────────────────
 
 async def create_notification(
     user_id: str,
@@ -95,6 +149,7 @@ async def create_notification(
     link: str | None = None,
     related_id: str | None = None,
     category: str | None = None,
+    scope: str | None = None,
 ) -> str | None:
     """
     Create an in-app notification for a user.
@@ -118,10 +173,12 @@ async def create_notification(
             return None
 
     normalized_link = _resolve_notification_link(type, link, related_id, title)
+    resolved_scope = (scope or _infer_scope(type, normalized_link)).lower()
 
     doc = {
         "userId": user_id,
         "type": type,
+        "scope": resolved_scope,
         "title": title,
         "message": message,
         "link": normalized_link,
@@ -139,6 +196,7 @@ async def create_notification(
             "id": str(result.inserted_id),
             "userId": user_id,
             "type": type,
+            "scope": resolved_scope,
             "title": title,
         }, target_user_id=user_id)
     except Exception:
@@ -170,6 +228,7 @@ async def create_bulk_notifications(
     link: str | None = None,
     related_id: str | None = None,
     category: str | None = None,
+    scope: str | None = None,
 ) -> int:
     """
     Create notifications for multiple users at once.
@@ -201,11 +260,13 @@ async def create_bulk_notifications(
         user_ids = allowed_ids
 
     normalized_link = _resolve_notification_link(type, link, related_id, title)
+    resolved_scope = (scope or _infer_scope(type, normalized_link)).lower()
     now = datetime.now(timezone.utc)
     docs = [
         {
             "userId": uid,
             "type": type,
+            "scope": resolved_scope,
             "title": title,
             "message": message,
             "link": normalized_link,
@@ -223,6 +284,7 @@ async def create_bulk_notifications(
         from app.routers.sse import publish
         publish("notification_created", {
             "type": type,
+            "scope": resolved_scope,
             "title": title,
             "count": len(result.inserted_ids),
         })
@@ -247,6 +309,70 @@ async def create_bulk_notifications(
     return len(result.inserted_ids)
 
 
+async def notify_admins_with_permission(
+    permission: str,
+    type: str,
+    title: str,
+    message: str,
+    link: str,
+    related_id: str | None = None,
+    exclude_user_id: str | None = None,
+) -> int:
+    """Send a scoped ``admin`` alert to all active admins & role holders granting ``permission``."""
+    try:
+        from app.core.permissions import DEFAULT_PERMISSIONS, normalize_permission
+
+        db = get_database()
+        canonical_perm = normalize_permission(permission)
+        target_ids: list[str] = []
+
+        # 1. All active global admins
+        async for u in db["users"].find(
+            {"role": "admin", "isActive": {"$ne": False}},
+            {"_id": 1},
+        ):
+            target_ids.append(str(u["_id"]))
+
+        # 2. Active-session role holders whose position grants the permission
+        matching_positions = [
+            pos
+            for pos, perms in DEFAULT_PERMISSIONS.items()
+            if "*" in perms or canonical_perm in perms or permission in perms
+        ]
+        if matching_positions:
+            active_session = await db["sessions"].find_one({"isActive": True}, {"_id": 1})
+            role_query: dict = {
+                "isActive": True,
+                "position": {"$in": matching_positions},
+            }
+            if active_session and active_session.get("_id"):
+                role_query["sessionId"] = str(active_session["_id"])
+            async for r in db["roles"].find(role_query, {"userId": 1}):
+                uid = r.get("userId")
+                if uid:
+                    target_ids.append(str(uid))
+
+        unique_ids = [
+            uid for uid in dict.fromkeys(target_ids)
+            if uid and (not exclude_user_id or uid != str(exclude_user_id))
+        ]
+        if not unique_ids:
+            return 0
+
+        return await create_bulk_notifications(
+            user_ids=unique_ids,
+            type=type,
+            title=title,
+            message=message,
+            link=link,
+            related_id=related_id,
+            scope="admin",
+        )
+    except Exception:
+        logger.warning("notify_admins_with_permission failed for %s (%s)", permission, type, exc_info=True)
+        return 0
+
+
 # ─── Endpoints ───────────────────────────────────────────────────
 
 @router.get("/")
@@ -254,8 +380,9 @@ async def list_notifications(
     current_user: dict = Depends(get_current_user),
     limit: int = Query(30, ge=1, le=100),
     unread_only: bool = Query(False),
+    scope: Optional[str] = Query(None, pattern="^(admin|student|alumni)$"),
 ):
-    """List notifications for the current user (most recent first)."""
+    """List notifications for the current user (most recent first), optionally scoped to a portal."""
     db = get_database()
     user_id = current_user.get("uid") or current_user.get("_id")
 
@@ -266,6 +393,7 @@ async def list_notifications(
     query: dict = {"userId": {"$in": id_variants}}
     if unread_only:
         query["isRead"] = False
+    query.update(_scope_filter(scope))
 
     cursor = db.notifications.find(query).sort("createdAt", -1).limit(limit)
     notifications = []
@@ -321,8 +449,9 @@ async def list_notifications(
 @router.get("/unread-count")
 async def get_unread_count(
     current_user: dict = Depends(get_current_user),
+    scope: Optional[str] = Query(None, pattern="^(admin|student|alumni)$"),
 ):
-    """Get the count of unread notifications."""
+    """Get the count of unread notifications (optionally scoped to a portal)."""
     db = get_database()
     user_id = current_user.get("uid") or current_user.get("_id")
 
@@ -330,7 +459,9 @@ async def get_unread_count(
     id_variants: list = [user_id]
     if ObjectId.is_valid(str(user_id)):
         id_variants.append(ObjectId(str(user_id)))
-    count = await db.notifications.count_documents({"userId": {"$in": id_variants}, "isRead": False})
+    query: dict = {"userId": {"$in": id_variants}, "isRead": False}
+    query.update(_scope_filter(scope))
+    count = await db.notifications.count_documents(query)
     return {"count": count}
 
 
@@ -362,8 +493,9 @@ async def mark_as_read(
 @router.post("/mark-all-read")
 async def mark_all_read(
     current_user: dict = Depends(get_current_user),
+    scope: Optional[str] = Query(None, pattern="^(admin|student|alumni)$"),
 ):
-    """Mark all notifications as read for the current user."""
+    """Mark all notifications as read for the current user (optionally limited to a portal scope)."""
     db = get_database()
     user_id = current_user.get("uid") or current_user.get("_id")
 
@@ -371,8 +503,10 @@ async def mark_all_read(
     id_variants: list = [user_id]
     if ObjectId.is_valid(str(user_id)):
         id_variants.append(ObjectId(str(user_id)))
+    query: dict = {"userId": {"$in": id_variants}, "isRead": False}
+    query.update(_scope_filter(scope))
     result = await db.notifications.update_many(
-        {"userId": {"$in": id_variants}, "isRead": False},
+        query,
         {"$set": {"isRead": True}},
     )
     return {"message": f"Marked {result.modified_count} notifications as read"}

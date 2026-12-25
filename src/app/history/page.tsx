@@ -1,223 +1,360 @@
+"use client";
+
+import React, { useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import Header from "@/components/layout/Header";
-import Footer from "@/components/layout/Footer";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  ChevronEyebrow,
+  FilmGrainOverlay,
+  LinedGrid,
+  NeidenCursor,
+  OdometerNumber,
+  ProgressiveBottomBlur,
+  RollingText,
+  ScrollEdgeProgressAndTopBtn,
+  SmoothScrollController,
+  StaggerReveal,
+} from "@/components/landing/MotionPrimitives";
+import { LandingHeader } from "@/components/landing/LandingHeader";
+import { LandingFooter } from "@/components/landing/LandingFooter";
+import { LetsTalkSection } from "@/components/landing/SharedSections";
+import { getSignalByIndex, PUBLIC_SIGNALS, type PublicSignalKey } from "@/lib/publicPalette";
+import "@/styles/neiden.css";
+
+const PRINCIPLE_SIGNALS: PublicSignalKey[] = ["lime", "teal", "lavender"];
+
+const HERITAGE_MILESTONES = [
+  {
+    year: "2018",
+    title: "Where It Started",
+    img: "/images/landing/study-group.jpg",
+    description:
+      "IESA started with UI Industrial & Production Engineering students coming together to share notes and build a real community.",
+  },
+  {
+    year: "2019",
+    title: "First Engineering Summit",
+    img: "/images/landing/lecture-seminar.jpg",
+    description:
+      "Hosted our very first open day bringing UI lecturers, industry guests, and undergraduates into one conversation.",
+  },
+  {
+    year: "2020",
+    title: "Open Study Drive",
+    img: "/images/landing/workshop-session.jpg",
+    description:
+      "Moved peer tutorials online and organized past questions cleanly for every level from 100L to 500L.",
+  },
+  {
+    year: "2021–22",
+    title: "Plant Tours & First Website",
+    img: "/images/landing/robotics-hardware.jpg",
+    description:
+      "Took students on more factory visits across Southwest Nigeria alongside our first online chapter hub.",
+  },
+  {
+    year: "2023–24",
+    title: "IEPOD & TIMP Mentoring",
+    img: "/images/landing/team-mentor.jpg",
+    description:
+      "Reached 500+ students supported across levels while pairing newer students with 200L–500L peer mentors through TIMP.",
+  },
+  {
+    year: "2025–26",
+    title: "One Modern Student Portal",
+    img: "/images/landing/innovation-team.jpg",
+    description:
+      "Instant QR receipts, live class timetables, IESA Press stories, and study tools built by students for students.",
+  },
+];
+
+const HERITAGE_PILLARS = [
+  {
+    num: "01.",
+    title: "Shared Learning",
+    desc: "Clean 100L–500L past questions, tutorial groups, and exam prep open to every UI IPE student.",
+  },
+  {
+    num: "02.",
+    title: "Plant Tours",
+    desc: "Factory visits, IEPOD competitions, and honest career talks with engineers working across Nigeria.",
+  },
+  {
+    num: "03.",
+    title: "Trust & Continuity",
+    desc: "Clear dues receipts, open chapter updates, and smooth handovers from one student council to the next.",
+  },
+];
 
 export default function HistoryPage() {
-  const timeline = [
-    {
-      year: "2018",
-      title: "Foundation",
-      description:
-        "IESA was founded by a group of passionate industrial engineering students with a vision to create a supportive community for academic and professional growth.",
-      color: "bg-lime",
-    },
-    {
-      year: "2019",
-      title: "First Annual Summit",
-      description:
-        "Organized the inaugural IESA summit, connecting students, faculty, and industry experts around process improvement and systems design.",
-      color: "bg-lavender",
-    },
-    {
-      year: "2020",
-      title: "Digital Transformation",
-      description:
-        "Adapted to virtual operations, launching online tutorials, method-focused webinars, and a digital resource base for IPE courses.",
-      color: "bg-teal",
-    },
-    {
-      year: "2021",
-      title: "Industry Partnerships",
-      description:
-        "Expanded partnerships with manufacturing and consulting organizations for internships, mentoring, and real operations exposure.",
-      color: "bg-coral",
-    },
-    {
-      year: "2022",
-      title: "Platform Launch",
-      description:
-        "Launched the IESA digital platform, providing members with access to resources, event management, and community features.",
-      color: "bg-sunny",
-    },
-    {
-      year: "2023",
-      title: "Regional Recognition",
-      description:
-        "Received recognition as one of the most active engineering student associations in the region, with membership exceeding 400 students.",
-      color: "bg-lavender",
-    },
-    {
-      year: "2024",
-      title: "500+ Members",
-      description:
-        "Reached a milestone of over 500 active members, expanded community outreach programs, and launched the IESA mentorship initiative.",
-      color: "bg-lime",
-    },
-  ];
+  const [activeIdx, setActiveIdx] = useState(0);
+  const itemRefs = useRef<(HTMLDivElement | null)[]>([]);
+
+  useEffect(() => {
+    const io = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            const idx = Number((entry.target as HTMLElement).dataset.histIdx);
+            if (!Number.isNaN(idx)) setActiveIdx(idx);
+          }
+        });
+      },
+      { threshold: 0.45, rootMargin: "-15% 0px -25% 0px" },
+    );
+    itemRefs.current.forEach((el) => el && io.observe(el));
+    return () => io.disconnect();
+  }, []);
+
+  const lineFill =
+    ((activeIdx + 1) / Math.max(1, HERITAGE_MILESTONES.length)) * 100;
 
   return (
-    <div className="min-h-screen bg-ghost text-navy overflow-x-hidden">
-      {/* SHARED HEADER */}
-      <Header />
+    <div className="nd-root nd-font-sans relative min-h-screen bg-[#111111] text-white selection:bg-[#F02B42] selection:text-white overflow-x-clip">
+      <SmoothScrollController />
+      <NeidenCursor />
+      <ProgressiveBottomBlur />
+      <ScrollEdgeProgressAndTopBtn />
+      <LandingHeader />
 
-      {/* Diamond Sparkle Decorators */}
-      <svg className="fixed top-20 right-[7%] w-5 h-5 text-coral/15 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg>
-      <svg className="fixed top-[40%] left-[4%] w-6 h-6 text-navy/8 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg>
-      <svg className="fixed bottom-[30%] right-[5%] w-4 h-4 text-sunny/18 pointer-events-none z-0" aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" /></svg>
+      <main id="main-content" className="relative">
+        {/* 1. Light Architectural Heritage Hero */}
+        <section className="relative bg-white text-black pt-24 sm:pt-36 lg:pt-44 overflow-hidden">
+          <LinedGrid />
 
-      <main id="main-content" className="pt-14 sm:pt-16">
-      {/* ============================================
-          HERO SECTION
-          ============================================ */}
-      <section className="pt-16 sm:pt-20 pb-16 sm:pb-20 relative overflow-hidden md:min-h-[calc(100vh-5rem)] flex flex-col justify-center">
-        {/* Background image */}
-        <div className="absolute inset-0 z-0">
-          <Image
-            src="https://images.unsplash.com/photo-1481627834876-b7833e8f5570?q=80&w=1920"
-            alt=""
-            fill
-            priority
-            sizes="100vw"
-            className="object-cover"
-            aria-hidden="true"
-          />
-          <div className="absolute inset-0 bg-linear-to-r from-navy/92 via-navy/78 to-navy/45" />
-          <div className="absolute inset-0 bg-linear-to-t from-navy/60 to-transparent" />
-        </div>
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 lg:gap-0 pb-14 sm:pb-24">
+              <div className="hidden lg:flex flex-col justify-end pb-1 pr-6">
+                <p className="nd-label text-black/45">FOUNDED 2018</p>
+                <p className="text-xs text-black/55 mt-1">
+                  Faculty of Technology · UI Ibadan
+                </p>
+              </div>
 
-        <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Hero Content */}
-          <div className="max-w-4xl space-y-6">
-            <h1 className="font-display font-black text-5xl sm:text-7xl text-snow leading-none">
-              A Legacy of
-              <br />
-              Excellence
-              <span className="inline-block bg-lavender text-navy border-[2px] border-navy px-4 sm:px-6 py-2 rotate-[2deg] shadow-[3px_3px_0_0_#000] ml-3 text-4xl sm:text-6xl align-middle">Since 2018</span>
-            </h1>
-            <p className="text-body font-medium text-base sm:text-lg text-snow/70 max-w-2xl leading-relaxed">
-              From humble beginnings to becoming one of the most vibrant student
-              associations at the University of Ibadan, our journey has been
-              defined by process-thinking, continuous improvement, and community.
-            </p>
+              <div className="lg:col-span-2">
+                <ChevronEyebrow tag="HERITAGE" sub="EST. 2018" />
+                <TextReveal
+                  as="h1"
+                  text="Since 2018."
+                  revealColor="#8E74D1"
+                  revealColor2="#111111"
+                  beforeColor="rgba(17,17,17,0.14)"
+                  afterColor="#111111"
+                  className="nd-display-lg text-black mt-5 mb-5"
+                />
+                <p className="text-sm sm:text-base text-black/55 max-w-lg leading-relaxed">
+                  From a small student study circle in IPE to a connected online
+                  chapter, here is how our UI community grew over eight years.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 border-t border-black/[0.08]">
+              <div className="relative bg-[#F4F1FA] px-5 sm:px-6 py-5 flex items-center justify-between">
+                <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#8E74D1]" />
+                <span className="nd-label text-[#4B3682]">ESTABLISHED</span>
+                <span className="text-xl font-semibold tracking-[-0.03em] text-black">
+                  <OdometerNumber value="2018" />
+                </span>
+              </div>
+              <div className="relative border-t sm:border-t-0 sm:border-l border-black/[0.08] px-5 sm:px-6 py-5 flex items-center justify-between">
+                <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#E0B434]" />
+                <span className="nd-label text-black/55">CHAPTER YEARS</span>
+                <span className="text-xl font-semibold tracking-[-0.03em] text-black">
+                  <OdometerNumber value="8+" />
+                </span>
+              </div>
+              <div className="relative border-t sm:border-t-0 sm:border-l border-black/[0.08] px-5 sm:px-6 py-5 flex items-center justify-between">
+                <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#84CC3D]" />
+                <span className="nd-label text-black/55">STUDENTS SERVED</span>
+                <span className="text-xl font-semibold tracking-[-0.03em] text-black">
+                  <OdometerNumber value="500+" />
+                </span>
+              </div>
+            </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ============================================
-          TIMELINE SECTION
-          ============================================ */}
-      <section className="py-16 sm:py-24 bg-snow">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Section Header */}
-          <div className="text-center mb-12 sm:mb-16">
-            <h2 className="font-display font-black text-3xl sm:text-5xl text-navy">
-              Our Journey
-            </h2>
-          </div>
+        {/* 2. Dark Scroll-Tracked Chronicled Timeline with Crimson Hairline */}
+        <section className="relative bg-[#111111] text-white py-20 sm:py-28 border-t border-white/[0.08] overflow-x-clip">
+          <FilmGrainOverlay opacity={0.54} />
+          <LinedGrid dark />
 
-          {/* Timeline */}
-          <div className="relative max-w-4xl mx-auto">
-            {/* Vertical Line */}
-            <div className="absolute left-6 md:left-1/2 top-0 bottom-0 w-[4px] bg-navy/15 transform md:-translate-x-[2px] rounded-full" />
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-12 lg:gap-0 items-start">
+              {/* Col 1: Sticky Intro */}
+              <div className="lg:pr-8 lg:sticky lg:top-24">
+                <ChevronEyebrow tag="TIMELINE" sub="2018–2026" dark />
+                <TextReveal
+                  as="h2"
+                  text="Chapter Chronicle"
+                  revealColor="#F02B42"
+                  revealColor2="#FFFFFF"
+                  beforeColor="rgba(255,255,255,0.14)"
+                  afterColor="#FFFFFF"
+                  className="nd-display-lg text-white mt-5 mb-4"
+                />
+                <p className="text-sm text-white/55 max-w-xs leading-relaxed">
+                  Eight academic sessions of steady growth at the University of
+                  Ibadan.
+                </p>
 
-            {/* Timeline Items */}
-            <div className="space-y-10 sm:space-y-14">
-              {timeline.map((item, i) => (
+                <div className="mt-8 pt-6 border-t border-white/[0.08]">
+                  <Link
+                    href="/about"
+                    data-cursor="button"
+                    className="nd-tactile nd-tactile-lavender nd-roll-trigger group inline-flex items-center gap-4 px-6 py-3.5"
+                  >
+                    <RollingText text="ABOUT IESA" className="nd-label" />
+                    <span aria-hidden="true">→</span>
+                  </Link>
+                </div>
+              </div>
+
+              {/* Col 2: Sticky Active Visual Frame with Architectural Perspective Depth */}
+              <div className="lg:px-4 lg:sticky lg:top-24 pb-2">
+                <div className={`nd-depth ${getSignalByIndex(activeIdx).depthCls} relative aspect-[4/3] w-full bg-black`}>
+                  <div className="relative h-full w-full overflow-hidden">
+                  {HERITAGE_MILESTONES.map((item, idx) => (
+                    <Image
+                      key={item.year}
+                      unoptimized
+                      src={item.img}
+                      alt={item.title}
+                      fill
+                      sizes="440px"
+                      className={`object-cover transition-opacity duration-700 ${
+                        activeIdx === idx ? "opacity-90" : "opacity-0"
+                      }`}
+                    />
+                  ))}
+                  <div
+                    className={`absolute bottom-4 left-4 px-3 py-1 ${
+                      getSignalByIndex(activeIdx).badgeCls
+                    }`}
+                  >
+                    <span className="nd-label">
+                      {HERITAGE_MILESTONES[activeIdx]?.year}
+                    </span>
+                  </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Col 3: Multi-Signal Progress Hairline + Scrollable Milestones */}
+              <div className="relative pl-6 sm:pl-8">
                 <div
-                  key={i}
-                  className={`relative flex flex-col md:flex-row gap-6 ${
-                    i % 2 === 0 ? "md:flex-row-reverse" : ""
-                  }`}
+                  aria-hidden="true"
+                  className="absolute left-0 top-2 bottom-2 w-px bg-white/10"
                 >
-                  {/* Content */}
-                  <div className="md:w-1/2 pl-16 md:pl-0">
-                    <div className={i % 2 === 0 ? "md:pl-10 md:text-left" : "md:pr-10 md:text-right"}>
-                      <div className={`bg-snow border-[2px] border-navy rounded-3xl p-6 press-4 press-black transition-all`}>
-                        <div className={`inline-block ${item.color} border-[2px] border-navy rounded-full px-3 py-0.5 mb-3`}>
-                          <span className="font-display font-black text-sm text-navy">{item.year}</span>
+                  <div
+                    className="w-[2px] -ml-[0.5px] transition-all duration-500 ease-out"
+                    style={{
+                      height: `${lineFill}%`,
+                      background:
+                        "linear-gradient(to bottom, #8E74D1, #3EA898, #84CC3D, #F02B42)",
+                    }}
+                  />
+                </div>
+
+                <div className="space-y-12">
+                  {HERITAGE_MILESTONES.map((item, idx) => {
+                    const isActive = activeIdx === idx;
+                    const eraSignal = getSignalByIndex(idx);
+                    return (
+                      <div
+                        key={item.year}
+                        ref={(el) => {
+                          itemRefs.current[idx] = el;
+                        }}
+                        data-hist-idx={idx}
+                        onClick={() => setActiveIdx(idx)}
+                        className="cursor-pointer transition-opacity duration-500"
+                        style={{ opacity: isActive ? 1 : 0.45 }}
+                      >
+                        <div className="flex items-center gap-3 mb-2">
+                          <span
+                            className={`h-2 w-2 rounded-full transition-colors duration-300 ${
+                              isActive ? eraSignal.barCls : "bg-white/30"
+                            }`}
+                          />
+                          <span
+                            className={`nd-label ${
+                              isActive ? eraSignal.textDarkCls : "text-white/55"
+                            }`}
+                          >
+                            {item.year}
+                          </span>
                         </div>
-                        <h3 className="font-display font-black text-xl text-navy mb-2">{item.title}</h3>
-                        <p className="text-body font-normal text-sm text-navy/60 leading-relaxed">
+                        <h3 className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-white">
+                          {item.title}
+                        </h3>
+                        <p className="mt-2 text-xs sm:text-sm text-white/60 leading-relaxed">
                           {item.description}
                         </p>
                       </div>
-                    </div>
-                  </div>
-
-                  {/* Empty space for alternating layout */}
-                  <div className="hidden md:block md:w-1/2" />
-
-                  {/* Dot */}
-                  <div className={`absolute left-6 md:left-1/2 top-8 w-5 h-5 ${item.color} border-[2px] border-navy rounded-full transform -translate-x-1/2 shadow-[2px_2px_0_0_#000]`} />
+                    );
+                  })}
                 </div>
-              ))}
+              </div>
             </div>
           </div>
-        </div>
-      </section>
+        </section>
 
-      {/* ============================================
-          MILESTONES SECTION
-          ============================================ */}
-      <section className="py-16 sm:py-20 bg-ghost">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          {/* Section Header */}
-          <div className="text-center mb-10 sm:mb-14">
-            <h2 className="font-display font-black text-3xl sm:text-5xl text-navy">
-              Key <span className="bg-snow border-[2px] border-navy px-4 sm:px-6 py-2 inline-block rotate-[-2deg] shadow-[3px_3px_0_0_#000]">Milestones</span>
-            </h2>
+        {/* 3. White Core Commitments Grid */}
+        <section className="relative bg-[#F5F5F5] text-black py-20 sm:py-28 border-t border-black/[0.08] overflow-hidden">
+          <LinedGrid />
+
+          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
+            <div className="pb-10">
+              <ChevronEyebrow tag="PRINCIPLES" sub="UI · IPE" />
+              <TextReveal
+                as="h2"
+                text="Built to Last."
+                revealColor="#F02B42"
+                revealColor2="#111111"
+                beforeColor="rgba(17,17,17,0.14)"
+                afterColor="#111111"
+                className="nd-display-lg text-black mt-5"
+              />
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {HERITAGE_PILLARS.map((pillar, idx) => {
+                const pSig =
+                  PUBLIC_SIGNALS[PRINCIPLE_SIGNALS[idx % PRINCIPLE_SIGNALS.length]];
+                return (
+                <StaggerReveal
+                  key={pillar.num}
+                  index={idx}
+                  stepMs={80}
+                  className="pb-1.5"
+                >
+                  <div className="nd-depth-sm relative bg-white p-8 sm:p-10 h-full">
+                    <span
+                      className={`inline-block px-2 py-0.5 nd-label ${pSig.badgeCls}`}
+                    >
+                      {pillar.num}
+                    </span>
+                    <h3 className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-black mt-4 mb-3">
+                      {pillar.title}
+                    </h3>
+                    <p className="text-xs sm:text-sm text-black/60 leading-relaxed">
+                      {pillar.desc}
+                    </p>
+                  </div>
+                </StaggerReveal>
+                );
+              })}
+            </div>
           </div>
+        </section>
 
-          {/* Stats Grid */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-5 sm:gap-6">
-            {[
-              { number: "7+", label: "Years of Impact", bg: "bg-snow" },
-              { number: "500+", label: "Active Members", bg: "bg-sunny" },
-              { number: "50+", label: "Events Hosted", bg: "bg-lavender" },
-              { number: "20+", label: "Industry Partners", bg: "bg-teal" },
-            ].map((stat, i) => (
-              <div key={i} className={`${stat.bg} border-[2px] border-navy rounded-3xl p-6 sm:p-8 text-center shadow-[3px_3px_0_0_#000]`}>
-                <span className="font-display font-black text-4xl sm:text-5xl text-navy block mb-2">
-                  {stat.number}
-                </span>
-                <p className="text-body font-bold text-xs text-navy/60 uppercase tracking-wider">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ============================================
-          CTA SECTION
-          ============================================ */}
-      <section className="py-16 sm:py-24 bg-lavender">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-          <div className="inline-block bg-navy border-[3px] border-lime rounded-full px-4 py-1.5 mb-6">
-            <span className="font-display text-xs font-black text-snow uppercase tracking-widest">✦ Be Part of History ✦</span>
-          </div>
-
-          <h2 className="font-display font-black text-4xl sm:text-6xl text-navy mb-6 leading-none">
-            Write the Next
-            <br />
-            Chapter With Us
-          </h2>
-          <p className="text-body font-medium text-base sm:text-lg text-navy/80 max-w-md mx-auto mb-8 sm:mb-10">
-            Join IESA and become part of our continuing story of excellence
-            and impact.
-          </p>
-          <Link
-            href="/register"
-            className="font-display font-black inline-block bg-lavender border-[2px] border-navy rounded-full px-10 py-4 text-base text-navy uppercase tracking-wide press-4 press-black transition-all"
-          >
-            Join IESA →
-          </Link>
-        </div>
-      </section>
+        <LetsTalkSection eyebrowTag="ARCHIVE & JOIN" eyebrowSub="DEPT. DESK" accentHex="#8E74D1" accentVariant="lavender" />
       </main>
 
-      {/* SHARED FOOTER */}
-      <Footer />
+      <LandingFooter />
     </div>
   );
 }

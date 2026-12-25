@@ -2,42 +2,81 @@
 
 import { useState, useEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { ArrowLeft, ArrowRight, CheckCircle2, HelpCircle, Lightbulb, X } from "lucide-react";
+import { useScrollLock } from "@/hooks/useScrollLock";
+import { useAuth } from "@/context/AuthContext";
 import { ALL_PAGE_HELP } from "./PageHelpContent";
 
-/* ─── Step icon SVGs (stroke-based, 24×24 viewBox) ──── */
+/* ─── Step icon SVGs (stroke-based, 24×24 viewBox) ─────────── */
 const STEP_ICONS: Record<string, ReactNode> = {
-  gear: <><circle cx="12" cy="12" r="3" /><path d="M12 1v3m0 16v3m11-11h-3M4 12H1m17.36-7.36l-2.12 2.12M6.76 17.24l-2.12 2.12m0-14.72l2.12 2.12m10.48 10.48l2.12 2.12" /></>,
+  gear: (
+    <>
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 1v3m0 16v3m11-11h-3M4 12H1m17.36-7.36l-2.12 2.12M6.76 17.24l-2.12 2.12m0-14.72l2.12 2.12m10.48 10.48l2.12 2.12" />
+    </>
+  ),
   pencil: <path d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />,
   chart: <path d="M3 20h18M5 20V10m4 10V4m4 16v-8m4 8V8" />,
-  target: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" /><circle cx="12" cy="12" r="1" /></>,
+  target: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="5" />
+      <circle cx="12" cy="12" r="1" />
+    </>
+  ),
   save: <path d="M19 14v4a2 2 0 01-2 2H7a2 2 0 01-2-2v-4m7-8v12m0-12L8 10m4-4l4 4" />,
-  clock: <><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 3" /></>,
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 7v5l3 3" />
+    </>
+  ),
   play: <path d="M6.5 4.5v15l12-7.5z" />,
   pause: <path d="M10 5v14M14 5v14" />,
   trending: <path d="M3 17l6-6 4 4 8-8m0 0h-6m6 0v6" />,
   plus: <path d="M12 5v14M5 12h14" />,
   check: <path d="M5 13l4 4L19 7" />,
   fire: <path d="M17.66 11.2C17.43 10.9 14 7 12 5c-2 2-5.43 5.9-5.66 6.2C5.14 12.7 4 14.4 4 16.5 4 20.08 7.58 23 12 23s8-2.92 8-6.5c0-2.1-1.14-3.8-2.34-5.3z" />,
-  calendar: <><rect x="3" y="4" width="18" height="18" rx="2" /><path d="M16 2v4M8 2v4M3 10h18" /></>,
-  search: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-4.35-4.35" /></>,
+  calendar: (
+    <>
+      <rect x="3" y="4" width="18" height="18" rx="0" />
+      <path d="M16 2v4M8 2v4M3 10h18" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="M21 21l-4.35-4.35" />
+    </>
+  ),
   users: <path d="M17 20c0-2.76-2.24-4-5-4s-5 1.24-5 4m5-7a3 3 0 100-6 3 3 0 000 6zm7.5 7c0-1.38-1.12-2.5-2.5-2.5m0-4a2 2 0 100-4M2 20c0-1.38 1.12-2.5 2.5-2.5m0-4a2 2 0 110-4" />,
-  pin: <><path d="M12 21c-4-4-7-7.5-7-11a7 7 0 0114 0c0 3.5-3 7-7 11z" /><circle cx="12" cy="10" r="2.5" /></>,
+  pin: (
+    <>
+      <path d="M12 21c-4-4-7-7.5-7-11a7 7 0 0114 0c0 3.5-3 7-7 11z" />
+      <circle cx="12" cy="10" r="2.5" />
+    </>
+  ),
   list: <path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />,
   book: <path d="M12 6.5a8.5 8.5 0 00-6-2.5C4.5 4 3 4.5 3 4.5v14s1.5-.5 3-.5a8.5 8.5 0 016 2.5m0-14.5a8.5 8.5 0 016-2.5c1.5 0 3 .5 3 .5v14s-1.5-.5-3-.5a8.5 8.5 0 00-6 2.5m0-14.5v14.5" />,
   sparkle: <path d="M12 3l1.5 5.5L19 10l-5.5 1.5L12 17l-1.5-5.5L5 10l5.5-1.5z" />,
   heart: <path d="M12 21s-9-5.5-9-12a5.5 5.5 0 0110-3 5.5 5.5 0 0110 3c0 6.5-9 12-9 12z" />,
   filter: <path d="M3 4h18l-7 8v5l-4 2V12z" />,
   cube: <path d="M21 16V8l-9-5-9 5v8l9 5zm-9-3l8.7-5M3.3 8L12 13m0 0v9.5" />,
-  bulb: <><path d="M12 2a7 7 0 00-4 12.7V17a1 1 0 001 1h6a1 1 0 001-1v-2.3A7 7 0 0012 2z" /><path d="M9 21h6" /></>,
+  bulb: (
+    <>
+      <path d="M12 2a7 7 0 00-4 12.7V17a1 1 0 001 1h6a1 1 0 001-1v-2.3A7 7 0 0012 2z" />
+      <path d="M9 21h6" />
+    </>
+  ),
   star: <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01z" />,
 };
 
-/* ─── Help content definitions per tool ──────────────── */
+/* ─── Help content definitions ──────────────────────────────── */
 export interface ToolHelpContent {
   toolId: string;
   title: string;
   subtitle: string;
-  accentColor: string; // bg color class
+  accentColor: string;
   steps: { icon: string; title: string; desc: string }[];
   tips?: string[];
 }
@@ -122,7 +161,7 @@ export const TOOL_HELP: Record<string, ToolHelpContent> = {
       { icon: "check", title: "Track Progress", desc: "Check off milestones as you complete them" },
     ],
     tips: [
-      "Use milestones to break large goals into actionable steps",
+      "Use milestones to break large goals into clear steps",
       "Review and update goals regularly — priorities change!",
     ],
   },
@@ -193,27 +232,35 @@ export const TOOL_HELP: Record<string, ToolHelpContent> = {
       "Keep cards simple — one concept per card works best",
     ],
   },
-  /* Merge all page-level help content */
   ...ALL_PAGE_HELP,
 };
 
-/* ─── Help trigger button ─────────────────────────────── */
+function resolveAccentHex(accentClass: string): string {
+  const lower = accentClass.toLowerCase();
+  if (lower.includes("coral") || lower.includes("crimson")) return "#F02B42";
+  if (lower.includes("teal")) return "#3EA898";
+  if (lower.includes("lavender")) return "#8E74D1";
+  if (lower.includes("sunny") || lower.includes("amber") || lower.includes("yellow")) return "#E0B434";
+  if (lower.includes("lime")) return "#84CC3D";
+  return "#F02B42";
+}
+
+/* ─── Help trigger button ───────────────────────────────────── */
 export function HelpButton({ onClick }: { onClick: () => void }) {
   return (
     <button
+      type="button"
       onClick={onClick}
-      className="w-9 h-9 rounded-xl bg-snow border-[3px] border-navy/20 flex items-center justify-center text-slate hover:text-navy hover:border-navy hover:bg-ghost transition-all"
-      aria-label="How to use this tool"
-      title="How to use"
+      className="h-9 w-9 border border-white/15 bg-white/[0.04] inline-flex items-center justify-center text-white/70 hover:text-white hover:border-white transition-colors cursor-pointer"
+      aria-label="Open guide"
+      title="Guide"
     >
-      <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-        <path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm11.378-3.917c-.89-.777-2.366-.777-3.255 0a.75.75 0 01-.988-1.129c1.454-1.272 3.776-1.272 5.23 0 1.513 1.324 1.513 3.518 0 4.842a3.75 3.75 0 01-.837.552c-.676.37-1.028.768-1.028 1.152a.75.75 0 01-1.5 0c0-1.064.852-1.808 1.41-2.113.248-.135.51-.318.674-.49.486-.425.486-1.39 0-1.814zM12 17.25a.75.75 0 100 1.5.75.75 0 000-1.5z" clipRule="evenodd" />
-      </svg>
+      <HelpCircle className="h-4 w-4" />
     </button>
   );
 }
 
-/* ─── Help modal component ────────────────────────────── */
+/* ─── Help modal component (sharp 0px obsidian) ─────────────── */
 interface ToolHelpModalProps {
   toolId: string;
   isOpen: boolean;
@@ -222,102 +269,153 @@ interface ToolHelpModalProps {
 
 export function ToolHelpModal({ toolId, isOpen, onClose }: ToolHelpModalProps) {
   const content = TOOL_HELP[toolId];
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const sessionKey = `${toolId}:${isOpen}`;
+  const [stepState, setStepState] = useState<{ key: string; index: number }>({
+    key: sessionKey,
+    index: 0,
+  });
+
+  const currentStepIndex = stepState.key === sessionKey ? stepState.index : 0;
+  const setCurrentStepIndex = (next: number | ((prev: number) => number)) => {
+    setStepState((prev) => {
+      const base = prev.key === sessionKey ? prev.index : 0;
+      const index = typeof next === "function" ? next(base) : next;
+      return { key: sessionKey, index };
+    });
+  };
+
+  const hasTips = Boolean(content?.tips && content.tips.length > 0);
+  const totalSteps = content ? content.steps.length + (hasTips ? 1 : 0) : 0;
+  const isTipsStep = content ? currentStepIndex === content.steps.length : false;
+
+  useScrollLock(Boolean(content && isOpen));
 
   useEffect(() => {
-    if (isOpen) {
-      setCurrentStepIndex(0);
-    }
-  }, [isOpen]);
+    if (!isOpen || !content) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+      else if (e.key === "ArrowRight") {
+        setStepState((prev) => {
+          const base = prev.key === sessionKey ? prev.index : 0;
+          return { key: sessionKey, index: base < totalSteps - 1 ? base + 1 : base };
+        });
+      } else if (e.key === "ArrowLeft") {
+        setStepState((prev) => {
+          const base = prev.key === sessionKey ? prev.index : 0;
+          return { key: sessionKey, index: base > 0 ? base - 1 : base };
+        });
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [isOpen, content, onClose, totalSteps, sessionKey]);
 
-  if (!content || !isOpen) return null;
+  if (!content || !isOpen || typeof document === "undefined") return null;
 
-  const hasTips = content.tips && content.tips.length > 0;
-  const totalSteps = content.steps.length + (hasTips ? 1 : 0);
-  const isTipsStep = currentStepIndex === content.steps.length;
+  const accent = resolveAccentHex(content.accentColor);
+  const activeStep = !isTipsStep ? content.steps[currentStepIndex] : null;
 
   const handleNext = () => {
-    if (currentStepIndex < totalSteps - 1) {
-      setCurrentStepIndex((prev) => prev + 1);
-    } else {
-      onClose();
-    }
+    if (currentStepIndex < totalSteps - 1) setCurrentStepIndex((prev) => prev + 1);
+    else onClose();
   };
 
   const handlePrev = () => {
-    if (currentStepIndex > 0) {
-      setCurrentStepIndex((prev) => prev - 1);
-    }
+    if (currentStepIndex > 0) setCurrentStepIndex((prev) => prev - 1);
   };
 
-  const modalContent = (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center px-4 pt-4 pb-20 md:p-6"
-      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+      className="fixed inset-0 z-[90] flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
       role="presentation"
     >
-      <div className="absolute inset-0 bg-navy/60 backdrop-blur-sm animate-fade-in" />
       <div
         role="dialog"
         aria-modal="true"
-        className="relative w-full max-w-md bg-snow border-[3px] border-navy rounded-3xl shadow-[3px_3px_0_0_#000] overflow-hidden flex flex-col animate-scale-in"
+        aria-label={`${content.title} guide`}
+        data-lenis-prevent
+        className="relative w-full max-w-lg bg-[#141418] text-white border border-white/15 shadow-[0_32px_90px_rgba(0,0,0,0.85)] overflow-hidden flex flex-col"
+        style={{ borderTopWidth: 2, borderTopColor: accent }}
       >
         {/* Header */}
-        <div className={`${content.accentColor} p-6 pb-5 border-b-[3px] border-navy`}>
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-navy/40 mb-1">
-                How to Use
-              </div>
-              <h2 className="font-display font-black text-xl text-navy">{content.title}</h2>
-              <p className="text-body font-normal text-sm text-navy/60 mt-1">{content.subtitle}</p>
-            </div>
-            <button
-              onClick={onClose}
-              className="w-8 h-8 rounded-lg bg-snow/60 flex items-center justify-center text-navy/50 hover:text-navy hover:bg-snow transition-all shrink-0 mt-0.5"
-              aria-label="Close help"
+        <div className="px-6 py-5 border-b border-dashed border-white/15 bg-[#101014] flex items-start justify-between gap-4">
+          <div className="min-w-0">
+            <div
+              className="font-mono text-[9.5px] font-bold uppercase tracking-[0.18em] mb-1"
+              style={{ color: accent }}
             >
-              <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                <path fillRule="evenodd" d="M5.47 5.47a.75.75 0 011.06 0L12 10.94l5.47-5.47a.75.75 0 111.06 1.06L13.06 12l5.47 5.47a.75.75 0 11-1.06 1.06L12 13.06l-5.47 5.47a.75.75 0 01-1.06-1.06L10.94 12 5.47 6.53a.75.75 0 010-1.06z" clipRule="evenodd" />
-              </svg>
-            </button>
+              {isTipsStep
+                ? "GUIDE · PRO TIPS"
+                : `GUIDE · STEP ${currentStepIndex + 1} OF ${content.steps.length}`}
+            </div>
+            <h2 className="font-display !font-medium text-xl tracking-[-0.02em] text-white truncate">
+              {content.title}
+            </h2>
+            <p className="text-xs text-white/55 mt-1">{content.subtitle}</p>
           </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close guide"
+            className="h-8 w-8 shrink-0 border border-white/15 bg-white/[0.04] inline-flex items-center justify-center text-white/70 hover:border-[#F02B42] hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="h-4 w-4" />
+          </button>
         </div>
 
-        {/* Carousel Content */}
-        <div className="p-6 h-[220px] flex flex-col justify-center bg-snow">
-          {!isTipsStep ? (
-            <div className="flex flex-col items-center text-center animate-fade-in" key={`step-${currentStepIndex}`}>
-              <div className="w-16 h-16 rounded-2xl bg-ghost border-[3px] border-navy/10 flex items-center justify-center mb-5">
-                <svg className="w-8 h-8 text-navy/70" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  {STEP_ICONS[content.steps[currentStepIndex].icon] ?? <circle cx="12" cy="12" r="4" />}
+        {/* Content Pane */}
+        <div className="px-6 py-7 min-h-[220px] max-h-[55vh] overflow-y-auto minimal-scroll flex flex-col justify-center">
+          {activeStep ? (
+            <div
+              key={`step-${currentStepIndex}`}
+              className="flex flex-col items-center text-center gap-4"
+            >
+              <div
+                className="h-14 w-14 border bg-white/[0.04] flex items-center justify-center"
+                style={{ borderColor: `${accent}66`, color: accent }}
+              >
+                <svg
+                  className="h-6 w-6"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={1.6}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  {STEP_ICONS[activeStep.icon] ?? <circle cx="12" cy="12" r="4" />}
                 </svg>
               </div>
-              <div className="text-[10px] font-bold uppercase tracking-[0.1em] text-navy/30 mb-2">
-                Step {currentStepIndex + 1} of {content.steps.length}
+              <div className="space-y-1.5 max-w-sm">
+                <h3 className="font-display !font-medium text-lg text-white">
+                  {activeStep.title}
+                </h3>
+                <p className="text-sm text-white/65 leading-relaxed">
+                  {activeStep.desc}
+                </p>
               </div>
-              <h4 className="font-display font-black text-lg text-navy mb-2">
-                {content.steps[currentStepIndex].title}
-              </h4>
-              <p className="text-sm text-navy/60 leading-relaxed max-w-sm">
-                {content.steps[currentStepIndex].desc}
-              </p>
             </div>
           ) : (
-            <div className="flex flex-col h-full animate-fade-in" key="tips">
-              <div className="text-[10px] font-bold uppercase tracking-[0.12em] text-navy/40 mb-4 flex items-center gap-1.5 justify-center">
-                <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
-                  <path d="M12 .75a8.25 8.25 0 00-4.135 15.39c.686.398 1.115 1.008 1.134 1.623a.75.75 0 00.577.706c.352.083.71.148 1.074.195.323.041.6-.218.6-.544v-4.661a6.714 6.714 0 01-.937-.171.75.75 0 11.374-1.453 5.261 5.261 0 002.626 0 .75.75 0 11.374 1.452 6.712 6.712 0 01-.937.172v4.66c0 .327.277.586.6.545.364-.047.722-.112 1.074-.195a.75.75 0 00.577-.706c.02-.615.448-1.225 1.134-1.623A8.25 8.25 0 0012 .75z" />
-                </svg>
-                Pro Tips
+            <div key="tips" className="space-y-3">
+              <div className="flex items-center gap-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/55">
+                <Lightbulb className="h-3.5 w-3.5" style={{ color: accent }} />
+                <span>Quick Tips</span>
               </div>
-              <div className="space-y-3 flex-1 overflow-y-auto pr-1 scrollbar-hide">
+              <div className="space-y-2">
                 {content.tips?.map((tip, i) => (
-                  <div key={i} className="flex items-start gap-3 text-sm text-navy/70 bg-ghost p-3 rounded-xl border-[2px] border-navy/5">
-                    <svg aria-hidden="true" className="w-4 h-4 text-teal mt-0.5 shrink-0" fill="currentColor" viewBox="0 0 24 24">
-                      <path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12zm13.36-1.814a.75.75 0 10-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 00-1.06 1.06l2.25 2.25a.75.75 0 001.14-.094l3.75-5.25z" clipRule="evenodd" />
-                    </svg>
-                    <span className="leading-tight">{tip}</span>
+                  <div
+                    key={i}
+                    className="flex items-start gap-2.5 border border-white/10 bg-[#0B0B0E] px-3.5 py-2.5 text-sm text-white/80"
+                  >
+                    <CheckCircle2
+                      className="h-4 w-4 shrink-0 mt-0.5"
+                      style={{ color: accent }}
+                    />
+                    <span className="leading-snug">{tip}</span>
                   </div>
                 ))}
               </div>
@@ -325,84 +423,113 @@ export function ToolHelpModal({ toolId, isOpen, onClose }: ToolHelpModalProps) {
           )}
         </div>
 
-        {/* Footer & Controls */}
-        <div className="p-5 border-t-[3px] border-navy/10 flex items-center justify-between gap-4 bg-snow">
-          <div className="flex gap-1.5 ml-2">
-            {Array.from({ length: totalSteps }).map((_, idx) => (
-              <div
-                key={idx}
-                className={`w-2 h-2 rounded-full transition-all duration-300 ${
-                  idx === currentStepIndex ? "bg-navy w-4" : "bg-navy/20"
-                }`}
-              />
-            ))}
+        {/* Footer with clickable step bars */}
+        <div className="px-6 py-4 border-t border-dashed border-white/15 bg-[#101014] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-1.5">
+            {Array.from({ length: totalSteps }).map((_, idx) => {
+              const active = idx === currentStepIndex;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  onClick={() => setCurrentStepIndex(idx)}
+                  aria-label={`Jump to step ${idx + 1}`}
+                  className="h-1.5 transition-all cursor-pointer"
+                  style={{
+                    width: active ? 24 : 10,
+                    backgroundColor: active ? accent : "rgba(255,255,255,0.18)",
+                  }}
+                />
+              );
+            })}
           </div>
 
           <div className="flex items-center gap-2">
             {currentStepIndex > 0 && (
               <button
+                type="button"
                 onClick={handlePrev}
-                className="px-4 py-2.5 rounded-xl text-navy/60 font-bold text-sm hover:bg-ghost transition-all"
+                className="inline-flex items-center gap-1 px-3 py-2 border border-white/15 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white/75 hover:border-white hover:text-white transition-colors cursor-pointer"
               >
-                Back
+                <ArrowLeft className="h-3 w-3" />
+                <span>Back</span>
               </button>
             )}
             <button
+              type="button"
               onClick={handleNext}
-              className="px-6 py-2.5 rounded-xl bg-lime text-navy border-[2px] border-navy shadow-[2px_2px_0_0_#0A192F] font-bold text-sm hover:translate-y-[1px] hover:shadow-[1px_1px_0_0_#0A192F] transition-all"
+              className="inline-flex items-center gap-1.5 px-4 py-2 bg-white text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.12em] hover:bg-[#F02B42] hover:text-white transition-colors cursor-pointer"
             >
-              {currentStepIndex === totalSteps - 1 ? "Got it!" : "Next"}
+              <span>{currentStepIndex === totalSteps - 1 ? "Got It" : "Next"}</span>
+              {currentStepIndex < totalSteps - 1 && <ArrowRight className="h-3 w-3" />}
             </button>
           </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
-
-  if (typeof window !== "undefined") {
-    return createPortal(modalContent, document.body);
-  }
-  return null;
 }
 
-/* ─── Hook for first-time help ────────────────────────── */
-
-/** How many days before the auto-show can fire again for the same tool. */
-const HELP_COOLDOWN_DAYS = 90;
+/* ─── Hook for one-time-ever help (synced across devices) ───── */
 
 export function useToolHelp(toolId: string) {
+  const { userProfile, loading, markGuideSeen } = useAuth();
   const [showHelp, setShowHelp] = useState(false);
-  const storageKey = `iesa-help-seen-${toolId}`;
+
+  const userKey = userProfile?.id ?? "anon";
+  const storageKey = `iesa-help-seen-v2-${userKey}-${toolId}`;
+  const legacyKey = `iesa-help-seen-${toolId}`;
+  const serverSeen = Boolean(userProfile?.seenGuides?.includes(toolId));
 
   useEffect(() => {
+    if (loading) return;
+
     try {
-      const raw = localStorage.getItem(storageKey);
-      if (raw) {
-        // Already dismissed — check if the cooldown has elapsed
-        const ts = Number(raw);
-        if (!Number.isNaN(ts) && Date.now() - ts < HELP_COOLDOWN_DAYS * 86_400_000) {
-          return; // still within cooldown, don't show
+      // Already recorded on the user's account — never auto-open again on any device
+      if (serverSeen) {
+        try {
+          localStorage.setItem(storageKey, "1");
+        } catch {
+          // ignore
         }
+        return;
       }
-      // First visit OR cooldown elapsed — show after a short delay
+
+      const localSeen = localStorage.getItem(storageKey) || localStorage.getItem(legacyKey);
+      if (localSeen) {
+        // Silently sync legacy localStorage flag to the backend so other devices honor it too
+        try {
+          localStorage.setItem(storageKey, "1");
+        } catch {
+          // ignore
+        }
+        if (userProfile?.id) {
+          void markGuideSeen(toolId);
+        }
+        return;
+      }
+
       const timeout = setTimeout(() => {
         setShowHelp(true);
-        // Mark as seen immediately so it doesn't pop up again if they navigate away
         try {
-          localStorage.setItem(storageKey, String(Date.now()));
-        } catch {}
+          localStorage.setItem(storageKey, "1");
+        } catch {
+          // ignore
+        }
+        if (userProfile?.id) {
+          void markGuideSeen(toolId);
+        }
       }, 600);
+
       return () => clearTimeout(timeout);
     } catch {
       // localStorage not available
     }
-  }, [storageKey]);
+  }, [loading, serverSeen, storageKey, legacyKey, toolId, userProfile?.id, markGuideSeen]);
 
   const openHelp = () => setShowHelp(true);
-
-  const closeHelp = () => {
-    setShowHelp(false);
-  };
+  const closeHelp = () => setShowHelp(false);
 
   return { showHelp, openHelp, closeHelp };
 }

@@ -5,6 +5,9 @@ import { useSearchParams, useRouter } from "next/navigation";
 import { getReceiptData, ReceiptData, getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import { IesaLogo } from "@/components/ui/IesaLogo";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { TACTILE_DARK, TACTILE_LIGHT } from "@/components/student/StudentPrimitives";
+import { QRCodeSVG } from "qrcode.react";
 import { toast } from "sonner";
 
 function ReceiptContent() {
@@ -13,7 +16,7 @@ function ReceiptContent() {
   const { getAccessToken } = useAuth();
 
   const reference = searchParams.get("ref");
-  
+
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -37,8 +40,30 @@ function ReceiptContent() {
       }
     };
 
-    fetchReceipt();
+    void fetchReceipt();
   }, [reference]);
+
+  useEffect(() => {
+    if (!receipt) return;
+    const prevTitle = document.title;
+    const sess = receipt.sessionName || receipt.payment.sessionName || null;
+    document.title = `IESAUI Payment Receipt - ${receipt.reference}`;
+    const setMeta = (name: string, content: string) => {
+      let tag = document.querySelector(`meta[name="${name}"]`) as HTMLMetaElement | null;
+      if (!tag) {
+        tag = document.createElement("meta");
+        tag.setAttribute("name", name);
+        document.head.appendChild(tag);
+      }
+      tag.setAttribute("content", content);
+    };
+    setMeta("author", "IESAUI — Dept. of Industrial & Production Engineering, University of Ibadan");
+    setMeta("description", `Official Payment Receipt | ${receipt.payment.title}${sess ? ` | Session ${sess}` : ""} | Ref ${receipt.reference}`);
+    setMeta("keywords", ["IESAUI", "University of Ibadan", "IPE", "Receipt", sess || "", receipt.reference].filter(Boolean).join(", "));
+    return () => {
+      document.title = prevTitle;
+    };
+  }, [receipt]);
 
   const handlePrint = () => {
     window.print();
@@ -49,15 +74,16 @@ function ReceiptContent() {
     setDownloadingPdf(true);
     try {
       const token = await getAccessToken();
-      const res = await fetch(getApiUrl(`/api/v1/paystack/receipt/pdf?reference=${encodeURIComponent(reference)}`), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await fetch(
+        getApiUrl(`/api/v1/paystack/receipt/pdf?reference=${encodeURIComponent(reference)}`),
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
       if (!res.ok) throw new Error("Failed to download PDF");
       const blob = await res.blob();
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `IESA_Receipt_${reference}.pdf`;
+      a.download = `IESAUI_Receipt_${reference}.pdf`;
       a.click();
       URL.revokeObjectURL(url);
     } catch {
@@ -69,10 +95,12 @@ function ReceiptContent() {
 
   if (loading) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-12 h-12 rounded-full border-[3px] border-ghost/20 border-t-transparent animate-spin mx-auto mb-4" />
-          <p className="text-navy font-bold">Loading receipt...</p>
+      <div className="min-h-[60vh] bg-[#F2F2F2] flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <GearSpinner size={34} className="text-[#070707] mx-auto" label="Loading receipt" />
+          <p className="font-mono text-[11px] font-bold uppercase tracking-[0.14em] text-black/60">
+            Loading receipt...
+          </p>
         </div>
       </div>
     );
@@ -80,18 +108,19 @@ function ReceiptContent() {
 
   if (error || !receipt) {
     return (
-      <div className="min-h-[60vh] flex items-center justify-center px-4">
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-8 max-w-md text-center shadow-[8px_8px_0_0_#000]">
-          <div className="w-16 h-16 rounded-full bg-coral-light flex items-center justify-center mx-auto mb-4">
-            <svg aria-hidden="true" className="w-8 h-8 text-coral" viewBox="0 0 24 24" fill="currentColor">
-              <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25Zm-1.72 6.97a.75.75 0 1 0-1.06 1.06L10.94 12l-1.72 1.72a.75.75 0 1 0 1.06 1.06L12 13.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L13.06 12l1.72-1.72a.75.75 0 1 0-1.06-1.06L12 10.94l-1.72-1.72Z" clipRule="evenodd" />
-            </svg>
-          </div>
-          <h2 className="font-display font-black text-2xl text-navy mb-2">Receipt Not Found</h2>
-          <p className="text-navy/60 mb-6">{error || "This receipt does not exist or you don't have permission to view it."}</p>
+      <div className="min-h-[60vh] bg-[#F2F2F2] flex items-center justify-center px-4 py-12">
+        <div className="bg-white border-2 border-[#070707] border-t-4 border-t-[#F02B42] p-8 max-w-md w-full text-center space-y-4">
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#F02B42]">
+            Receipt Unavailable
+          </span>
+          <h2 className="font-display font-bold text-2xl text-[#070707]">Receipt Not Found</h2>
+          <p className="text-sm text-black/65">
+            {error || "This receipt does not exist or you do not have access to view it."}
+          </p>
           <button
+            type="button"
             onClick={() => router.push("/dashboard/payments")}
-            className="bg-lime border-[3px] border-navy rounded-2xl px-6 py-3 font-display font-bold text-navy press-3 press-navy"
+            className={`${TACTILE_DARK} px-6 py-2.5 text-xs font-bold`}
           >
             Back to Payments
           </button>
@@ -100,245 +129,252 @@ function ReceiptContent() {
     );
   }
 
-  const formatDate = (dateString: string) => {
-    return new Date(dateString).toLocaleDateString("en-US", {
+  const formatDate = (dateString: string) =>
+    new Date(dateString).toLocaleDateString("en-NG", {
       year: "numeric",
-      month: "long",
+      month: "short",
       day: "numeric",
       hour: "2-digit",
       minute: "2-digit",
     });
-  };
 
-  const formatAmount = (amount: number) => {
-    return new Intl.NumberFormat("en-NG", {
-      style: "currency",
-      currency: "NGN",
-    }).format(amount);
-  };
+  const formatAmount = (amount: number) => `₦${Number(amount).toLocaleString("en-NG", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const sessionLabel = receipt.sessionName || receipt.payment.sessionName || null;
+  const origin =
+    typeof window !== "undefined"
+      ? window.location.origin
+      : (process.env.NEXT_PUBLIC_SITE_URL || "https://iesaui.org").replace(/\/$/, "");
+  const receiptUrl = `${origin}/dashboard/receipt?ref=${encodeURIComponent(receipt.reference)}`;
 
   return (
     <>
-      {/* Print styles */}
       <style jsx global>{`
         @media print {
-          body {
-            background: white !important;
-          }
-          .no-print {
-            display: none !important;
-          }
+          body { background: #ffffff !important; }
+          .no-print, nav, aside, header, footer { display: none !important; }
           .print-page {
             box-shadow: none !important;
-            border: 2px solid #0F0F2D !important;
+            border: 2px solid #070707 !important;
             margin: 0 !important;
             max-width: 100% !important;
           }
-          nav, aside, header, footer {
-            display: none !important;
-          }
-          main {
-            margin: 0 !important;
-            padding: 0 !important;
-          }
+          main { margin: 0 !important; padding: 0 !important; }
         }
       `}</style>
 
-      <div className="py-8 px-4 print:bg-white print:py-0">
-        {/* Action buttons - hidden on print */}
-        <div className="no-print max-w-4xl mx-auto mb-6 flex justify-between items-center">
+      <div className="min-h-screen bg-[#F2F2F2] py-8 px-4 sm:px-6 print:bg-white print:py-0">
+        {/* Action bar */}
+        <div className="no-print max-w-3xl mx-auto mb-6 flex flex-wrap items-center justify-between gap-3">
           <button
+            type="button"
             onClick={() => router.back()}
-            className="flex items-center gap-2 text-navy hover:text-navy/70 font-bold transition-colors"
+            className={`${TACTILE_LIGHT} px-4 py-2 text-xs font-bold`}
           >
-            <svg aria-hidden="true" className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-              <path fillRule="evenodd" d="M11.03 3.97a.75.75 0 0 1 0 1.06l-6.22 6.22H21a.75.75 0 0 1 0 1.5H4.81l6.22 6.22a.75.75 0 1 1-1.06 1.06l-7.5-7.5a.75.75 0 0 1 0-1.06l7.5-7.5a.75.75 0 0 1 1.06 0Z" clipRule="evenodd" />
-            </svg>
-            Back
+            ← Back
           </button>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <button
+              type="button"
               onClick={handleDownloadPdf}
               disabled={downloadingPdf}
-              className="bg-lime text-navy border-[3px] border-navy rounded-2xl px-6 py-3 font-display font-bold flex items-center gap-2 press-3 press-navy disabled:opacity-50"
+              className={`${TACTILE_DARK} px-5 py-2 text-xs font-bold gap-2 disabled:opacity-50`}
             >
-              <svg aria-hidden="true" className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M12 2.25a.75.75 0 0 1 .75.75v11.69l3.22-3.22a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 1 1 1.06-1.06l3.22 3.22V3a.75.75 0 0 1 .75-.75Zm-9 13.5a.75.75 0 0 1 .75.75v2.25a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5V16.5a.75.75 0 0 1 1.5 0v2.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V16.5a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-              </svg>
-              {downloadingPdf ? "Downloading..." : "Download PDF"}
+              {downloadingPdf ? <GearSpinner size={14} className="text-white" label="Downloading PDF" /> : null}
+              <span>{downloadingPdf ? "Downloading..." : "Download PDF"}</span>
             </button>
             <button
+              type="button"
               onClick={handlePrint}
-              className="bg-navy text-snow border-[3px] border-lime rounded-2xl px-6 py-3 font-display font-bold flex items-center gap-2 press-3 press-lime"
+              className={`${TACTILE_LIGHT} px-5 py-2 text-xs font-bold`}
             >
-              <svg aria-hidden="true" className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor">
-                <path fillRule="evenodd" d="M7.875 1.5C6.839 1.5 6 2.34 6 3.375v2.99c-.426.053-.851.11-1.274.174-1.454.218-2.476 1.483-2.476 2.917v6.294a3 3 0 0 0 3 3h.27l-.155 1.705A1.875 1.875 0 0 0 7.232 22.5h9.536a1.875 1.875 0 0 0 1.867-2.045l-.155-1.705h.27a3 3 0 0 0 3-3V9.456c0-1.434-1.022-2.7-2.476-2.917A48.716 48.716 0 0 0 18 6.366V3.375c0-1.036-.84-1.875-1.875-1.875h-8.25ZM16.5 6.205v-2.83A.375.375 0 0 0 16.125 3h-8.25a.375.375 0 0 0-.375.375v2.83a49.353 49.353 0 0 1 9 0Zm-.217 8.265c.178.018.317.16.333.337l.526 5.784a.375.375 0 0 1-.374.409H7.232a.375.375 0 0 1-.374-.409l.526-5.784a.373.373 0 0 1 .333-.337 41.741 41.741 0 0 1 8.566 0Zm.967-3.97a.75.75 0 0 1 .75-.75h.008a.75.75 0 0 1 .75.75v.008a.75.75 0 0 1-.75.75H18a.75.75 0 0 1-.75-.75V10.5ZM15 9.75a.75.75 0 0 0-.75.75v.008c0 .414.336.75.75.75h.008a.75.75 0 0 0 .75-.75V10.5a.75.75 0 0 0-.75-.75H15Z" clipRule="evenodd" />
-              </svg>
               Print
             </button>
           </div>
         </div>
 
-        {/* Receipt */}
-        <div className="print-page max-w-4xl mx-auto bg-snow border-[3px] border-navy rounded-3xl shadow-[12px_12px_0_0_#000] overflow-hidden">
-          {/* Header */}
-          <div className="bg-navy text-snow p-8 text-center border-b-[6px] border-ghost/20">
-            <div className="mx-auto mb-4 flex justify-center">
-              <IesaLogo size={100} />
-            </div>
-            <h1 className="font-display font-black text-4xl mb-2">
-              {receipt.isEventPayment ? "EVENT PAYMENT RECEIPT" : "PAYMENT RECEIPT"}
-            </h1>
-            <p className="text-snow text-sm font-bold uppercase tracking-wider">Industrial Engineering Students&apos; Association</p>
-            <p className="text-snow/70 text-xs mt-1">University of Ibadan, Nigeria</p>
+        {/* Swiss-Brutalist Receipt Sheet */}
+        <div
+          className="print-page relative max-w-3xl mx-auto bg-white border-2 border-[#070707] shadow-[6px_6px_0_0_#070707]"
+          data-doc-type="iesaui-payment-receipt"
+          data-doc-reference={receipt.reference}
+          data-doc-session={sessionLabel || "current"}
+          data-doc-issuer="IESAUI — Dept. of Industrial & Production Engineering, University of Ibadan"
+        >
+          {/* 5-segment Swiss signal bar */}
+          <div className="grid grid-cols-5 h-2">
+            <div className="bg-[#F02B42]" />
+            <div className="bg-[#E0B434]" />
+            <div className="bg-[#84CC3D]" />
+            <div className="bg-[#3EA898]" />
+            <div className="bg-[#8E74D1]" />
           </div>
 
-          {/* Receipt Details */}
-          <div className="p-8 space-y-6">
-            {/* Reference & Status */}
-            <div className="flex justify-between items-start pb-6 border-b-[3px] border-navy/10">
-              <div>
-                <p className="text-xs text-navy/50 uppercase font-bold tracking-wider mb-1">Receipt Number</p>
-                <p className="font-display font-black text-2xl text-navy break-all">{receipt.reference}</p>
+          {/* Obsidian masthead */}
+          <div className="bg-[#070707] text-white px-6 sm:px-9 py-7 border-b-2 border-[#F02B42] flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+            <div className="flex items-center gap-4">
+              <div className="shrink-0 bg-white border-2 border-white p-1.5 flex items-center justify-center">
+                <IesaLogo size={40} />
               </div>
-              <div className="px-4 py-2 bg-teal-light border-[3px] border-teal rounded-xl shrink-0">
-                <p className="text-teal font-display font-black text-sm flex items-center gap-1">
-                  <svg aria-hidden="true" className="w-4 h-4" fill="currentColor" viewBox="0 0 24 24"><path fillRule="evenodd" d="M2.25 12c0-5.385 4.365-9.75 9.75-9.75s9.75 4.365 9.75 9.75-4.365 9.75-9.75 9.75S2.25 17.385 2.25 12Zm13.36-1.814a.75.75 0 1 0-1.22-.872l-3.236 4.53L9.53 12.22a.75.75 0 0 0-1.06 1.06l2.25 2.25a.75.75 0 0 0 1.14-.094l3.75-5.25Z" clipRule="evenodd" /></svg>
-                  {receipt.transaction.status}
+              <div>
+                <p className="font-display font-bold text-2xl tracking-[-0.04em] leading-none">
+                  iesaui<span className="text-[#F02B42]">®</span>
+                </p>
+                <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/55 mt-1">
+                  Industrial &amp; Production Engineering · University of Ibadan
                 </p>
               </div>
             </div>
-
-            {/* Event Information (if event payment) */}
-            {receipt.isEventPayment && receipt.event && (
-              <div className="bg-lavender-light border-[3px] border-lavender/30 rounded-2xl p-6">
-                <h3 className="text-xs text-navy/50 uppercase font-bold tracking-wider mb-4">Event Details</h3>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <p className="text-xs text-navy/50 mb-1">Event</p>
-                    <p className="font-bold text-navy">{receipt.event.title}</p>
-                  </div>
-                  {receipt.event.date && (
-                    <div>
-                      <p className="text-xs text-navy/50 mb-1">Date</p>
-                      <p className="font-bold text-navy">{formatDate(receipt.event.date)}</p>
-                    </div>
-                  )}
-                  {receipt.event.location && (
-                    <div>
-                      <p className="text-xs text-navy/50 mb-1">Location</p>
-                      <p className="font-bold text-navy">{receipt.event.location}</p>
-                    </div>
-                  )}
-                  <div>
-                    <p className="text-xs text-navy/50 mb-1">Category</p>
-                    <p className="font-bold text-navy">{receipt.event.category}</p>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Student Information */}
-            <div className="bg-ghost border-[3px] border-navy/20 rounded-2xl p-6">
-              <h3 className="text-xs text-navy/50 uppercase font-bold tracking-wider mb-4">Student Information</h3>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <p className="text-xs text-navy/50 mb-1">Full Name</p>
-                  <p className="font-bold text-navy">{receipt.student.name}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-navy/50 mb-1">Matric Number</p>
-                  <p className="font-bold text-navy">{receipt.student.matricNumber || "N/A"}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-navy/50 mb-1">Level</p>
-                  <p className="font-bold text-navy">{receipt.student.level}</p>
-                </div>
-                <div>
-                  <p className="text-xs text-navy/50 mb-1">Department</p>
-                  <p className="font-bold text-navy">{receipt.student.department}</p>
-                </div>
-              </div>
-            </div>
-
-            {/* Payment Details */}
-            <div className="bg-lime-light border-[3px] border-navy/20 rounded-2xl p-6">
-              <h3 className="text-xs text-navy/50 uppercase font-bold tracking-wider mb-4">Payment Details</h3>
-              <div className="space-y-3">
-                <div className="flex justify-between">
-                  <span className="text-navy/60">Payment Title</span>
-                  <span className="font-bold text-navy">{receipt.payment.title}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-navy/60">Category</span>
-                  <span className="font-bold text-navy">{receipt.payment.category}</span>
-                </div>
-                {receipt.payment.description && (
-                  <div>
-                    <span className="text-navy/60 block mb-1">Description</span>
-                    <p className="text-sm text-navy">{receipt.payment.description}</p>
-                  </div>
-                )}
-                <div className="pt-3 border-t-[2px] border-navy/10 flex justify-between items-center">
-                  <span className="text-body font-bold text-lg text-navy">Amount Paid</span>
-                  <span className="font-display font-black text-3xl text-navy">{formatAmount(receipt.payment.amount)}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Transaction Information */}
-            <div className="bg-ghost border-[3px] border-navy/20 rounded-2xl p-6">
-              <h3 className="text-xs text-navy/50 uppercase font-bold tracking-wider mb-4">Transaction Details</h3>
-              <div className="space-y-3">
-                <div className="flex justify-between">
-                  <span className="text-navy/60">Payment Method</span>
-                  <span className="font-bold text-navy">{receipt.transaction.method}</span>
-                </div>
-                <div className="flex flex-col sm:flex-row sm:justify-between gap-1">
-                  <span className="text-navy/60">Transaction Reference</span>
-                  <span className="font-mono text-xs font-bold text-navy break-all">{receipt.transaction.reference}</span>
-                </div>
-                <div className="flex justify-between">
-                  <span className="text-navy/60">Date & Time</span>
-                  <span className="font-bold text-navy">{receipt.transaction.date ? formatDate(receipt.transaction.date) : "N/A"}</span>
-                </div>
-                {receipt.transaction.verifiedBy && (
-                  <div className="flex justify-between">
-                    <span className="text-navy/60">Verified By</span>
-                    <span className="font-bold text-navy">{receipt.transaction.verifiedBy}</span>
-                  </div>
-                )}
-                {receipt.transaction.bankAccount && (
-                  <div className="pt-3 border-t-[2px] border-navy/10">
-                    <p className="text-xs text-navy/50 mb-2">Bank Transfer Details</p>
-                    <div className="space-y-2 text-sm">
-                      <div className="flex justify-between">
-                        <span className="text-navy/60">Bank</span>
-                        <span className="font-bold text-navy">{receipt.transaction.bankAccount.bank}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-navy/60">Account Number</span>
-                        <span className="font-mono font-bold text-navy">{receipt.transaction.bankAccount.accountNumber}</span>
-                      </div>
-                      <div className="flex justify-between">
-                        <span className="text-navy/60">Account Name</span>
-                        <span className="font-bold text-navy">{receipt.transaction.bankAccount.accountName}</span>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </div>
+            <div className="sm:text-right space-y-1.5">
+              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.18em] text-[#84CC3D]">
+                {receipt.isEventPayment ? "Event Payment Receipt" : "Official Payment Receipt"}
+              </p>
+              {sessionLabel && (
+                <span className="inline-block bg-[#84CC3D] text-[#070707] px-2.5 py-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em]">
+                  Session: {sessionLabel}
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Footer */}
-          <div className="bg-navy/5 border-t-[3px] border-navy/10 p-6 text-center">
-            <p className="text-xs text-navy/50 mb-2">
-              This is an official receipt issued by the Industrial Engineering Students&apos; Association, University of Ibadan.
-            </p>
-            <p className="text-xs text-navy/40">
-              For inquiries, contact: secretary@iesa-ui.org | Generated on {new Date().toLocaleDateString()}
-            </p>
+          {/* Monumental amount slab */}
+          <div className="px-6 sm:px-9 py-7 border-b-2 border-dashed border-black/20 bg-[#FAFAFA] flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-black/50">
+                00 // Total Amount Settled
+              </span>
+              <p className="font-display font-bold text-4xl sm:text-5xl tracking-[-0.04em] text-[#070707] leading-none">
+                {formatAmount(receipt.payment.amount)}
+              </p>
+            </div>
+            <div className="flex flex-col sm:items-end gap-2">
+              <span className="inline-flex items-center gap-1.5 px-3 py-1 bg-[#84CC3D] border border-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[#070707]">
+                Paid · {receipt.transaction.status}
+              </span>
+              <p className="font-mono text-[11px] text-black/60 break-all">
+                Ref: {receipt.reference}
+              </p>
+            </div>
+          </div>
+
+          {/* Structured ledger sections */}
+          <div className="relative px-6 sm:px-9 py-8 space-y-8 overflow-hidden">
+            {/* Subtle background logo watermark */}
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="/assets/images/logo.svg"
+              alt=""
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-64 h-64 sm:w-72 sm:h-72 opacity-[0.045] print:opacity-[0.06]"
+            />
+            {receipt.isEventPayment && receipt.event && (
+              <section className="space-y-3">
+                <div className="flex items-center gap-2.5 border-b-2 border-[#070707] pb-2">
+                  <span className="h-2.5 w-2.5 bg-[#8E74D1]" />
+                  <h2 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#070707]">
+                    Event Details
+                  </h2>
+                </div>
+                <div className="divide-y divide-black/10 text-sm">
+                  <div className="flex justify-between gap-4 py-2.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-black/50">Event</span>
+                    <span className="font-bold text-[#070707] text-right">{receipt.event.title}</span>
+                  </div>
+                  {receipt.event.date && (
+                    <div className="flex justify-between gap-4 py-2.5">
+                      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-black/50">Date</span>
+                      <span className="font-bold text-[#070707] text-right">{formatDate(receipt.event.date)}</span>
+                    </div>
+                  )}
+                  {receipt.event.location && (
+                    <div className="flex justify-between gap-4 py-2.5">
+                      <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-black/50">Venue</span>
+                      <span className="font-bold text-[#070707] text-right">{receipt.event.location}</span>
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
+
+            <section className="relative z-10 space-y-3">
+              <div className="flex items-center gap-2.5 border-b-2 border-[#070707] pb-2">
+                <span className="h-2.5 w-2.5 bg-[#3EA898]" />
+                <h2 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#070707]">
+                  01 // Payer Record
+                </h2>
+              </div>
+              <div className="divide-y divide-black/10 text-sm">
+                {[
+                  { label: "Full Name", value: receipt.student.name },
+                  { label: "Matric Number", value: receipt.student.matricNumber || "N/A" },
+                  { label: "Level", value: receipt.student.level },
+                  { label: "Department", value: receipt.student.department },
+                ].map((row) => (
+                  <div key={row.label} className="flex justify-between gap-4 py-2.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-black/50">{row.label}</span>
+                    <span className="font-bold text-[#070707] text-right">{row.value}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+
+            <section className="relative z-10 space-y-3">
+              <div className="flex items-center gap-2.5 border-b-2 border-[#070707] pb-2">
+                <span className="h-2.5 w-2.5 bg-[#F02B42]" />
+                <h2 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.16em] text-[#070707]">
+                  02 // Payment Specification
+                </h2>
+              </div>
+              <div className="divide-y divide-black/10 text-sm">
+                {[
+                  ...(sessionLabel ? [{ label: "Academic Session", value: sessionLabel }] : []),
+                  { label: "Payment Item", value: receipt.payment.title },
+                  { label: "Category", value: receipt.payment.category },
+                  { label: "Method", value: receipt.transaction.method },
+                  { label: "Reference", value: receipt.transaction.reference, mono: true },
+                  { label: "Date & Time", value: receipt.transaction.date ? formatDate(receipt.transaction.date) : "N/A" },
+                  ...(receipt.transaction.bankAccount
+                    ? [
+                        { label: "Destination Bank", value: receipt.transaction.bankAccount.bank },
+                        { label: "Account Number", value: receipt.transaction.bankAccount.accountNumber, mono: true },
+                        { label: "Account Name", value: receipt.transaction.bankAccount.accountName },
+                      ]
+                    : []),
+                ].map((row) => (
+                  <div key={row.label} className="flex flex-col sm:flex-row sm:justify-between gap-1 sm:gap-4 py-2.5">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-black/50 shrink-0">
+                      {row.label}
+                    </span>
+                    <span className={`font-bold text-[#070707] sm:text-right break-all ${row.mono ? "font-mono text-xs" : ""}`}>
+                      {row.value}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          </div>
+
+          {/* QR Verification Strip (1:1 parity with PDF) */}
+          <div className="border-t-2 border-dashed border-black/15 px-6 sm:px-9 py-5 flex items-center justify-between gap-5 bg-white">
+            <div className="space-y-1 min-w-0">
+              <p className="font-display font-bold text-sm text-[#070707]">Scan to verify this receipt</p>
+              <p className="text-xs text-black/55">
+                Opens this official receipt page directly. No physical signature required.
+              </p>
+              {receipt.transactionId && (
+                <p className="font-mono text-[10px] text-black/40 truncate">
+                  TXN ID: {receipt.transactionId}
+                </p>
+              )}
+            </div>
+            <div className="shrink-0 bg-white border-[1.5px] border-[#070707] p-1.5">
+              <QRCodeSVG value={receiptUrl} size={64} level="M" fgColor="#070707" bgColor="#FFFFFF" />
+            </div>
+          </div>
+
+          {/* Dark architectural footer */}
+          <div className="bg-[#070707] text-white/65 px-6 sm:px-9 py-5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 font-mono text-[9.5px] uppercase tracking-[0.1em]">
+            <span>iesaui® · Verified Electronically · No signature required</span>
+            <span>Generated {new Date().toLocaleDateString("en-NG")}</span>
           </div>
         </div>
       </div>
@@ -350,11 +386,8 @@ export default function ReceiptPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-[60vh] flex items-center justify-center">
-          <div className="text-center">
-            <div className="w-12 h-12 rounded-full border-[3px] border-ghost/20 border-t-transparent animate-spin mx-auto mb-4" />
-            <p className="text-navy font-bold">Loading receipt...</p>
-          </div>
+        <div className="min-h-[60vh] bg-[#F2F2F2] flex items-center justify-center">
+          <GearSpinner size={30} className="text-[#070707]" label="Loading receipt" />
         </div>
       }
     >

@@ -1,11 +1,26 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback, useRef, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { usePermissions } from "@/context/PermissionsContext";
 import { getApiUrl } from "@/lib/api";
-import { useSearchParams } from "next/navigation";
 import FullScreenLoader from "@/components/ui/FullScreenLoader";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+  ScrollFocusReveal,
+  StaggerReveal,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  ChamferFrame,
+  TACTILE_CRIMSON,
+  TACTILE_DARK,
+  TACTILE_LIGHT,
+} from "@/components/student/StudentPrimitives";
 import { Modal } from "@/components/ui/Modal";
 import { Calendar, dateFnsLocalizer, View } from "react-big-calendar";
 import { format } from "date-fns/format";
@@ -16,11 +31,10 @@ import { endOfMonth } from "date-fns/endOfMonth";
 import { getDay } from "date-fns/getDay";
 import { enUS } from "date-fns/locale/en-US";
 import "react-big-calendar/lib/css/react-big-calendar.css";
-import { addDays, isSameDay, parseISO, startOfDay, endOfDay } from "date-fns";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
+import { addDays, addMonths, addWeeks, isSameDay, parseISO, startOfDay, endOfDay } from "date-fns";
 import AcademicCalendarTab from "@/components/admin/AcademicCalendarTab";
+import { buildSingleEventIcs, buildTimetableIcs, downloadIcsFile } from "@/lib/icsExport";
 import { toast } from "sonner";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { useStudentDashboard } from "@/hooks/useData";
 
 /* ─── Calendar setup ────────────────────────────────────────────── */
@@ -95,27 +109,11 @@ interface ExamEntry {
 
 /* ─── Constants ─────────────────────────────────────────────────── */
 
-const typeStyles: Record<string, { bg: string; text: string; calColor: string; dot: string }> = {
-  lecture: { bg: "bg-navy", text: "text-snow", calColor: "#0F0F2D", dot: "bg-navy" },
-  practical: { bg: "bg-coral", text: "text-snow", calColor: "#d45555", dot: "bg-coral" },
-  tutorial: { bg: "bg-teal", text: "text-navy", calColor: "#5ec4b6", dot: "bg-teal" },
+const typeStyles: Record<string, { bg: string; text: string; calColor: string; calText: string; calAccent: string; dot: string }> = {
+  lecture: { bg: "bg-[#8E74D1]", text: "text-white", calColor: "#0B0B0B", calText: "#FFFFFF", calAccent: "#8E74D1", dot: "bg-[#8E74D1]" },
+  practical: { bg: "bg-[#F02B42]", text: "text-white", calColor: "#F02B42", calText: "#FFFFFF", calAccent: "#E0B434", dot: "bg-[#F02B42]" },
+  tutorial: { bg: "bg-[#3EA898]", text: "text-[#070707]", calColor: "#3EA898", calText: "#070707", calAccent: "#070707", dot: "bg-[#3EA898]" },
 };
-
-const examTypeStyles: Record<string, { bg: string; text: string }> = {
-  written: { bg: "bg-navy", text: "text-snow" },
-  practical: { bg: "bg-coral", text: "text-snow" },
-  oral: { bg: "bg-lavender", text: "text-snow" },
-  cbt: { bg: "bg-teal", text: "text-snow" },
-};
-
-const todayCardColors = [
-  { bg: "bg-snow", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-slate" },
-  { bg: "bg-lavender-light", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-navy/50" },
-  { bg: "bg-coral-light", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-navy/50" },
-  { bg: "bg-teal-light", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-navy/50" },
-  { bg: "bg-sunny-light", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-navy/50" },
-  { bg: "bg-snow", border: "border-navy", shadow: "shadow-[3px_3px_0_0_#000]", text: "text-navy", sub: "text-slate" },
-];
 
 const TIMETABLE_VIEW_PREF_KEY = "timetable_view_pref";
 const DAY_TO_INDEX: Record<string, number> = {
@@ -144,11 +142,11 @@ const VIEW_LABELS: Record<View, string> = {
 };
 
 const CLASS_STATUS_META: Record<ClassStatusUpdate["status"], { label: string; badge: string }> = {
-  holding: { label: "Holding", badge: "bg-teal text-navy" },
-  suspended: { label: "Suspended", badge: "bg-coral text-snow" },
-  not_holding: { label: "Not Holding", badge: "bg-coral text-snow" },
-  postponed: { label: "Postponed", badge: "bg-sunny text-navy" },
-  cancelled: { label: "Cancelled", badge: "bg-slate text-snow" },
+  holding: { label: "Holding", badge: "bg-[#3EA898] text-[#070707]" },
+  suspended: { label: "Suspended", badge: "bg-[#F02B42] text-white" },
+  not_holding: { label: "Not Holding", badge: "bg-[#F02B42] text-white" },
+  postponed: { label: "Postponed", badge: "bg-[#E0B434] text-[#070707]" },
+  cancelled: { label: "Cancelled", badge: "bg-[#525252] text-white" },
 };
 
 const BLOCKED_CLASS_STATUSES = new Set<ClassStatusUpdate["status"]>(["suspended", "not_holding", "postponed", "cancelled"]);
@@ -169,15 +167,24 @@ export default function TimetablePage() {
 
 function TimetableContent() {
   const { userProfile, getAccessToken } = useAuth();
-  const searchParams = useSearchParams();
   const { hasPermission, loaded: permissionsLoaded } = usePermissions();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("timetable");
   const { data: dashboardData } = useStudentDashboard();
+  const searchParams = useSearchParams();
+  const tabParam = searchParams.get("tab");
   const [classes, setClasses] = useState<ClassSession[]>([]);
   const [cancellations, setCancellations] = useState<ClassCancellation[]>([]);
   const [loading, setLoading] = useState(true);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
   const [selectedSemester, setSelectedSemester] = useState<number | null>(null);
-  const [activeTab, setActiveTab] = useState<"classes" | "exams" | "calendar">("classes");
+  const [activeTab, setActiveTab] = useState<"classes" | "exams" | "calendar">(() =>
+    tabParam === "calendar" || tabParam === "exams" || tabParam === "classes" ? tabParam : "classes",
+  );
+
+  useEffect(() => {
+    if (tabParam === "calendar" || tabParam === "exams" || tabParam === "classes") {
+      setActiveTab(tabParam);
+    }
+  }, [tabParam]);
   const [view, setView] = useState<View>(() => {
     if (typeof window === "undefined") return "week";
     const saved = window.localStorage.getItem(TIMETABLE_VIEW_PREF_KEY) as View | null;
@@ -195,12 +202,13 @@ function TimetableContent() {
   const [statusValue, setStatusValue] = useState<ClassStatusUpdate["status"]>("holding");
   const [statusNote, setStatusNote] = useState("");
   const [savingStatus, setSavingStatus] = useState(false);
+  const [courseQuery, setCourseQuery] = useState("");
   const calendarRef = useRef<HTMLDivElement>(null);
 
   const userLevel = parseInt(String(userProfile?.level || userProfile?.currentLevel || "300")) || 300;
   const canUpdateClassStatus = permissionsLoaded && (hasPermission("timetable:cancel") || hasPermission("timetable:status"));
   const currentViewLabel = VIEW_LABELS[view] || "Schedule View";
-  const isLecturePeriod = dashboardData?.academicContext?.isLecturePeriod ?? true;
+  const isLecturePeriod = Boolean(dashboardData?.academicContext?.isLecturePeriod);
 
   const isExamApproaching = dashboardData?.academicContext?.nextEventType === "exam_period" && 
                             typeof dashboardData?.academicContext?.daysToNextEvent === "number" && 
@@ -284,6 +292,7 @@ function TimetableContent() {
       toast.error("Failed to load timetable. Please try again.");
     } finally {
       setLoading(false);
+      setHasLoadedOnce(true);
     }
   }, [userLevel, date, getAccessToken, selectedSemester]);
 
@@ -299,6 +308,7 @@ function TimetableContent() {
   }, [fetchTimetable]);
 
   useEffect(() => {
+    if (!isLecturePeriod) return;
     let timer: ReturnType<typeof setInterval> | null = null;
     let stopped = false;
 
@@ -322,7 +332,7 @@ function TimetableContent() {
       stopped = true;
       if (timer) clearInterval(timer);
     };
-  }, [getAccessToken, userLevel]);
+  }, [getAccessToken, userLevel, isLecturePeriod]);
 
   /* ── Auto-scroll ── */
   useEffect(() => {
@@ -339,7 +349,7 @@ function TimetableContent() {
         }
       }, 300);
     }
-  }, [loading, view, date]);
+  }, [loading, isLecturePeriod, view, date]);
 
   /* ── Calendar events ── */
   const events: CalendarEvent[] = useMemo(() => {
@@ -362,8 +372,13 @@ function TimetableContent() {
     }
 
     const calendarEvents: CalendarEvent[] = [];
+    const normalizedQuery = courseQuery.trim().toLowerCase();
 
     classes.forEach((cls) => {
+      if (normalizedQuery) {
+        const hay = `${cls.courseCode} ${cls.courseTitle} ${cls.venue || ""} ${cls.lecturer || ""}`.toLowerCase();
+        if (!hay.includes(normalizedQuery)) return;
+      }
       const dayNum = DAY_TO_INDEX[cls.day];
       if (dayNum === undefined) return;
 
@@ -424,7 +439,7 @@ function TimetableContent() {
     });
 
     return calendarEvents;
-  }, [classes, cancellations, date, view, getClassStatusForDate]);
+  }, [classes, cancellations, date, view, courseQuery, getClassStatusForDate]);
 
   const todaysClasses = useMemo(() => events.filter((e) => isSameDay(e.start, new Date())), [events]);
 
@@ -554,6 +569,44 @@ function TimetableContent() {
     URL.revokeObjectURL(url);
   };
 
+  const downloadIcs = () => {
+    const q = courseQuery.trim().toLowerCase();
+    const list = q
+      ? classes.filter((cls) =>
+          `${cls.courseCode} ${cls.courseTitle} ${cls.venue || ""} ${cls.lecturer || ""}`
+            .toLowerCase()
+            .includes(q),
+        )
+      : classes;
+    if (list.length === 0) {
+      toast.warning("No Classes", { description: "No classes match to export." });
+      return;
+    }
+    const ics = buildTimetableIcs(list, {
+      level: userLevel,
+      semester: selectedSemester ?? undefined,
+    });
+    downloadIcsFile(`IESA_Timetable_Level${userLevel}_Sem${selectedSemester ?? 1}.ics`, ics);
+    toast.success("Calendar File Downloaded", {
+      description: `Exported ${list.length} class${list.length === 1 ? "" : "es"} to .ics`,
+    });
+  };
+
+  const exportExamIcs = (ex: ExamEntry) => {
+    const startDate = new Date(`${ex.date}T${ex.startTime || "09:00"}:00`);
+    const endDate = new Date(`${ex.date}T${ex.endTime || "12:00"}:00`);
+    const ics = buildSingleEventIcs({
+      uid: `iesa-exam-${ex._id}`,
+      title: `${ex.courseCode} Exam · ${ex.courseTitle}`,
+      startDate,
+      endDate,
+      location: ex.venue,
+      description: `${ex.examType || "Exam"} — ${ex.courseCode} ${ex.courseTitle}`,
+    });
+    downloadIcsFile(`IESA_Exam_${ex.courseCode.replace(/\s+/g, "_")}.ics`, ics);
+    toast.success("Exam Added to Calendar File");
+  };
+
   const downloadPdf = async () => {
     setDownloadingPdf(true);
     try {
@@ -611,6 +664,16 @@ function TimetableContent() {
     }
   };
 
+  /* ── Calendar navigation step helper ── */
+  const stepDate = (dir: -1 | 1) => {
+    setDate((prev) => {
+      if (view === "month") return addMonths(prev, dir);
+      if (view === "week") return addWeeks(prev, dir);
+      if (view === "agenda") return addDays(prev, dir * 14);
+      return addDays(prev, dir);
+    });
+  };
+
   /* ── Calendar styling ── */
   const eventStyleGetter = (event: CalendarEvent) => {
     const style = typeStyles[event.resource.classSession.classType] || typeStyles.lecture;
@@ -618,12 +681,13 @@ function TimetableContent() {
     return {
       style: {
         backgroundColor: style.calColor,
-        borderRadius: "8px",
-        opacity: event.resource.isCancelled ? 0.4 : 1,
-        color: "white",
-        border: hasCollision ? "3px solid #E06050" : "2px solid #0F0F2D",
+        borderRadius: "0px",
+        opacity: event.resource.isCancelled ? 0.42 : 1,
+        color: style.calText,
+        border: hasCollision ? "2px solid #E0B434" : "1px solid #070707",
+        borderLeft: hasCollision ? "4px solid #E0B434" : `4px solid ${style.calAccent}`,
         textDecoration: event.resource.isCancelled ? "line-through" : "none",
-        fontSize: "12px",
+        fontSize: "11px",
       },
     };
   };
@@ -639,15 +703,20 @@ function TimetableContent() {
     );
   };
 
-  /* ── Loading ── */
-  if (loading) {
+  /* ── Loading (initial load only — semester/view switches update inline) ── */
+  if (loading && !hasLoadedOnce) {
     return (
-      <div className="min-h-screen bg-ghost">
-        <DashboardHeader title="Timetable" />
-        <div className="flex-1 flex items-center justify-center min-h-[60vh]">
+      <div className="min-h-screen bg-[#F2F2F2]">
+        <div className="bg-[#070707] text-white border-b border-white/[0.12] px-5 sm:px-10 py-14 text-center">
+          <p className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
+            Level {userLevel}
+          </p>
+          <h1 className="font-display font-normal text-4xl sm:text-5xl text-white mt-2">Class Schedule.</h1>
+        </div>
+        <div className="flex-1 flex items-center justify-center min-h-[55vh]">
           <div className="text-center space-y-3">
-            <div className="w-8 h-8 border-[3px] border-sunny border-t-transparent rounded-full animate-spin mx-auto" />
-            <p className="text-xs font-bold text-slate uppercase tracking-wider">Loading timetable…</p>
+            <GearSpinner size={34} className="text-[#070707] mx-auto" label="Loading timetable" />
+            <p className="font-mono text-[10px] font-bold text-[#070707]/60 uppercase tracking-[0.2em]">Loading schedule...</p>
           </div>
         </div>
       </div>
@@ -655,366 +724,533 @@ function TimetableContent() {
   }
 
   return (
-    <div className="min-h-screen bg-ghost">
-      <DashboardHeader title="Timetable" />
-      <ToolHelpModal toolId="timetable" isOpen={showHelp} onClose={closeHelp} />
+    <div className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* ═══════════════════════════════════════════════════════
+          FULL-VIEWPORT INITIAL FOLD: CENTERED HERO + 4-TILE STRIP
+          ═══════════════════════════════════════════════════════ */}
+      <div className="flex flex-col min-h-[calc(100svh-44px)]">
+      <section className="relative flex-1 flex flex-col justify-center bg-[#070707] text-white border-b border-white/[0.12] overflow-x-clip">
+        <HeroToroidalVortexCanvas variant="hero" />
+        <FilmGrainOverlay opacity={0.48} />
+        <LinedGrid dark withTicks />
 
-      <div className="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 pb-24 md:pb-8">
-        <div className="flex justify-end mb-3"><HelpButton onClick={openHelp} /></div>
+        <div className="relative z-10 mx-auto w-full max-w-[1440px] px-4 sm:px-8 lg:px-10 py-14 sm:py-20">
+          <div className="max-w-3xl mx-auto flex flex-col items-center text-center space-y-4">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45">
+              Level {userLevel} · {selectedSemester === 1 ? "1st" : selectedSemester === 2 ? "2nd" : "Active"} Semester
+            </span>
 
-        {/* ═══ TABS & SEMESTER TOGGLE ═══ */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mb-6">
-          <div className="flex flex-wrap gap-1 bg-navy/10 p-1 rounded-xl">
-            <button
-              onClick={() => setActiveTab("classes")}
-              className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === "classes" ? "bg-snow text-navy shadow-[2px_2px_0_0_#000]" : "text-slate hover:text-navy"}`}
-            >
-              Classes
-            </button>
-            {showExamsTab && (
-              <button
-                onClick={() => setActiveTab("exams")}
-                className={`px-4 py-2 rounded-lg text-sm font-bold transition-all flex items-center gap-2 ${activeTab === "exams" ? "bg-snow text-navy shadow-[2px_2px_0_0_#000]" : "text-slate hover:text-navy"}`}
-              >
-                Exams
-                {dashboardData?.academicContext?.isExamPeriod && (
-                  <span className="w-2 h-2 rounded-full bg-coral animate-pulse" />
-                )}
-              </button>
-            )}
-            <button
-              onClick={() => setActiveTab("calendar")}
-              className={`px-4 py-2 rounded-lg text-sm font-bold transition-all ${activeTab === "calendar" ? "bg-snow text-navy shadow-[2px_2px_0_0_#000]" : "text-slate hover:text-navy"}`}
-            >
-              Academic Calendar
-            </button>
-          </div>
-          
-          {activeTab !== "calendar" && (
-            <select
-              value={selectedSemester || ""}
-              onChange={(e) => setSelectedSemester(parseInt(e.target.value))}
-              className="bg-snow border-2 border-navy rounded-xl px-4 py-2 text-sm font-bold text-navy shadow-[2px_2px_0_0_#000] cursor-pointer"
-            >
-              <option value="1">1st Semester</option>
-              <option value="2">2nd Semester</option>
-            </select>
-          )}
-        </div>
+            <TextReveal
+              as="h1"
+              trigger="onAppear"
+              duration={140}
+              pause={0}
+              delay={0}
+              text="Class Schedule."
+              revealColor="#F02B42"
+              revealColor2="#FFFFFF"
+              beforeColor="rgba(255,255,255,0.14)"
+              afterColor="#FFFFFF"
+              className="font-display font-normal tracking-[-0.035em] text-4xl sm:text-5xl lg:text-6xl text-white leading-[1.02]"
+            />
 
-        {loading ? (
-          <div className="space-y-4">
-            <div className="bg-snow border-4 border-navy rounded-3xl p-8 animate-pulse space-y-4">
-              <div className="h-6 bg-cloud rounded-lg w-1/3" />
-              <div className="h-4 bg-cloud rounded-lg w-1/2" />
-              <div className="h-48 bg-cloud rounded-2xl" />
+            <p className="text-sm sm:text-base text-white/65 max-w-lg leading-relaxed">
+              {nextClass && isLecturePeriod ? (
+                <>
+                  <span className="text-[#84CC3D] font-semibold">
+                    {nextClass.resource.isOngoing ? "Happening now:" : "Up next:"}
+                  </span>{" "}
+                  {nextClass.resource.classSession.courseCode} · {nextClass.resource.classSession.venue} ·{" "}
+                  {nextClass.resource.isOngoing
+                    ? `ends ${format(nextClass.end, "h:mm a")}`
+                    : format(nextClass.start, "EEE, h:mm a")}
+                </>
+              ) : (
+                "Weekly classes, live updates, and offline exports."
+              )}
+            </p>
+
+            {/* Clean centered segmented toggles with labels + compact exports */}
+            <div className="flex flex-wrap items-end justify-center gap-4 pt-4">
+              {/* View Mode Toggle */}
+              <div className="flex flex-col items-center gap-1.5">
+                <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/45">
+                  Switch View
+                </span>
+                <div
+                  role="tablist"
+                  aria-label="Schedule view"
+                  className="inline-flex items-stretch border border-white/20 bg-white/[0.04] p-0.5"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "classes"}
+                    data-cursor="button"
+                    onClick={() => setActiveTab("classes")}
+                    className={`px-4 py-2 text-xs font-bold transition-colors ${
+                      activeTab === "classes"
+                        ? "bg-[#F02B42] text-white"
+                        : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    Classes
+                  </button>
+                  {showExamsTab && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "exams"}
+                      data-cursor="button"
+                      onClick={() => setActiveTab("exams")}
+                      className={`inline-flex items-center gap-2 px-4 py-2 text-xs font-bold transition-colors ${
+                        activeTab === "exams"
+                          ? "bg-[#E0B434] text-[#070707]"
+                          : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                      }`}
+                    >
+                      <span>Exams</span>
+                      {dashboardData?.academicContext?.isExamPeriod && (
+                        <span className="nd-keep-circle w-1.5 h-1.5 rounded-full bg-[#F02B42] animate-pulse" />
+                      )}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={activeTab === "calendar"}
+                    data-cursor="button"
+                    onClick={() => setActiveTab("calendar")}
+                    className={`px-4 py-2 text-xs font-bold transition-colors ${
+                      activeTab === "calendar"
+                        ? "bg-[#3EA898] text-[#070707]"
+                        : "text-white/75 hover:text-white hover:bg-white/[0.06]"
+                    }`}
+                  >
+                    Calendar
+                  </button>
+                </div>
+              </div>
+
+              {/* Semester Segmented Toggle */}
+              {activeTab !== "calendar" && (
+                <div className="flex flex-col items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-[0.18em] text-white/45">
+                    <span>Semester</span>
+                    {loading && (
+                      <GearSpinner size={10} className="text-[#84CC3D]" label="Updating semester" />
+                    )}
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Semester"
+                    className="inline-flex items-stretch border border-white/20 bg-white/[0.04] p-0.5"
+                  >
+                    {([1, 2] as const).map((sem) => (
+                      <button
+                        key={sem}
+                        type="button"
+                        data-cursor="button"
+                        onClick={() => setSelectedSemester(sem)}
+                        className={`px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider transition-colors ${
+                          selectedSemester === sem
+                            ? "bg-white text-[#070707]"
+                            : "text-white/70 hover:text-white hover:bg-white/[0.06]"
+                        }`}
+                      >
+                        {sem === 1 ? "1st Sem" : "2nd Sem"}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Compact Exports */}
+              <div className="flex flex-col items-center gap-1.5">
+                <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-white/45">
+                  Export
+                </span>
+                <div className="inline-flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={downloadIcs}
+                    disabled={classes.length === 0}
+                    data-cursor="button"
+                    className="px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider border border-white/20 bg-white/[0.06] text-white/85 hover:bg-white hover:text-[#070707] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    .ICS
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadSchedule}
+                    disabled={classes.length === 0}
+                    data-cursor="button"
+                    className="px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider border border-white/20 bg-white/[0.06] text-white/85 hover:bg-white hover:text-[#070707] transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={downloadPdf}
+                    disabled={downloadingPdf || classes.length === 0}
+                    data-cursor="button"
+                    className="px-3 py-2 text-[11px] font-mono font-bold uppercase tracking-wider border border-[#84CC3D] bg-[#84CC3D] text-[#070707] hover:bg-white hover:border-white transition-colors disabled:opacity-35 disabled:cursor-not-allowed"
+                  >
+                    {downloadingPdf ? "…" : "PDF"}
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
-        ) : (
-          <>
+        </div>
+      </section>
 
+      {/* Full-width 4-tile IESA signal palette summary strip */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 border-b border-[#070707]">
+        {[
+          { label: "Today", value: todaysClasses.length, bg: "#F02B42", ink: "#FFFFFF" },
+          { label: "Lectures", value: classStats.lectures, bg: "#8E74D1", ink: "#FFFFFF" },
+          { label: "Practicals", value: classStats.practicals, bg: "#E0B434", ink: "#070707" },
+          { label: "Tutorials", value: classStats.tutorials, bg: "#3EA898", ink: "#070707" },
+        ].map((tile) => (
+          <div
+            key={tile.label}
+            className="px-5 sm:px-7 py-5 flex items-center justify-between gap-3 border-r last:border-r-0 border-black/15"
+            style={{ backgroundColor: tile.bg, color: tile.ink }}
+          >
+            <span className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] opacity-85">
+              {tile.label}
+            </span>
+            <span className="font-display font-bold text-2xl sm:text-3xl leading-none">
+              {tile.value}
+            </span>
+          </div>
+        ))}
+      </div>
+      </div>
+
+      {/* ═══════════════════════════════════════════════════════
+          ARCHITECTURAL TIMETABLE DRAFTING WORKSPACE
+          ═══════════════════════════════════════════════════════ */}
+      <section className="relative overflow-x-clip bg-[#F2F2F2]">
+        <LinedGrid withTicks />
+        <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10 py-10 sm:py-14 space-y-8">
         {activeTab === "classes" && !isLecturePeriod && (
-          <div className="mb-4 bg-lavender border-[3px] border-navy rounded-2xl p-4 shadow-[3px_3px_0_0_#000] flex items-center gap-3">
-            <svg aria-hidden="true" className="w-6 h-6 text-navy shrink-0" fill="none" viewBox="0 0 24 24" strokeWidth="2.5" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-            </svg>
-            <p className="text-sm font-bold text-navy">Lectures have concluded for this semester. Your timetable is displayed for reference only.</p>
+          <div className="bg-[#161012] text-white border-2 border-[#8E1121] border-l-4 border-l-[#F02B42] px-5 py-4 flex items-center gap-3">
+            <span className="px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase shrink-0">NOTICE</span>
+            <p className="text-xs sm:text-sm font-medium text-white/85">Lectures have concluded for this semester. Your timetable is displayed for reference only.</p>
           </div>
         )}
 
         {activeTab === "classes" && (screenSize !== "desktop" && nextClass && isLecturePeriod) && (
-          <div className="sticky top-18 z-20 mb-4 lg:hidden">
+          <div className="sticky top-14 z-20 lg:hidden">
             <button
               onClick={() => {
                 setDate(nextClass.start);
                 setView("day");
                 setDetailEvent(nextClass);
               }}
-              className="w-full bg-lime-light border-[3px] border-navy rounded-b-2xl px-4 py-3 shadow-[4px_4px_0_0_#000] text-left press-3 press-navy"
+              data-cursor="button"
+              className={`${TACTILE_CRIMSON} w-full px-4 py-3 text-left flex-col !items-start gap-0.5`}
             >
-              <p className="text-[10px] font-bold text-navy uppercase tracking-[0.12em]">{nextClass.resource.isOngoing ? "Ongoing Class" : "Next Class"}</p>
-              <p className="font-display font-black text-base text-navy leading-tight mt-0.5">
-                {nextClass.resource.classSession.courseCode} • {nextClass.resource.isOngoing ? `Now • ends ${format(nextClass.end, "h:mm a")}` : format(nextClass.start, "EEE, h:mm a")}
-              </p>
-              <p className="text-xs text-slate truncate mt-0.5">
-                {nextClass.resource.classSession.venue} • {nextClass.resource.classSession.lecturer || "Lecturer TBA"}
-              </p>
+              <span className="font-mono text-[10px] uppercase tracking-[0.14em] text-white/85">
+                {nextClass.resource.isOngoing ? "Ongoing Class" : "Next Class"}
+              </span>
+              <span className="font-display font-bold text-base text-white leading-tight">
+                {nextClass.resource.classSession.courseCode} · {nextClass.resource.isOngoing ? `Now · ends ${format(nextClass.end, "h:mm a")}` : format(nextClass.start, "EEE, h:mm a")}
+              </span>
+              <span className="text-xs text-white/75 truncate">
+                {nextClass.resource.classSession.venue} · {nextClass.resource.classSession.lecturer || "Lecturer TBA"}
+              </span>
             </button>
           </div>
         )}
 
-        {activeTab === "classes" ? (
-          <>
-        {/* ═══════════════════════════════════════════════════════
-            HERO BENTO
-            ═══════════════════════════════════════════════════════ */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 mb-6">
-          {/* Title card */}
-          <div className="lg:col-span-12 bg-sunny border-[3px] border-navy rounded-[2rem] p-8 md:p-10 relative overflow-hidden min-h-[200px] flex flex-col justify-between">
-            <div className="absolute -bottom-12 -right-12 w-36 h-36 rounded-full bg-navy/8 pointer-events-none" />
-            <svg aria-hidden="true" className="absolute top-6 right-10 w-5 h-5 text-navy/12 pointer-events-none" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M12 0l1.5 7.5L21 9l-7.5 1.5L12 18l-1.5-7.5L3 9l7.5-1.5z" />
-            </svg>
-
-            <div>
-              <p className="text-[10px] font-bold text-navy/40 uppercase tracking-[0.15em] mb-2">Level {userLevel}</p>
-              <h1 className="font-display font-black text-3xl md:text-4xl text-navy leading-[0.95]">
-                Class Schedule
-              </h1>
-              <p className="text-sm text-navy/50 mt-3 max-w-md">
-                Lectures, practicals &amp; tutorials for the week.
-              </p>
-            </div>
-
-            {/* Stats row */}
-            <div className="flex flex-wrap gap-3 mt-5">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-snow/60 text-[10px] font-bold text-navy uppercase tracking-[0.08em]">
-                <span className="w-1.5 h-1.5 rounded-full bg-navy" />
-                {todaysClasses.length} Today
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-snow/60 text-[10px] font-bold text-navy uppercase tracking-[0.08em]">
-                <span className="w-1.5 h-1.5 rounded-full bg-teal" />
-                {classStats.total} This Week
-              </span>
-              {[
-                { label: `${classStats.lectures} Lectures`, dot: "bg-navy" },
-                { label: `${classStats.practicals} Practicals`, dot: "bg-coral" },
-                { label: `${classStats.tutorials} Tutorials`, dot: "bg-teal" },
-                ...(classStats.cancelled > 0 ? [{ label: `${classStats.cancelled} Cancelled`, dot: "bg-slate" }] : []),
-              ].map((s) => (
-                <span key={s.label} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-snow/60 text-[10px] font-bold text-navy uppercase tracking-[0.08em]">
-                  <span className={`w-2.5 h-2.5 rounded-full ${s.dot}`} /> {s.label}
-                </span>
-              ))}
-            </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-5">
-              <button onClick={downloadSchedule} disabled={classes.length === 0} className="bg-navy border-[3px] border-lime press-3 press-lime rounded-2xl p-4 flex items-center gap-3 group disabled:opacity-40">
-              <div className="w-9 h-9 rounded-xl bg-teal/15 flex items-center justify-center shrink-0">
-                <svg aria-hidden="true" className="w-5 h-5 text-snow" viewBox="0 0 24 24" fill="currentColor">
-                  <path fillRule="evenodd" d="M12 2.25a.75.75 0 0 1 .75.75v11.69l3.22-3.22a.75.75 0 1 1 1.06 1.06l-4.5 4.5a.75.75 0 0 1-1.06 0l-4.5-4.5a.75.75 0 1 1 1.06-1.06l3.22 3.22V3a.75.75 0 0 1 .75-.75Zm-9 13.5a.75.75 0 0 1 .75.75v2.25a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5V16.5a.75.75 0 0 1 1.5 0v2.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V16.5a.75.75 0 0 1 .75-.75Z" clipRule="evenodd" />
-                </svg>
-              </div>
-              <div className="text-left">
-                <p className="font-display font-black text-sm text-snow group-hover:text-snow transition-colors">CSV</p>
-                <p className="text-[10px] text-ghost/40">Spreadsheet</p>
-              </div>
-              </button>
-              <button onClick={downloadPdf} disabled={downloadingPdf || classes.length === 0} className="bg-lime border-[3px] border-navy press-3 press-navy rounded-2xl p-4 flex items-center gap-3 group disabled:opacity-40">
-              <div className="w-9 h-9 rounded-xl bg-navy/10 flex items-center justify-center shrink-0">
-                <svg aria-hidden="true" className="w-5 h-5 text-navy" viewBox="0 0 24 24" fill="currentColor">
-                  <path fillRule="evenodd" d="M5.625 1.5c-1.036 0-1.875.84-1.875 1.875v17.25c0 1.035.84 1.875 1.875 1.875h12.75c1.035 0 1.875-.84 1.875-1.875V12.75A3.75 3.75 0 0 0 16.5 9h-1.875a1.875 1.875 0 0 1-1.875-1.875V5.25A3.75 3.75 0 0 0 9 1.5H5.625ZM7.5 15a.75.75 0 0 1 .75-.75h7.5a.75.75 0 0 1 0 1.5h-7.5A.75.75 0 0 1 7.5 15Zm.75 2.25a.75.75 0 0 0 0 1.5H12a.75.75 0 0 0 0-1.5H8.25Z" clipRule="evenodd" />
-                  <path d="M12.971 1.816A5.23 5.23 0 0 1 14.25 5.25v1.875c0 .207.168.375.375.375H16.5a5.23 5.23 0 0 1 3.434 1.279 9.768 9.768 0 0 0-6.963-6.963Z" />
-                </svg>
-              </div>
-              <div className="text-left">
-                <p className="font-display font-black text-sm text-navy">{downloadingPdf ? "..." : "PDF"}</p>
-                <p className="text-[10px] text-navy/40">Printable</p>
-              </div>
-              </button>
-            </div>
-          </div>
-        </div>
-        </>
-        ) : activeTab === "exams" ? (
+        {activeTab === "exams" ? (
         <>
           {/* ═══════════════════════════════════════════════════════
               UPCOMING EXAMS
               ═══════════════════════════════════════════════════════ */}
           {exams.length > 0 && (
-            <div className="mb-6">
-            <div className="flex items-center gap-3 mb-4">
-              <h2 className="font-display font-black text-xl text-navy">Upcoming Exams</h2>
-              <span className="px-2.5 py-0.5 rounded-md bg-coral-light text-coral text-xs font-bold">{exams.length}</span>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-              {exams
-                .filter(ex => new Date(ex.date + "T23:59:59") >= new Date())
-                .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
-                .map((ex, i) => {
-                  const colors = examTypeStyles[ex.examType] ?? examTypeStyles.written;
-                  const examDate = new Date(ex.date + "T00:00");
-                  const daysUntil = Math.ceil((examDate.getTime() - Date.now()) / 86400000);
-                  const rotation = i % 3 === 1 ? "rotate-[0.5deg] hover:rotate-0" : i % 3 === 2 ? "rotate-[-0.5deg] hover:rotate-0" : "";
-                  const isToday = daysUntil <= 0;
-                  return (
-                    <div key={ex._id} className={`bg-snow border-[3px] border-navy rounded-3xl p-5 shadow-[3px_3px_0_0_#000] transition-all ${rotation} ${isToday ? "ring-2 ring-coral ring-offset-2" : ""}`}>
-                      <div className="flex items-start justify-between mb-3">
-                        <div>
-                          <p className="font-display font-black text-lg text-navy">{ex.courseCode}</p>
-                          <p className="text-xs text-slate line-clamp-1">{ex.courseTitle}</p>
-                        </div>
-                        <div className="flex items-center gap-1.5 shrink-0 ml-2">
-                          <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 ${colors.bg} ${colors.text}`}>{ex.examType}</span>
-                          {isToday && <span className="text-[10px] font-bold uppercase tracking-wider rounded-md px-2 py-1 bg-coral text-snow">Today</span>}
-                        </div>
-                      </div>
-                      <div className="space-y-1.5 text-[10px] font-bold text-slate uppercase tracking-wider">
-                        <p className="flex items-center gap-1.5">
-                          <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path fillRule="evenodd" d="M6.75 2.25A.75.75 0 0 1 7.5 3v1.5h9V3A.75.75 0 0 1 18 3v1.5h.75a3 3 0 0 1 3 3v11.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3H6V3a.75.75 0 0 1 .75-.75Zm13.5 9a1.5 1.5 0 0 0-1.5-1.5H5.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5Z" clipRule="evenodd" /></svg>
-                          {examDate.toLocaleDateString("en-NG", { weekday: "short", day: "numeric", month: "short" })}
-                          {daysUntil > 0 && <span className="ml-1 text-coral normal-case">({daysUntil}d away)</span>}
-                        </p>
-                        <p className="flex items-center gap-1.5">
-                          <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z" clipRule="evenodd" /></svg>
-                          {ex.startTime} – {ex.endTime}
-                        </p>
-                        <p className="flex items-center gap-1.5">
-                          <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><path fillRule="evenodd" d="m11.54 22.351.07.04.028.016a.76.76 0 0 0 .723 0l.028-.015.071-.041a16.975 16.975 0 0 0 1.144-.742 19.58 19.58 0 0 0 2.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 0 0-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 0 0 3.834 3.025ZM12 12.75a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" clipRule="evenodd" /></svg>
-                          {ex.venue}
-                        </p>
-                      </div>
-                    </div>
-                  );
-                })}
-            </div>
-            {exams.filter(ex => new Date(ex.date + "T23:59:59") < new Date()).length > 0 && (
-              <p className="text-xs text-slate font-bold mt-3">{exams.filter(ex => new Date(ex.date + "T23:59:59") < new Date()).length} past exam(s) not shown</p>
-            )}
-          </div>
-        )}
+            <ScrollFocusReveal maxBlur={4} maxShift={12}>
+              <div className="space-y-5">
+                <div className="flex items-center justify-between border-b border-black/15 pb-4">
+                  <div>
+                    <span className="nd-label text-[10px] text-[#F02B42]">01 / EXAM SCHEDULE</span>
+                    <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#070707] mt-1">
+                      Upcoming Exams ({exams.length})
+                    </h2>
+                  </div>
+                </div>
+                <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                  {exams
+                    .filter(ex => new Date(ex.date + "T23:59:59") >= new Date())
+                    .sort((a, b) => a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime))
+                    .map((ex, idx) => {
+                      const examDate = new Date(ex.date + "T00:00");
+                      const daysUntil = Math.ceil((examDate.getTime() - Date.now()) / 86400000);
+                      const isToday = daysUntil <= 0;
+                      return (
+                        <StaggerReveal key={ex._id} index={idx}>
+                          <ChamferFrame
+                            corner="tr"
+                            borderColor={isToday ? "#F02B42" : "#070707"}
+                            depthColor={isToday ? "#F02B42" : "#070707"}
+                            surfaceClassName="bg-white text-[#070707]"
+                            contentClassName="pt-7 pb-6 px-6 space-y-4 h-full"
+                            className="h-full"
+                            centeredDepth
+                          >
+                            <div className="flex items-start justify-between gap-2 border-b border-black/10 pb-3">
+                              <div>
+                                <p className="font-display font-bold text-xl text-[#070707]">{ex.courseCode}</p>
+                                <p className="text-xs text-black/60 line-clamp-1">{ex.courseTitle}</p>
+                              </div>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <span className="px-2 py-0.5 bg-[#070707] text-white font-mono text-[10px] font-bold uppercase">
+                                  {ex.examType}
+                                </span>
+                                {isToday && <span className="px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase">Today</span>}
+                              </div>
+                            </div>
+                            <div className="space-y-1.5 font-mono text-[11px] font-bold text-black/65 uppercase">
+                              <p>
+                                {examDate.toLocaleDateString("en-NG", { weekday: "short", day: "numeric", month: "short" })}
+                                {daysUntil > 0 && <span className="ml-1.5 text-[#F02B42]">({daysUntil}d away)</span>}
+                              </p>
+                              <p>{ex.startTime} – {ex.endTime}</p>
+                              <p>{ex.venue}</p>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => exportExamIcs(ex)}
+                              data-cursor="button"
+                              className="w-full py-2 border border-black/25 bg-[#FAFAFA] hover:bg-[#070707] hover:text-white font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors"
+                            >
+                              Add to Calendar (.ics)
+                            </button>
+                          </ChamferFrame>
+                        </StaggerReveal>
+                      );
+                    })}
+                </div>
+                {exams.filter(ex => new Date(ex.date + "T23:59:59") < new Date()).length > 0 && (
+                  <p className="font-mono text-xs text-black/55 mt-3">
+                    {exams.filter(ex => new Date(ex.date + "T23:59:59") < new Date()).length} past exam(s) archived
+                  </p>
+                )}
+              </div>
+            </ScrollFocusReveal>
+          )}
         </>
-        ) : (
-          <div className="mt-6">
-            <AcademicCalendarTab selectedSemester={selectedSemester} />
+        ) : activeTab === "calendar" ? (
+          <div>
+            <AcademicCalendarTab selectedSemester={selectedSemester} variant="student" />
           </div>
-        )}
+        ) : null}
 
         {activeTab === "classes" && (
           <>
             {/* ═══════════════════════════════════════════════════════
-                TODAY&apos;S CLASSES
+                TODAY'S CLASSES
                 ═══════════════════════════════════════════════════════ */}
         {todaysClasses.length > 0 && (
-          <div className="mb-6">
-            <div className="flex items-center gap-3 mb-4">
-              <h2 className="font-display font-black text-xl text-navy">Today&apos;s Classes</h2>
-            </div>
-            <div className="grid gap-3 md:grid-cols-2">
-              {todaysClasses.map((event, i) => {
-                const { classSession, isCancelled, cancellationReason, classStatus, classStatusNote, isOngoing } = event.resource;
-                const style = typeStyles[classSession.classType] || typeStyles.lecture;
-                const card = todayCardColors[i % todayCardColors.length];
-                const statusMeta = classStatus ? CLASS_STATUS_META[classStatus] : null;
+          <ScrollFocusReveal maxBlur={4} maxShift={12}>
+            <div className="space-y-5">
+              <div className="border-b border-black/15 pb-4">
+                <span className="nd-label text-[10px] text-[#54C1AF]">01 / LIVE SESSIONS</span>
+                <h2 className="font-display font-bold text-2xl sm:text-3xl text-[#070707] mt-1">Today&apos;s Classes</h2>
+              </div>
+              <div className="grid gap-6 md:grid-cols-2">
+                {todaysClasses.map((event, idx) => {
+                  const { classSession, isCancelled, cancellationReason, classStatus, classStatusNote, isOngoing } = event.resource;
+                  const statusMeta = classStatus ? CLASS_STATUS_META[classStatus] : null;
 
-                return (
-                  <button key={event.id} onClick={() => setDetailEvent(event)} className={`text-left w-full ${card.bg} border-[3px] ${card.border} rounded-3xl p-5 ${card.shadow} ${isCancelled ? "opacity-50" : ""} transition-all hover:translate-y-[-1px] cursor-pointer`}>
-                    <div className="flex items-center justify-between mb-3">
-                      <h3 className={`font-display font-black text-lg ${isCancelled ? "line-through text-slate" : card.text}`}>
-                        {classSession.courseCode}
-                      </h3>
-                      <div className="flex items-center gap-2">
-                        <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 ${style.bg} ${style.text}`}>
-                          {classSession.classType}
-                        </span>
-                        {statusMeta && (
-                          <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 ${statusMeta.badge}`}>
-                            {statusMeta.label}
-                          </span>
-                        )}
-                        {isOngoing && (
-                          <span className="text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 bg-teal text-navy">Live</span>
-                        )}
-                        {isCancelled && (
-                          <span className="text-[10px] font-bold uppercase tracking-wider rounded-md px-2.5 py-1 bg-coral text-snow">Cancelled</span>
-                        )}
-                      </div>
-                    </div>
-                    <p className={`text-xs ${card.sub} mb-3`}>{classSession.courseTitle}</p>
-                    <div className={`flex flex-wrap items-center gap-3 text-[10px] font-bold uppercase tracking-wider ${card.sub}`}>
-                      <span className="flex items-center gap-1.5">
-                        <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z" clipRule="evenodd" />
-                        </svg>
-                        {format(event.start, "h:mm a")} – {format(event.end, "h:mm a")}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M11.54 22.351l.07.04.028.016a.76.76 0 0 0 .723 0l.028-.015.071-.041a16.975 16.975 0 0 0 1.144-.742 19.58 19.58 0 0 0 2.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 0 0-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 0 0 2.682 2.282 16.975 16.975 0 0 0 1.145.742ZM12 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" clipRule="evenodd" />
-                        </svg>
-                        {classSession.venue}
-                      </span>
-                      <span className="flex items-center gap-1.5">
-                        <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z" clipRule="evenodd" />
-                        </svg>
-                        {classSession.lecturer}
-                      </span>
-                    </div>
-                    {isCancelled && cancellationReason && (
-                      <p className="text-xs font-bold text-coral mt-2">Reason: {cancellationReason}</p>
-                    )}
-                    {!isCancelled && classStatusNote && (
-                      <p className="text-xs font-bold text-navy mt-2">Status note: {classStatusNote}</p>
-                    )}
-                  </button>
-                );
-              })}
+                  return (
+                    <StaggerReveal key={event.id} index={idx}>
+                      <ChamferFrame
+                        corner="tl"
+                        borderColor={isOngoing ? "#54C1AF" : isCancelled ? "#9ca3af" : "#070707"}
+                        depthColor={isOngoing ? "#54C1AF" : "#070707"}
+                        surfaceClassName={`bg-white text-[#070707] ${isCancelled ? "opacity-60" : ""}`}
+                        contentClassName="pt-7 pb-6 px-6"
+                        centeredDepth
+                      >
+                        <button onClick={() => setDetailEvent(event)} className="text-left w-full space-y-3 cursor-pointer">
+                          <div className="flex items-center justify-between gap-2 border-b border-black/10 pb-3">
+                            <h3 className={`font-display font-bold text-xl ${isCancelled ? "line-through text-black/45" : "text-[#070707]"}`}>
+                              {classSession.courseCode}
+                            </h3>
+                            <div className="flex items-center gap-1.5">
+                              <span className="px-2.5 py-0.5 bg-[#070707] text-white font-mono text-[10px] font-bold uppercase">
+                                {classSession.classType}
+                              </span>
+                              {statusMeta && (
+                                <span className={`px-2 py-0.5 font-mono text-[10px] font-bold uppercase ${statusMeta.badge}`}>
+                                  {statusMeta.label}
+                                </span>
+                              )}
+                              {isOngoing && (
+                                <span className="px-2 py-0.5 bg-[#54C1AF] text-[#070707] font-mono text-[10px] font-bold uppercase">Live</span>
+                              )}
+                              {isCancelled && (
+                                <span className="px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase">Cancelled</span>
+                              )}
+                            </div>
+                          </div>
+                          <p className="text-sm font-medium text-black/75">{classSession.courseTitle}</p>
+                          <div className="flex flex-wrap items-center gap-4 font-mono text-[11px] font-bold uppercase text-black/55">
+                            <span>{format(event.start, "h:mm a")} – {format(event.end, "h:mm a")}</span>
+                            <span>{classSession.venue}</span>
+                            <span>{classSession.lecturer}</span>
+                          </div>
+                          {isCancelled && cancellationReason && (
+                            <p className="text-xs font-bold text-[#F02B42]">Reason: {cancellationReason}</p>
+                          )}
+                          {!isCancelled && classStatusNote && (
+                            <p className="text-xs font-bold text-[#070707]">Status: {classStatusNote}</p>
+                          )}
+                        </button>
+                      </ChamferFrame>
+                    </StaggerReveal>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          </ScrollFocusReveal>
         )}
 
         {/* ═══════════════════════════════════════════════════════
-            CALENDAR
+            CALENDAR MATRIX
             ═══════════════════════════════════════════════════════ */}
-        <div className="overflow-hidden">
-          <div className="flex flex-col gap-3 mb-5">
-            <div className="flex items-center gap-3">
-              <h2 className="font-display font-black text-xl text-navy">{currentViewLabel}</h2>
-              <span className="text-[10px] font-bold text-slate uppercase tracking-wider">{format(date, "MMM d, yyyy")}</span>
+        <div
+          className={`bg-white text-[#070707] border-2 border-[#070707] p-4 sm:p-7 space-y-5 transition-opacity duration-200 ${
+            loading ? "opacity-60" : "opacity-100"
+          }`}
+        >
+          <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-black/10 pb-4">
+            <div>
+              <span className="nd-label text-[10px] text-black/45">WEEKLY SCHEDULE</span>
+              <div className="flex flex-wrap items-baseline gap-2.5 mt-1">
+                <h2 className="font-display font-bold text-xl sm:text-2xl text-[#070707]">{currentViewLabel}</h2>
+                <span className="font-mono text-xs text-black/50 uppercase">{format(date, "MMM d, yyyy")}</span>
+              </div>
             </div>
 
-            <div className="flex flex-wrap gap-2">
-              <button
-                onClick={() => {
-                  const today = new Date();
-                  setDate(today);
-                  setView("day");
-                }}
-                className="px-3 py-1.5 rounded-xl bg-snow border-[2px] border-navy text-[10px] font-bold uppercase tracking-wider text-navy press-2 press-black"
-              >
-                Today
-              </button>
-              <button
-                onClick={() => {
-                  const tomorrow = addDays(new Date(), 1);
-                  setDate(tomorrow);
-                  setView("day");
-                }}
-                className="px-3 py-1.5 rounded-xl bg-snow border-[2px] border-navy text-[10px] font-bold uppercase tracking-wider text-navy press-2 press-black"
-              >
-                Tomorrow
-              </button>
-              <button
-                onClick={() => {
-                  const weekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
-                  setDate(weekStart);
-                  setView("week");
-                }}
-                className="px-3 py-1.5 rounded-xl bg-snow border-[2px] border-navy text-[10px] font-bold uppercase tracking-wider text-navy press-2 press-black"
-              >
-                This Week
-              </button>
-            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              {/* Quick Course Filter */}
+              <input
+                type="search"
+                value={courseQuery}
+                onChange={(e) => setCourseQuery(e.target.value)}
+                placeholder="Filter course code or title…"
+                aria-label="Filter courses"
+                className="w-full sm:w-52 px-3 py-1.5 text-xs border border-black/20 bg-[#FAFAFA] text-[#070707] placeholder:text-black/40 focus:outline-none focus:border-[#070707]"
+              />
 
-            <div className="flex flex-wrap gap-2">
-              {VIEW_OPTIONS.map((option) => (
+              {/* Date Step + Quick Jump Segmented Rail */}
+              <div className="inline-flex items-stretch border border-black/20 bg-[#FAFAFA] p-0.5">
                 <button
-                  key={option.key}
-                  onClick={() => setView(option.key)}
-                  className={`px-3 py-1.5 rounded-xl border-[2px] text-[10px] font-bold uppercase tracking-wider transition-all ${
-                    view === option.key
-                      ? "bg-navy text-snow border-lime press-2 press-lime"
-                      : "bg-snow text-navy border-navy press-2 press-black"
-                  }`}
+                  type="button"
+                  onClick={() => stepDate(-1)}
+                  aria-label="Previous period"
+                  data-cursor="button"
+                  className="px-2.5 py-1.5 text-xs font-mono text-[#070707] hover:bg-[#0B0B0B] hover:text-white transition-colors"
                 >
-                  {option.label}
+                  ‹
                 </button>
-              ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDate(new Date());
+                    setView("day");
+                  }}
+                  data-cursor="button"
+                  className="px-2.5 sm:px-3 py-1.5 text-[11px] font-bold text-[#070707] border-x border-black/10 hover:bg-white transition-colors"
+                >
+                  Today
+                </button>
+                <button
+                  type="button"
+                  onClick={() => stepDate(1)}
+                  aria-label="Next period"
+                  data-cursor="button"
+                  className="px-2.5 py-1.5 text-xs font-mono text-[#070707] hover:bg-[#0B0B0B] hover:text-white transition-colors"
+                >
+                  ›
+                </button>
+              </div>
+
+              <div className="inline-flex items-stretch border border-black/20 bg-[#FAFAFA] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDate(addDays(new Date(), 1));
+                    setView("day");
+                  }}
+                  data-cursor="button"
+                  className="px-2.5 sm:px-3 py-1.5 text-[11px] font-bold text-black/75 hover:text-[#070707] hover:bg-white transition-colors"
+                >
+                  Tomorrow
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDate(startOfWeek(new Date(), { weekStartsOn: 1 }));
+                    setView("week");
+                  }}
+                  data-cursor="button"
+                  className="px-2.5 sm:px-3 py-1.5 text-[11px] font-bold text-black/75 border-l border-black/10 hover:text-[#070707] hover:bg-white transition-colors"
+                >
+                  This Week
+                </button>
+              </div>
+
+              {/* Calendar Granularity Segmented Rail */}
+              <div className="inline-flex items-stretch border border-black/20 bg-[#FAFAFA] p-0.5">
+                {VIEW_OPTIONS.map((option) => (
+                  <button
+                    type="button"
+                    key={option.key}
+                    onClick={() => setView(option.key)}
+                    data-cursor="button"
+                    className={`px-2.5 sm:px-3.5 py-1.5 text-[11px] font-bold transition-colors ${
+                      view === option.key
+                        ? "bg-[#0B0B0B] text-white"
+                        : "text-black/70 hover:text-[#070707] hover:bg-white"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
             </div>
           </div>
 
-          <div className="overflow-x-auto pb-2">
-            <div className={view === "day" ? "min-w-full" : "min-w-[760px]"}>
+          {classes.length === 0 && !loading && (
+            <div className="bg-[#FAFAFA] border border-dashed border-black/20 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-black/65">
+                No classes published for <strong className="text-[#070707]">Level {userLevel}</strong> ·{" "}
+                {selectedSemester === 1 ? "1st" : "2nd"} Semester yet.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedSemester(selectedSemester === 1 ? 2 : 1)}
+                className="font-mono text-[10px] font-bold uppercase tracking-wider text-[#F02B42] hover:underline self-start sm:self-auto"
+              >
+                Switch to {selectedSemester === 1 ? "2nd" : "1st"} Sem →
+              </button>
+            </div>
+          )}
+
+          {view !== "day" && view !== "agenda" && (
+            <p className="md:hidden font-mono text-[10px] uppercase tracking-wider text-black/45">
+              Swipe grid horizontally to see all days →
+            </p>
+          )}
+
+          <div className="overflow-x-auto pb-2 -mx-1 px-1">
+            <div className={view === "day" || view === "agenda" ? "min-w-full" : "min-w-[680px]"}>
               <div className="timetable-calendar" ref={calendarRef}>
                 <Calendar
                   localizer={localizer}
@@ -1042,23 +1278,21 @@ function TimetableContent() {
           </div>
 
           {/* Legend */}
-          <div className="mt-5 pt-5 border-t-[3px] border-navy/10 flex flex-wrap gap-5">
+          <div className="mt-5 pt-5 border-t border-black/10 flex flex-wrap gap-5">
             {[
-              { label: "Lecture", dot: "bg-navy" },
-              { label: "Practical", dot: "bg-coral" },
-              { label: "Tutorial", dot: "bg-teal" },
-              { label: "Collision", dot: "bg-coral border border-navy" },
-              { label: "Cancelled", dot: "bg-slate opacity-50" },
+              { label: "Lecture", dot: "bg-[#8E74D1]" },
+              { label: "Practical", dot: "bg-[#F02B42]" },
+              { label: "Tutorial", dot: "bg-[#3EA898]" },
+              { label: "Collision", dot: "bg-[#E0B434] border border-[#070707]" },
+              { label: "Cancelled", dot: "bg-black/30 opacity-60" },
             ].map((l) => (
               <div key={l.label} className="flex items-center gap-2">
-                <div className={`w-3.5 h-3.5 rounded-full ${l.dot}`} />
-                <span className="text-[10px] font-bold text-slate uppercase tracking-wider">{l.label}</span>
+                <div className={`w-3 h-3 ${l.dot}`} />
+                <span className="font-mono text-[10px] font-bold text-black/60 uppercase tracking-[0.14em]">{l.label}</span>
               </div>
             ))}
           </div>
-          </div>
-        </>
-        )}
+        </div>
         </>
         )}
 
@@ -1073,24 +1307,27 @@ function TimetableContent() {
             return (
               <div className="space-y-5">
                 {/* Header */}
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start justify-between gap-3 border-b border-black/10 pb-4">
                   <div>
-                    <h2 className="font-display font-black text-2xl text-navy leading-tight">
+                    <span className="font-mono text-[10px] uppercase tracking-[0.16em] text-[#F02B42]">
+                      Class Details
+                    </span>
+                    <h2 className="font-display font-bold text-2xl text-[#070707] leading-tight mt-0.5">
                       {classSession.courseCode}
                     </h2>
-                    <p className="text-sm text-slate mt-1">{classSession.courseTitle}</p>
+                    <p className="text-sm text-black/60 mt-1">{classSession.courseTitle}</p>
                   </div>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-3 py-1.5 ${style.bg} ${style.text}`}>
+                  <div className="flex flex-wrap items-center justify-end gap-1.5 shrink-0">
+                    <span className={`font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 ${style.bg} ${style.text}`}>
                       {classSession.classType}
                     </span>
                     {statusMeta && (
-                      <span className={`text-[10px] font-bold uppercase tracking-wider rounded-md px-3 py-1.5 ${statusMeta.badge}`}>
+                      <span className={`font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 ${statusMeta.badge}`}>
                         {statusMeta.label}
                       </span>
                     )}
                     {isCancelled && (
-                      <span className="text-[10px] font-bold uppercase tracking-wider rounded-md px-3 py-1.5 bg-coral text-snow">
+                      <span className="font-mono text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 bg-[#F02B42] text-white">
                         Cancelled
                       </span>
                     )}
@@ -1098,67 +1335,47 @@ function TimetableContent() {
                 </div>
 
                 {/* Info Grid */}
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   {[
                     {
                       label: "Time",
                       value: `${format(detailEvent.start, "h:mm a")} – ${format(detailEvent.end, "h:mm a")}`,
-                      icon: (
-                        <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M12 2.25c-5.385 0-9.75 4.365-9.75 9.75s4.365 9.75 9.75 9.75 9.75-4.365 9.75-9.75S17.385 2.25 12 2.25ZM12.75 6a.75.75 0 0 0-1.5 0v6c0 .414.336.75.75.75h4.5a.75.75 0 0 0 0-1.5h-3.75V6Z" clipRule="evenodd" />
-                        </svg>
-                      ),
                     },
                     {
                       label: "Day",
                       value: `${classSession.day} · ${format(detailEvent.start, "MMM d, yyyy")}`,
-                      icon: (
-                        <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M6.75 2.25A.75.75 0 0 1 7.5 3v1.5h9V3A.75.75 0 0 1 18 3v1.5h.75a3 3 0 0 1 3 3v11.25a3 3 0 0 1-3 3H5.25a3 3 0 0 1-3-3V7.5a3 3 0 0 1 3-3H6V3a.75.75 0 0 1 .75-.75Zm13.5 9a1.5 1.5 0 0 0-1.5-1.5H5.25a1.5 1.5 0 0 0-1.5 1.5v7.5a1.5 1.5 0 0 0 1.5 1.5h13.5a1.5 1.5 0 0 0 1.5-1.5v-7.5Z" clipRule="evenodd" />
-                        </svg>
-                      ),
                     },
                     {
                       label: "Venue",
                       value: classSession.venue,
-                      icon: (
-                        <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M11.54 22.351l.07.04.028.016a.76.76 0 0 0 .723 0l.028-.015.071-.041a16.975 16.975 0 0 0 1.144-.742 19.58 19.58 0 0 0 2.683-2.282c1.944-1.99 3.963-4.98 3.963-8.827a8.25 8.25 0 0 0-16.5 0c0 3.846 2.02 6.837 3.963 8.827a19.58 19.58 0 0 0 2.682 2.282 16.975 16.975 0 0 0 1.145.742ZM12 13.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" clipRule="evenodd" />
-                        </svg>
-                      ),
                     },
                     {
                       label: "Lecturer",
-                      value: classSession.lecturer,
-                      icon: (
-                        <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor">
-                          <path fillRule="evenodd" d="M7.5 6a4.5 4.5 0 1 1 9 0 4.5 4.5 0 0 1-9 0ZM3.751 20.105a8.25 8.25 0 0 1 16.498 0 .75.75 0 0 1-.437.695A18.683 18.683 0 0 1 12 22.5c-2.786 0-5.433-.608-7.812-1.7a.75.75 0 0 1-.437-.695Z" clipRule="evenodd" />
-                        </svg>
-                      ),
+                      value: classSession.lecturer || "TBA",
                     },
                   ].map((item) => (
-                    <div key={item.label} className="bg-ghost rounded-2xl p-4 border-[2px] border-cloud">
-                      <div className="flex items-center gap-2 mb-2">
-                        <span className="text-slate">{item.icon}</span>
-                        <span className="text-[10px] font-bold text-slate uppercase tracking-[0.12em]">{item.label}</span>
-                      </div>
-                      <p className="text-sm font-bold text-navy">{item.value}</p>
+                    <div key={item.label} className="bg-[#FAFAFA] border border-black/15 p-3.5">
+                      <span className="font-mono text-[9px] font-bold text-black/45 uppercase tracking-[0.16em]">
+                        {item.label}
+                      </span>
+                      <p className="text-sm font-bold text-[#070707] mt-1">{item.value}</p>
                     </div>
                   ))}
                 </div>
 
                 {/* Extra details */}
-                <div className="flex flex-wrap gap-2">
-                  <span className="bg-cloud rounded-md px-3 py-1.5 text-[10px] font-bold text-navy uppercase tracking-wider">
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <span className="bg-[#F2F2F2] border border-black/15 px-2.5 py-1 font-mono text-[10px] font-bold text-[#070707] uppercase tracking-wider">
                     Level {classSession.level}
                   </span>
                   {classSession.recurring && (
-                    <span className="bg-teal-light rounded-md px-3 py-1.5 text-[10px] font-bold text-teal uppercase tracking-wider">
+                    <span className="bg-[#ECF6F4] border border-[#3EA898]/40 px-2.5 py-1 font-mono text-[10px] font-bold text-[#15574D] uppercase tracking-wider">
                       Recurring Weekly
                     </span>
                   )}
                   {canUpdateClassStatus && (
                     <button
+                      type="button"
                       onClick={() => {
                         setStatusClassId(classSession._id);
                         setStatusDate(format(detailEvent.start, "yyyy-MM-dd"));
@@ -1166,31 +1383,32 @@ function TimetableContent() {
                         setStatusNote("");
                         setShowStatusModal(true);
                       }}
-                      className="bg-lime border-[2px] border-navy rounded-md px-3 py-1.5 text-[10px] font-bold text-navy uppercase tracking-wider press-2 press-navy"
+                      data-cursor="button"
+                      className={`${TACTILE_DARK} ml-auto px-3.5 py-1.5 text-[11px] font-bold`}
                     >
-                      Update Class Status
+                      Update Status
                     </button>
                   )}
                 </div>
 
                 {/* Cancellation notice */}
                 {isCancelled && (
-                  <div className="bg-coral-light border-[2px] border-coral/30 rounded-2xl p-4">
-                    <p className="text-xs font-bold text-coral uppercase tracking-wider mb-1">
+                  <div className="bg-[#FFF1F2] border border-[#F02B42]/40 border-l-4 border-l-[#F02B42] p-4">
+                    <p className="font-mono text-[10px] font-bold text-[#F02B42] uppercase tracking-[0.14em] mb-1">
                       Class Cancelled
                     </p>
                     {cancellationReason && (
-                      <p className="text-sm text-navy">{cancellationReason}</p>
+                      <p className="text-sm text-[#070707]">{cancellationReason}</p>
                     )}
                   </div>
                 )}
 
                 {!isCancelled && statusMeta && classStatusNote && (
-                  <div className="bg-sunny-light border-[2px] border-sunny/40 rounded-2xl p-4">
-                    <p className="text-xs font-bold text-navy uppercase tracking-wider mb-1">
+                  <div className="bg-[#FBF6E6] border border-[#E0B434]/50 border-l-4 border-l-[#E0B434] p-4">
+                    <p className="font-mono text-[10px] font-bold text-[#6E5409] uppercase tracking-[0.14em] mb-1">
                       Status Note
                     </p>
-                    <p className="text-sm text-navy">{classStatusNote}</p>
+                    <p className="text-sm text-[#070707]">{classStatusNote}</p>
                   </div>
                 )}
               </div>
@@ -1201,12 +1419,12 @@ function TimetableContent() {
         <Modal isOpen={showStatusModal} onClose={() => setShowStatusModal(false)} title="Update Class Status" size="md">
           <div className="space-y-4">
             <div className="space-y-1.5">
-              <label htmlFor="status-class" className="text-[10px] font-bold text-slate uppercase tracking-[0.12em]">Class</label>
+              <label htmlFor="status-class" className="font-mono text-[10px] font-bold text-black/55 uppercase tracking-[0.14em]">Class</label>
               <select
                 id="status-class"
                 value={statusClassId}
                 onChange={(e) => setStatusClassId(e.target.value)}
-                className="w-full px-4 py-3 bg-ghost border-[3px] border-navy text-sm text-navy rounded-xl focus:outline-none focus:border-teal transition-all"
+                className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-black/25 text-sm text-[#070707] focus:outline-none focus:border-[#070707] transition-colors"
               >
                 <option value="">Choose a class…</option>
                 {classes.map((cls) => (
@@ -1215,61 +1433,68 @@ function TimetableContent() {
               </select>
             </div>
 
-            <div className="space-y-1.5">
-              <label htmlFor="status-date" className="text-[10px] font-bold text-slate uppercase tracking-[0.12em]">Date</label>
-              <input
-                id="status-date"
-                type="date"
-                value={statusDate}
-                onChange={(e) => setStatusDate(e.target.value)}
-                className="w-full px-4 py-3 bg-ghost border-[3px] border-navy text-sm text-navy rounded-xl focus:outline-none focus:border-teal transition-all"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <div className="space-y-1.5">
+                <label htmlFor="status-date" className="font-mono text-[10px] font-bold text-black/55 uppercase tracking-[0.14em]">Date</label>
+                <input
+                  id="status-date"
+                  type="date"
+                  value={statusDate}
+                  onChange={(e) => setStatusDate(e.target.value)}
+                  className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-black/25 text-sm text-[#070707] focus:outline-none focus:border-[#070707] transition-colors"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="status-value" className="font-mono text-[10px] font-bold text-black/55 uppercase tracking-[0.14em]">Status</label>
+                <select
+                  id="status-value"
+                  value={statusValue}
+                  onChange={(e) => setStatusValue(e.target.value as ClassStatusUpdate["status"])}
+                  className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-black/25 text-sm text-[#070707] focus:outline-none focus:border-[#070707] transition-colors"
+                >
+                  {Object.entries(CLASS_STATUS_META).map(([key, cfg]) => (
+                    <option key={key} value={key}>{cfg.label}</option>
+                  ))}
+                </select>
+              </div>
             </div>
 
             <div className="space-y-1.5">
-              <label htmlFor="status-value" className="text-[10px] font-bold text-slate uppercase tracking-[0.12em]">Status</label>
-              <select
-                id="status-value"
-                value={statusValue}
-                onChange={(e) => setStatusValue(e.target.value as ClassStatusUpdate["status"])}
-                className="w-full px-4 py-3 bg-ghost border-[3px] border-navy text-sm text-navy rounded-xl focus:outline-none focus:border-teal transition-all"
-              >
-                {Object.entries(CLASS_STATUS_META).map(([key, cfg]) => (
-                  <option key={key} value={key}>{cfg.label}</option>
-                ))}
-              </select>
-            </div>
-
-            <div className="space-y-1.5">
-              <label htmlFor="status-note" className="text-[10px] font-bold text-slate uppercase tracking-[0.12em]">Note (optional)</label>
+              <label htmlFor="status-note" className="font-mono text-[10px] font-bold text-black/55 uppercase tracking-[0.14em]">Note (optional)</label>
               <textarea
                 id="status-note"
                 value={statusNote}
                 onChange={(e) => setStatusNote(e.target.value)}
                 rows={3}
-                placeholder="Why this status update?"
-                className="w-full px-4 py-3 bg-ghost border-[3px] border-navy text-sm text-navy rounded-xl focus:outline-none focus:border-teal transition-all resize-none"
+                placeholder="Share a quick reason or venue change…"
+                className="w-full px-3.5 py-2.5 bg-[#FAFAFA] border border-black/25 text-sm text-[#070707] focus:outline-none focus:border-[#070707] transition-colors resize-none"
               />
             </div>
 
-            <div className="flex gap-3 pt-2">
+            <div className="flex gap-3 pt-2 border-t border-black/10">
               <button
+                type="button"
                 onClick={() => setShowStatusModal(false)}
-                className="flex-1 px-4 py-3 rounded-2xl border-[3px] border-navy text-navy font-bold text-xs uppercase tracking-wider hover:bg-cloud transition-colors"
+                data-cursor="button"
+                className={`${TACTILE_LIGHT} flex-1 px-4 py-2.5 text-xs font-bold justify-center`}
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleUpdateClassStatus}
-                disabled={savingStatus}
-                className="flex-1 px-4 py-3 rounded-2xl bg-teal text-navy font-bold text-xs uppercase tracking-wider border-[3px] border-navy press-3 press-navy transition-all disabled:opacity-50"
+                disabled={savingStatus || !statusClassId || !statusDate || !statusValue}
+                data-cursor="button"
+                className={`${TACTILE_CRIMSON} flex-1 px-4 py-2.5 text-xs font-bold justify-center`}
               >
                 {savingStatus ? "Saving..." : "Save Status"}
               </button>
             </div>
           </div>
         </Modal>
-      </div>
+        </div>
+      </section>
     </div>
   );
 }

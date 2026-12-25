@@ -1,14 +1,40 @@
 "use client";
 
 import { useState, useEffect, useCallback } from "react";
+import {
+  BookOpen,
+  Check,
+  ExternalLink,
+  HelpCircle,
+  Plus,
+  RotateCcw,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
+import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
-import { toast } from "sonner";
 import { throwApiError, getErrorMessage } from "@/lib/adminApiError";
 import { ResourceSchema, type ResourceFormData, flattenZodErrors } from "@/lib/schemas";
 import { withAuth, PermissionGate } from "@/lib/withAuth";
-import { ConfirmModal } from "@/components/ui/Modal";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import Pagination from "@/components/ui/Pagination";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import {
+  ADMIN_INPUT,
+  ADMIN_LABEL,
+  ADMIN_PANEL,
+  ADMIN_SELECT,
+  AdminConfirmModal,
+  AdminModal,
+} from "@/components/admin/AdminModal";
+import {
+  TACTILE_CRIMSON,
+  TACTILE_GHOST,
+  TACTILE_SNOW,
+} from "@/components/student/StudentPrimitives";
 
 /* ── Types ─────────────────────────────────────── */
 
@@ -31,18 +57,17 @@ interface Resource {
   createdAt: string;
 }
 
-/* ─── Helpers ───────────────────────────────────── */
-
-const TYPE_BADGE: Record<string, string> = {
-  slide: "bg-lavender-light text-lavender border-[2px] border-lavender",
-  pastQuestion: "bg-coral-light text-coral border-[2px] border-coral",
-  note: "bg-teal-light text-teal border-[2px] border-teal",
-  textbook: "bg-sunny-light text-navy border-[2px] border-navy",
-  video: "bg-navy text-snow border-[2px] border-ghost/20",
+const TYPE_STYLES: Record<string, string> = {
+  slide: "border-[#8E74D1]/45 bg-[#8E74D1]/15 text-[#C4B5FD]",
+  pastQuestion: "border-[#F02B42]/45 bg-[#F02B42]/15 text-[#FF8A96]",
+  note: "border-[#3EA898]/45 bg-[#3EA898]/15 text-[#7DE2D1]",
+  textbook: "border-[#E0B434]/45 bg-[#E0B434]/15 text-[#F6D570]",
+  video: "border-white/25 bg-white/10 text-white",
 };
 
 const RESOURCE_TYPES = ["slide", "pastQuestion", "note", "textbook", "video"] as const;
 const LEVELS = [100, 200, 300, 400, 500];
+const PAGE_SIZE = 20;
 
 /* ─── Component ─────────────────────────────────── */
 
@@ -55,60 +80,108 @@ function AdminResourcesPage() {
   const [tab, setTab] = useState<"pending" | "approved">("pending");
   const [page, setPage] = useState(1);
   const [total, setTotal] = useState(0);
-  const PAGE_SIZE = 20;
+  const [pendingTotal, setPendingTotal] = useState(0);
+  const [approvedTotal, setApprovedTotal] = useState(0);
 
-  const [showAddForm, setShowAddForm] = useState(false);
+  // Server-side filters
+  const [search, setSearch] = useState("");
+  const [levelFilter, setLevelFilter] = useState("");
+  const [typeFilter, setTypeFilter] = useState("");
+  const [semesterFilter, setSemesterFilter] = useState("");
+
+  // Add Modal
+  const [showAddModal, setShowAddModal] = useState(false);
   const [formData, setFormData] = useState<Partial<ResourceFormData>>({});
-  const [fieldErrors, setFieldErrors] = useState<Partial<Record<keyof ResourceFormData, string>>>({});
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<keyof ResourceFormData, string>>
+  >({});
   const [submitting, setSubmitting] = useState(false);
 
+  // Row / Bulk actions
   const [approving, setApproving] = useState<string | null>(null);
-  const [deleting, setDeleting] = useState<string | null>(null);
-  const [deleteConfirm, setDeleteConfirm] = useState<{ isOpen: boolean; id: string }>({ isOpen: false, id: "" });
-  const [revokeConfirm, setRevokeConfirm] = useState<{ isOpen: boolean; id: string }>({ isOpen: false, id: "" });
+  const [deleting, setDeleting] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<Resource | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<Resource | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [bulkProcessing, setBulkProcessing] = useState(false);
 
-  // Review modal state
+  // Review modal
   const [reviewResource, setReviewResource] = useState<Resource | null>(null);
-  const [reviewAction, setReviewAction] = useState<boolean>(true); // true=approve, false=reject
+  const [reviewAction, setReviewAction] = useState(true);
   const [reviewFeedback, setReviewFeedback] = useState("");
 
   const fetchResources = useCallback(async () => {
     setLoading(true);
     try {
       const token = await getAccessToken();
-      const params = new URLSearchParams({
+      const headers: HeadersInit = token ? { Authorization: `Bearer ${token}` } : {};
+
+      const activeParams = new URLSearchParams({
         approved: String(tab === "approved"),
         page: String(page),
         pageSize: String(PAGE_SIZE),
       });
-      const res = await fetch(getApiUrl(`/api/v1/resources?${params}`), {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      if (search.trim()) activeParams.set("search", search.trim());
+      if (levelFilter) activeParams.set("level", levelFilter);
+      if (typeFilter) activeParams.set("type", typeFilter);
+      if (semesterFilter) activeParams.set("semester", semesterFilter);
+
+      const oppParams = new URLSearchParams({
+        approved: String(tab !== "approved"),
+        page: "1",
+        pageSize: "1",
       });
-      if (!res.ok) await throwApiError(res, "load resources");
-      const data = await res.json();
-      const mapped = (data.resources ?? []).map((r: Resource) => ({
+
+      const [activeRes, oppRes] = await Promise.all([
+        fetch(getApiUrl(`/api/v1/resources?${activeParams}`), { headers }),
+        fetch(getApiUrl(`/api/v1/resources?${oppParams}`), { headers }),
+      ]);
+
+      if (!activeRes.ok) await throwApiError(activeRes, "load resources");
+      const activeData = await activeRes.json();
+      const mapped = ((activeData.resources ?? []) as Resource[]).map((r) => ({
         ...r,
         id: r.id || r._id,
       }));
       setResources(mapped);
-      setTotal(data.total ?? 0);
+      const activeTotal = activeData.total ?? 0;
+      setTotal(activeTotal);
+
+      const hasFilters = Boolean(
+        search.trim() || levelFilter || typeFilter || semesterFilter,
+      );
+      if (tab === "pending") {
+        if (!hasFilters) setPendingTotal(activeTotal);
+        if (oppRes.ok) {
+          const oppData = (await oppRes.json()) as { total?: number };
+          setApprovedTotal(oppData.total ?? 0);
+        }
+      } else {
+        if (!hasFilters) setApprovedTotal(activeTotal);
+        if (oppRes.ok) {
+          const oppData = (await oppRes.json()) as { total?: number };
+          setPendingTotal(oppData.total ?? 0);
+        }
+      }
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to load resources"));
     } finally {
       setLoading(false);
     }
-  }, [getAccessToken, tab, page]);
+  }, [getAccessToken, tab, page, search, levelFilter, typeFilter, semesterFilter]);
 
   useEffect(() => {
+    const timer = setTimeout(() => {
+      void fetchResources();
+    }, search ? 300 : 0);
+    return () => clearTimeout(timer);
+  }, [fetchResources, search]);
+
+  const handleTabChange = (nextTab: "pending" | "approved") => {
+    setTab(nextTab);
     setPage(1);
     setSelectedIds(new Set());
-  }, [tab]);
-
-  useEffect(() => {
-    fetchResources();
-  }, [fetchResources]);
+  };
 
   const approveResource = async (id: string, approve: boolean, feedback?: string) => {
     setApproving(id);
@@ -126,7 +199,9 @@ function AdminResourcesPage() {
       toast.success(approve ? "Resource approved" : "Resource rejected");
       setReviewResource(null);
       setReviewFeedback("");
-      fetchResources();
+      setRevokeTarget(null);
+      setSelectedIds(new Set());
+      await fetchResources();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to update resource"));
     } finally {
@@ -134,8 +209,10 @@ function AdminResourcesPage() {
     }
   };
 
-  const deleteResource = async (id: string) => {
-    setDeleting(id);
+  const handleDelete = async () => {
+    if (!deleteTarget) return;
+    const id = deleteTarget.id || deleteTarget._id || "";
+    setDeleting(true);
     try {
       const token = await getAccessToken();
       const res = await fetch(getApiUrl(`/api/v1/resources/${id}`), {
@@ -144,19 +221,25 @@ function AdminResourcesPage() {
       });
       if (!res.ok) await throwApiError(res, "delete resource");
       toast.success("Resource deleted");
-      fetchResources();
+      setDeleteTarget(null);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(id);
+        return next;
+      });
+      await fetchResources();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to delete resource"));
     } finally {
-      setDeleting(null);
+      setDeleting(false);
     }
   };
 
-  /* ─── Bulk actions ─── */
   const toggleSelect = (id: string) => {
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      if (next.has(id)) next.delete(id); else next.add(id);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
       return next;
     });
   };
@@ -165,7 +248,9 @@ function AdminResourcesPage() {
     if (selectedIds.size === resources.length) {
       setSelectedIds(new Set());
     } else {
-      setSelectedIds(new Set(resources.map((r) => r.id || r._id).filter((id): id is string => !!id)));
+      setSelectedIds(
+        new Set(resources.map((r) => r.id || r._id).filter((id): id is string => Boolean(id))),
+      );
     }
   };
 
@@ -176,14 +261,17 @@ function AdminResourcesPage() {
       const token = await getAccessToken();
       const res = await fetch(getApiUrl("/api/v1/resources/bulk-approve"), {
         method: "POST",
-        headers: { "Content-Type": "application/json", ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
         body: JSON.stringify({ resource_ids: [...selectedIds], approved: approve }),
       });
-      if (!res.ok) await throwApiError(res, approve ? "approve all resources" : "reject all resources");
-      const data = await res.json();
+      if (!res.ok) await throwApiError(res, approve ? "approve selected" : "reject selected");
+      const data = (await res.json()) as { message?: string };
       toast.success(data.message || `${selectedIds.size} resources updated`);
       setSelectedIds(new Set());
-      fetchResources();
+      await fetchResources();
     } catch (err) {
       toast.error(getErrorMessage(err, "Bulk action failed"));
     } finally {
@@ -191,7 +279,6 @@ function AdminResourcesPage() {
     }
   };
 
-  /* ─── Form submission with Zod ─── */
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFieldErrors({});
@@ -216,9 +303,9 @@ function AdminResourcesPage() {
       });
       if (!res.ok) await throwApiError(res, "add resource");
       toast.success("Resource added successfully");
-      await fetchResources();
-      setShowAddForm(false);
+      setShowAddModal(false);
       setFormData({});
+      await fetchResources();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to add resource"));
     } finally {
@@ -226,7 +313,10 @@ function AdminResourcesPage() {
     }
   };
 
-  const updateField = <K extends keyof ResourceFormData>(key: K, value: ResourceFormData[K]) => {
+  const updateField = <K extends keyof ResourceFormData>(
+    key: K,
+    value: ResourceFormData[K],
+  ) => {
     setFormData((prev) => ({ ...prev, [key]: value }));
     setFieldErrors((prev) => ({ ...prev, [key]: undefined }));
   };
@@ -234,380 +324,400 @@ function AdminResourcesPage() {
   const totalPages = Math.ceil(total / PAGE_SIZE);
 
   return (
-    <div className="max-w-7xl mx-auto space-y-8">
+    <div className="space-y-6">
       <ToolHelpModal toolId="admin-resources" isOpen={showHelp} onClose={closeHelp} />
-      <div className="flex justify-end mb-3">
-        <HelpButton onClick={openHelp} />
-      </div>
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
-        <div>
-          <p className="text-label uppercase tracking-wider text-slate mb-1">Admin › Academic</p>
-          <h1 className="font-display font-black text-display-lg text-navy leading-tight">
-            Resource <span className="brush-highlight">Library</span>
-          </h1>
-          <p className="text-slate mt-2 font-normal">Manage study materials, past questions, and course resources.</p>
-        </div>
-        <PermissionGate permission="resource:create">
-          <button
-            onClick={() => setShowAddForm((v) => !v)}
-            className="shrink-0 bg-lime border-[3px] border-navy press-3 press-navy px-5 py-3 rounded-2xl font-display text-navy text-sm transition-all flex items-center gap-2"
-          >
-            <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>
-            </svg>
-            {showAddForm ? "Cancel" : "Add Resource"}
-          </button>
-        </PermissionGate>
-      </div>
 
-      {/* Add Resource Form */}
-      {showAddForm && (
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-6 shadow-[3px_3px_0_0_#000]">
-          <p className="font-display font-black text-xl text-navy mb-6">Add New Resource</p>
-          <form onSubmit={handleSubmit} className="space-y-5">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {/* Title */}
-              <div className="sm:col-span-2">
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Title *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. GEG 201 Past Questions 2023"
-                  value={formData.title ?? ""}
-                  onChange={(e) => updateField("title", e.target.value)}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy placeholder:text-slate text-sm focus:outline-none transition-colors ${fieldErrors.title ? "border-coral" : "border-navy focus:border-coral"}`}
-                />
-                {fieldErrors.title && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.title}</p>}
-              </div>
-
-              {/* Description */}
-              <div className="sm:col-span-2">
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Description *</label>
-                <textarea
-                  rows={3}
-                  placeholder="Brief description of this resource…"
-                  value={formData.description ?? ""}
-                  onChange={(e) => updateField("description", e.target.value)}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy placeholder:text-slate text-sm focus:outline-none resize-none transition-colors ${fieldErrors.description ? "border-coral" : "border-navy focus:border-coral"}`}
-                />
-                {fieldErrors.description && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.description}</p>}
-              </div>
-
-              {/* Type */}
-              <div>
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Type *</label>
-                <select
-                  value={formData.type ?? ""}
-                  onChange={(e) => updateField("type", e.target.value as ResourceFormData["type"])}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy text-sm focus:outline-none appearance-none transition-colors ${fieldErrors.type ? "border-coral" : "border-navy focus:border-coral"}`}
-                >
-                  <option value="">Select type…</option>
-                  {RESOURCE_TYPES.map((t) => (
-                    <option key={t} value={t}>{t}</option>
-                  ))}
-                </select>
-                {fieldErrors.type && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.type}</p>}
-              </div>
-
-              {/* Level */}
-              <div>
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Level *</label>
-                <select
-                  value={formData.level ?? ""}
-                  onChange={(e) => updateField("level", Number(e.target.value) as ResourceFormData["level"])}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy text-sm focus:outline-none appearance-none transition-colors ${fieldErrors.level ? "border-coral" : "border-navy focus:border-coral"}`}
-                >
-                  <option value="">Select level…</option>
-                  {LEVELS.map((l) => (
-                    <option key={l} value={l}>{l}L</option>
-                  ))}
-                </select>
-                {fieldErrors.level && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.level}</p>}
-              </div>
-
-              {/* Semester */}
-              <div>
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Semester</label>
-                <div className="flex gap-2">
-                  {(["first", "second"] as const).map((sem) => (
-                    <button
-                      key={sem}
-                      type="button"
-                      onClick={() => updateField("semester", formData.semester === sem ? null : sem)}
-                      className={`flex-1 py-2.5 rounded-xl font-display text-sm border-[3px] transition-all ${
-                        formData.semester === sem
-                          ? "bg-coral text-snow border-navy shadow-[3px_3px_0_0_#000]"
-                          : "bg-ghost border-navy/30 text-slate hover:border-navy hover:text-navy"
-                      }`}
-                    >
-                      {sem === "first" ? "1st Semester" : "2nd Semester"}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Course Code */}
-              <div>
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Course Code *</label>
-                <input
-                  type="text"
-                  placeholder="e.g. GEG201"
-                  value={formData.courseCode ?? ""}
-                  onChange={(e) => updateField("courseCode", e.target.value)}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy placeholder:text-slate text-sm focus:outline-none transition-colors ${fieldErrors.courseCode ? "border-coral" : "border-navy focus:border-coral"}`}
-                />
-                {fieldErrors.courseCode && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.courseCode}</p>}
-              </div>
-
-              {/* Tags */}
-              <div>
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Tags (comma-separated)</label>
-                <input
-                  type="text"
-                  placeholder="e.g. 2023, exam, mcq"
-                  value={formData.tags ?? ""}
-                  onChange={(e) => updateField("tags", e.target.value)}
-                  className="w-full bg-ghost border-[3px] border-navy rounded-xl px-4 py-2.5 font-normal text-navy placeholder:text-slate text-sm focus:outline-none focus:border-coral transition-colors"
-                />
-              </div>
-
-              {/* URL */}
-              <div className="sm:col-span-2">
-                <label className="text-label uppercase tracking-wider text-xs text-slate block mb-2">Google Drive or YouTube URL *</label>
-                <input
-                  type="url"
-                  placeholder="https://drive.google.com/file/d/...  or  https://youtube.com/watch?v=..."
-                  value={formData.url ?? ""}
-                  onChange={(e) => updateField("url", e.target.value)}
-                  className={`w-full bg-ghost border-[3px] rounded-xl px-4 py-2.5 font-normal text-navy placeholder:text-slate text-sm focus:outline-none transition-colors ${fieldErrors.url ? "border-coral" : "border-navy focus:border-coral"}`}
-                />
-                {fieldErrors.url && <p className="text-coral text-xs mt-1 font-normal">{fieldErrors.url}</p>}
-              </div>
-            </div>
-
-            <div className="flex justify-end gap-3 pt-2">
+      <AdminPageHeader
+        kicker="IESAUI® · ACADEMICS"
+        title="Resource Library."
+        subtitle="Review student-submitted study materials, past questions, slides, and reference videos."
+        action={
+          <div className="flex items-center gap-[6px]">
+            <PermissionGate permission="resource:create">
               <button
                 type="button"
-                onClick={() => { setShowAddForm(false); setFormData({}); setFieldErrors({}); }}
-                className="bg-transparent border-[3px] border-navy px-5 py-2.5 rounded-xl font-display text-navy text-sm hover:bg-ghost transition-colors"
+                onClick={() => {
+                  setFormData({});
+                  setFieldErrors({});
+                  setShowAddModal(true);
+                }}
+                className={`${TACTILE_CRIMSON} nd-tactile-join-left inline-flex items-center gap-2 px-5 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
               >
-                Cancel
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Resource</span>
               </button>
-              <button type="submit"
-                disabled={submitting}
-                className="bg-lime border-[3px] border-navy press-3 press-navy px-6 py-2.5 rounded-xl text-body text-navy text-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-              >
-                {submitting ? (
-                  <><div className="w-4 h-4 border-[2px] border-navy border-t-transparent rounded-full animate-spin" /> Adding…</>
-                ) : "Add Resource"}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            </PermissionGate>
+            <button
+              type="button"
+              onClick={openHelp}
+              className={`${TACTILE_GHOST} nd-tactile-join-right inline-flex items-center gap-1.5 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              <HelpCircle className="h-3.5 w-3.5" />
+              <span>Guide</span>
+            </button>
+          </div>
+        }
+        metrics={[
+          {
+            label: "Pending Review",
+            value: String(pendingTotal),
+            sublabel: "Awaiting moderation",
+            accentColor: "#E0B434",
+          },
+          {
+            label: "Approved Library",
+            value: String(approvedTotal),
+            sublabel: "Visible to students",
+            accentColor: "#84CC3D",
+          },
+          {
+            label: "Matching View",
+            value: String(total),
+            sublabel: `Tab: ${tab}`,
+            accentColor: "#3EA898",
+          },
+          {
+            label: "Selected",
+            value: String(selectedIds.size),
+            sublabel: "Ready for bulk action",
+            accentColor: "#8E74D1",
+          },
+        ]}
+      />
 
-      {/* Tabs */}
-      <div className="flex gap-3">
-        {(["pending", "approved"] as const).map((t) => (
-          <button
-            key={t}
-            onClick={() => setTab(t)}
-            className={`px-5 py-2.5 rounded-xl border-[3px] font-display text-sm capitalize transition-all ${
-              tab === t
-                ? "bg-navy border-lime text-snow shadow-[3px_3px_0_0_#C8F31D]"
-                : "bg-ghost border-navy text-navy hover:bg-cloud"
-            }`}
+      {/* Tabs + Filters */}
+      <div className={`${ADMIN_PANEL} space-y-4`}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="inline-flex border border-white/15 bg-[#0B0B0E] p-0.5">
+            <button
+              type="button"
+              onClick={() => handleTabChange("pending")}
+              className={`px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                tab === "pending"
+                  ? "bg-white text-[#070707]"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Pending ({pendingTotal})
+            </button>
+            <button
+              type="button"
+              onClick={() => handleTabChange("approved")}
+              className={`px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                tab === "approved"
+                  ? "bg-white text-[#070707]"
+                  : "text-white/60 hover:text-white"
+              }`}
+            >
+              Approved ({approvedTotal})
+            </button>
+          </div>
+
+          <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/45 tabular-nums">
+            {total} matching
+          </span>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div className="relative sm:col-span-2 lg:col-span-1">
+            <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              placeholder="Search title, code, tag..."
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPage(1);
+                setSelectedIds(new Set());
+              }}
+              className={`${ADMIN_INPUT} !pl-10`}
+            />
+          </div>
+          <select
+            value={levelFilter}
+            onChange={(e) => {
+              setLevelFilter(e.target.value);
+              setPage(1);
+              setSelectedIds(new Set());
+            }}
+            aria-label="Filter by level"
+            className={ADMIN_SELECT}
           >
-            {t === "pending" ? "Pending Approval" : "Approved"}
-          </button>
-        ))}
-        <span className="ml-auto text-slate text-sm self-center font-normal">{total} total</span>
+            <option value="">All Levels</option>
+            {LEVELS.map((l) => (
+              <option key={l} value={String(l)}>
+                {l} Level
+              </option>
+            ))}
+          </select>
+          <select
+            value={typeFilter}
+            onChange={(e) => {
+              setTypeFilter(e.target.value);
+              setPage(1);
+              setSelectedIds(new Set());
+            }}
+            aria-label="Filter by type"
+            className={ADMIN_SELECT}
+          >
+            <option value="">All Types</option>
+            {RESOURCE_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+          <select
+            value={semesterFilter}
+            onChange={(e) => {
+              setSemesterFilter(e.target.value);
+              setPage(1);
+              setSelectedIds(new Set());
+            }}
+            aria-label="Filter by semester"
+            className={ADMIN_SELECT}
+          >
+            <option value="">All Semesters</option>
+            <option value="first">1st Semester</option>
+            <option value="second">2nd Semester</option>
+          </select>
+        </div>
       </div>
 
-      {/* Bulk action bar */}
+      {/* Bulk Action Bar */}
       {selectedIds.size > 0 && (
-        <div className="bg-sunny-light border-[3px] border-navy rounded-2xl p-3 flex items-center gap-3 flex-wrap shadow-[3px_3px_0_0_#000]">
-          <span className="text-xs font-display font-black text-navy">{selectedIds.size} selected</span>
-          {tab === "pending" && (
-            <PermissionGate permission="resource:approve">
+        <div className="flex flex-wrap items-center gap-2.5 p-3.5 border border-[#E0B434]/45 bg-[#E0B434]/10">
+          <span className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-[#F6D570] tabular-nums">
+            {selectedIds.size} selected
+          </span>
+          <PermissionGate permission="resource:approve">
+            {tab === "pending" ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkAction(true)}
+                  disabled={bulkProcessing}
+                  className="px-3 py-1.5 bg-[#84CC3D] text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.1em] disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkProcessing ? "Processing..." : "Approve All"}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleBulkAction(false)}
+                  disabled={bulkProcessing}
+                  className="px-3 py-1.5 bg-[#F02B42] text-white font-mono text-[10px] font-bold uppercase tracking-[0.1em] disabled:opacity-50 cursor-pointer"
+                >
+                  {bulkProcessing ? "Processing..." : "Reject All"}
+                </button>
+              </>
+            ) : (
               <button
-                onClick={() => handleBulkAction(true)}
+                type="button"
+                onClick={() => void handleBulkAction(false)}
                 disabled={bulkProcessing}
-                className="bg-teal border-[2px] border-navy rounded-lg px-3 py-1.5 text-xs font-display text-snow press-2 press-navy transition-all disabled:opacity-50"
+                className="px-3 py-1.5 bg-[#E0B434] text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.1em] disabled:opacity-50 cursor-pointer"
               >
-                {bulkProcessing ? "Processing…" : "Approve All"}
+                {bulkProcessing ? "Processing..." : "Revoke All"}
               </button>
-              <button
-                onClick={() => handleBulkAction(false)}
-                disabled={bulkProcessing}
-                className="bg-coral border-[2px] border-navy rounded-lg px-3 py-1.5 text-xs font-display text-snow press-2 press-navy transition-all disabled:opacity-50"
-              >
-                {bulkProcessing ? "Processing…" : "Reject All"}
-              </button>
-            </PermissionGate>
-          )}
-          {tab === "approved" && (
-            <PermissionGate permission="resource:approve">
-            <button
-              onClick={() => handleBulkAction(false)}
-              disabled={bulkProcessing}
-              className="bg-sunny border-[2px] border-navy rounded-lg px-3 py-1.5 text-xs font-display text-navy press-2 press-navy transition-all disabled:opacity-50"
-            >
-              {bulkProcessing ? "Processing…" : "Revoke All"}
-            </button>
-            </PermissionGate>
-          )}
-          <button onClick={() => setSelectedIds(new Set())} className="ml-auto text-xs font-display text-slate hover:text-navy transition-colors">
-            Clear selection
+            )}
+          </PermissionGate>
+          <button
+            type="button"
+            onClick={() => setSelectedIds(new Set())}
+            className="ml-auto font-mono text-[10px] uppercase tracking-[0.1em] text-white/60 hover:text-white cursor-pointer"
+          >
+            Clear
           </button>
         </div>
       )}
 
-      {/* Resources table */}
-      <div className="bg-snow border-[3px] border-navy rounded-3xl shadow-[3px_3px_0_0_#000] overflow-hidden">
+      {/* Table */}
+      <div className="bg-[#121215] border border-white/[0.1] overflow-hidden">
         {loading ? (
-          <div className="flex items-center justify-center py-20">
-            <div className="w-10 h-10 border-[3px] border-navy border-t-lime rounded-full animate-spin" />
+          <div className="py-20 flex flex-col items-center justify-center gap-3">
+            <GearSpinner size={32} tone="light" label="Loading resources" />
+            <p className="font-mono text-[10.5px] uppercase tracking-[0.14em] text-white/50">
+              Loading resources...
+            </p>
           </div>
         ) : resources.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-20 gap-3">
-            <svg aria-hidden="true" className="w-10 h-10 text-cloud" viewBox="0 0 24 24" fill="currentColor">
-              <path d="M11.25 4.533A9.707 9.707 0 0 0 6 3a9.735 9.735 0 0 0-3.25.555.75.75 0 0 0-.5.707v14.25a.75.75 0 0 0 1 .707A8.237 8.237 0 0 1 6 18.75c1.995 0 3.823.707 5.25 1.886V4.533ZM12.75 20.636A8.214 8.214 0 0 1 18 18.75c.966 0 1.89.166 2.75.47a.75.75 0 0 0 1-.708V4.262a.75.75 0 0 0-.5-.707A9.735 9.735 0 0 0 18 3a9.707 9.707 0 0 0-5.25 1.533v16.103Z" />
-            </svg>
-            <p className="font-display font-black text-xl text-navy">No {tab} resources</p>
+          <div className="py-16 text-center space-y-2">
+            <BookOpen className="h-8 w-8 text-white/25 mx-auto" />
+            <p className="font-display font-medium text-lg text-white">
+              No {tab} resources
+            </p>
+            <p className="text-sm text-white/45">
+              Adjust your filters or switch tabs to inspect other materials.
+            </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
+          <div className="overflow-x-auto minimal-scroll">
+            <table className="w-full text-sm min-w-[820px]">
               <thead>
-                <tr className="border-b-[4px] border-navy bg-ghost">
-                  <th className="w-10 px-3 py-4">
+                <tr className="border-b border-white/15 bg-[#0B0B0E]">
+                  <th className="w-10 px-3 py-3.5 text-left">
                     <input
                       type="checkbox"
                       checked={resources.length > 0 && selectedIds.size === resources.length}
                       onChange={toggleSelectAll}
-                      className="w-4 h-4 rounded border-[2px] border-navy accent-lime cursor-pointer"
-                      title="Select all"
+                      aria-label="Select all resources"
+                      className="h-4 w-4 accent-[#84CC3D] cursor-pointer"
                     />
                   </th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Resource</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Type</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Course</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Level</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Uploader</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Stats</th>
-                  <th className="text-left px-5 py-4 font-display font-black text-navy text-xs uppercase tracking-wider">Actions</th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Resource
+                  </th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Type
+                  </th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Course
+                  </th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Level
+                  </th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Uploader
+                  </th>
+                  <th className="px-4 py-3.5 text-left font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Views
+                  </th>
+                  <th className="px-4 py-3.5 text-right font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">
+                    Actions
+                  </th>
                 </tr>
               </thead>
-              <tbody>
-                {resources.map((r, idx) => {
+              <tbody className="divide-y divide-white/[0.07]">
+                {resources.map((r) => {
                   const id = r.id || r._id || "";
+                  const selected = selectedIds.has(id);
                   return (
                     <tr
                       key={id}
-                      className={`border-b-[2px] border-cloud ${idx % 2 === 0 ? "bg-snow" : "bg-ghost"} ${selectedIds.has(id) ? "!bg-sunny-light/40" : ""}`}
+                      className={`transition-colors ${
+                        selected ? "bg-[#E0B434]/10" : "hover:bg-white/[0.025]"
+                      }`}
                     >
-                      <td className="w-10 px-3 py-3">
+                      <td className="w-10 px-3 py-3.5">
                         <input
                           type="checkbox"
-                          checked={selectedIds.has(id)}
+                          checked={selected}
                           onChange={() => toggleSelect(id)}
-                          className="w-4 h-4 rounded border-[2px] border-navy accent-lime cursor-pointer"
-                          title={`Select ${r.title}`}
+                          aria-label={`Select ${r.title}`}
+                          className="h-4 w-4 accent-[#84CC3D] cursor-pointer"
                         />
                       </td>
-                      {/* Resource info */}
-                      <td className="px-5 py-3 max-w-[220px]">
-                        <p className="font-display font-black text-navy text-sm truncate">{r.title}</p>
-                        <p className="text-slate text-xs font-normal truncate mt-0.5">{r.description}</p>
+                      <td className="px-4 py-3.5 max-w-[260px]">
+                        <p className="font-medium text-white truncate">{r.title}</p>
+                        <p className="text-xs text-white/45 truncate mt-0.5">
+                          {r.description}
+                        </p>
                         {r.tags.length > 0 && (
-                          <div className="flex gap-1 mt-1 flex-wrap">
+                          <div className="flex gap-1 mt-1.5 flex-wrap">
                             {r.tags.slice(0, 3).map((tag) => (
-                              <span key={tag} className="bg-cloud text-slate text-[10px] px-1.5 py-0.5 rounded-md font-normal">
+                              <span
+                                key={tag}
+                                className="px-1.5 py-0.5 bg-white/[0.06] font-mono text-[9.5px] text-white/55"
+                              >
                                 {tag}
                               </span>
                             ))}
                           </div>
                         )}
                       </td>
-
-                      {/* Type */}
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <span className={`inline-block px-2.5 py-1 rounded-lg text-xs font-display font-black ${TYPE_BADGE[r.type] ?? "bg-ghost text-navy border-[2px] border-cloud"}`}>
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span
+                          className={`inline-block px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] ${
+                            TYPE_STYLES[r.type] ?? "border-white/15 bg-white/[0.06] text-white/70"
+                          }`}
+                        >
                           {r.type}
                         </span>
                       </td>
-
-                      {/* Course */}
-                      <td className="px-5 py-3">
-                        <p className="font-display font-black text-navy text-sm">{r.courseCode}</p>
+                      <td className="px-4 py-3.5 font-mono text-xs font-bold text-white whitespace-nowrap">
+                        {r.courseCode}
                       </td>
-
-                      {/* Level */}
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <span className="bg-lavender-light text-lavender border-[2px] border-lavender px-2 py-0.5 rounded-md text-xs font-display font-black">
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <span className="px-2 py-0.5 border border-[#8E74D1]/40 bg-[#8E74D1]/12 font-mono text-[10px] font-bold text-[#C4B5FD]">
                           {r.level}L
                         </span>
                       </td>
-
-                      {/* Uploader */}
-                      <td className="px-5 py-3">
-                        <p className="text-navy text-sm font-normal">{r.uploaderName}</p>
+                      <td className="px-4 py-3.5 text-xs text-white/70 whitespace-nowrap">
+                        {r.uploaderName}
                       </td>
-
-                      {/* Stats */}
-                      <td className="px-5 py-3 whitespace-nowrap">
-                        <p className="text-slate text-xs font-normal">{r.viewCount} views</p>
+                      <td className="px-4 py-3.5 whitespace-nowrap font-mono text-[10.5px] text-white/55 tabular-nums">
+                        <div>{r.viewCount} views</div>
                         {r.semester && (
-                          <p className="text-[10px] font-bold text-coral uppercase tracking-wider mt-0.5">
+                          <div className="text-[9.5px] uppercase text-[#E0B434]">
                             {r.semester === "first" ? "1st Sem" : "2nd Sem"}
-                          </p>
+                          </div>
                         )}
                       </td>
-
-                      {/* Actions */}
-                      <td className="px-5 py-3">
-                        <div className="flex gap-2">
-                          <a href={r.url}
+                      <td className="px-4 py-3.5 whitespace-nowrap">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <a
+                            href={r.url}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="bg-ghost border-[2px] border-navy rounded-lg px-2.5 py-1 text-xs text-body text-navy hover:bg-cloud transition-colors"
+                            title="Open resource"
+                            aria-label={`Open ${r.title}`}
+                            className="h-8 w-8 border border-white/15 bg-[#0B0B0E] inline-flex items-center justify-center text-white/70 hover:border-white hover:text-white transition-colors"
                           >
-                            View
+                            <ExternalLink className="h-3.5 w-3.5" />
                           </a>
+
                           {tab === "pending" ? (
                             <PermissionGate permission="resource:approve">
                               <button
-                                onClick={() => { setReviewResource(r); setReviewAction(true); setReviewFeedback(""); }}
-                                className="bg-teal-light border-[2px] border-teal rounded-lg px-2.5 py-1 text-xs font-display text-teal hover:bg-teal hover:text-snow transition-colors"
+                                type="button"
+                                onClick={() => {
+                                  setReviewResource(r);
+                                  setReviewAction(true);
+                                  setReviewFeedback("");
+                                }}
+                                title="Approve resource"
+                                className="h-8 px-2.5 border border-[#84CC3D]/45 bg-[#84CC3D]/12 text-[#84CC3D] hover:bg-[#84CC3D] hover:text-[#070707] font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] inline-flex items-center gap-1 transition-colors cursor-pointer"
                               >
-                                Approve
+                                <Check className="h-3 w-3" />
+                                <span>Approve</span>
                               </button>
                               <button
-                                onClick={() => { setReviewResource(r); setReviewAction(false); setReviewFeedback(""); }}
-                                className="bg-coral-light border-[2px] border-coral rounded-lg px-2.5 py-1 text-xs font-display text-coral hover:bg-coral hover:text-snow transition-colors"
+                                type="button"
+                                onClick={() => {
+                                  setReviewResource(r);
+                                  setReviewAction(false);
+                                  setReviewFeedback("");
+                                }}
+                                title="Reject resource"
+                                className="h-8 px-2.5 border border-[#F02B42]/45 bg-[#F02B42]/12 text-[#FF8A96] hover:bg-[#F02B42] hover:text-white font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] inline-flex items-center gap-1 transition-colors cursor-pointer"
                               >
-                                Reject
+                                <X className="h-3 w-3" />
+                                <span>Reject</span>
                               </button>
                             </PermissionGate>
                           ) : (
                             <PermissionGate permission="resource:approve">
                               <button
+                                type="button"
                                 disabled={approving === id}
-                                onClick={() => setRevokeConfirm({ isOpen: true, id })}
-                                className="bg-sunny-light border-[2px] border-navy rounded-lg px-2.5 py-1 text-xs font-display text-navy hover:bg-sunny transition-colors disabled:opacity-50"
+                                onClick={() => setRevokeTarget(r)}
+                                className="h-8 px-2.5 border border-[#E0B434]/45 bg-[#E0B434]/12 text-[#F6D570] hover:bg-[#E0B434] hover:text-[#070707] font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] inline-flex items-center gap-1 transition-colors disabled:opacity-45 cursor-pointer"
                               >
-                                {approving === id ? "…" : "Revoke"}
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Revoke</span>
                               </button>
                             </PermissionGate>
                           )}
+
                           <PermissionGate permission="resource:delete">
                             <button
-                              disabled={deleting === id}
-                              onClick={() => setDeleteConfirm({ isOpen: true, id })}
-                              className="bg-coral-light border-[2px] border-coral rounded-lg px-2.5 py-1 text-xs font-display text-coral hover:bg-coral hover:text-snow transition-colors disabled:opacity-50"
+                              type="button"
+                              onClick={() => setDeleteTarget(r)}
+                              title="Delete resource"
+                              aria-label={`Delete ${r.title}`}
+                              className="h-8 w-8 border border-white/15 bg-[#0B0B0E] inline-flex items-center justify-center text-[#F02B42]/80 hover:border-[#F02B42] hover:bg-[#F02B42]/15 hover:text-[#F02B42] transition-colors cursor-pointer"
                             >
-                              {deleting === id ? "…" : "Delete"}
+                              <Trash2 className="h-3.5 w-3.5" />
                             </button>
                           </PermissionGate>
                         </div>
@@ -621,138 +731,306 @@ function AdminResourcesPage() {
         )}
       </div>
 
-      {/* Pagination */}
       {!loading && totalPages > 1 && (
-        <div className="flex items-center justify-between">
-          <p className="text-slate text-sm font-normal">
-            Page {page} of {totalPages}
-          </p>
-          <div className="flex gap-3">
-            <button
-              disabled={page <= 1}
-              onClick={() => setPage((p) => p - 1)}
-              className="bg-snow border-[3px] border-navy rounded-xl px-4 py-2 font-display text-sm text-navy press-3 press-black transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled: disabled:hover:translate-x-0 disabled:hover:translate-y-0"
-            >
-              ← Prev
-            </button>
-            <button
-              disabled={page >= totalPages}
-              onClick={() => setPage((p) => p + 1)}
-              className="bg-lime border-[3px] border-navy rounded-xl px-4 py-2 font-display text-sm text-navy press-3 press-navy transition-all disabled:opacity-40 disabled:cursor-not-allowed disabled: disabled:hover:translate-x-0 disabled:hover:translate-y-0"
-            >
-              Next →
-            </button>
-          </div>
-        </div>
-      )}
-      {/* Review Modal */}
-      {reviewResource && (
-        <div className="fixed inset-0 bg-navy/60 flex items-center justify-center z-[70] p-4">
-          <div className="bg-snow border-[3px] border-navy rounded-3xl shadow-[8px_8px_0_0_#000] w-full max-w-lg max-h-[calc(100vh-2rem)] sm:max-h-[85vh] flex flex-col overflow-hidden">
-            {/* Header */}
-            <div className={`${reviewAction ? 'bg-teal' : 'bg-coral'} border-b-[4px] border-navy rounded-t-[20px] px-6 py-4`}>
-              <h3 className="font-display font-black text-xl text-navy">
-                {reviewAction ? 'Approve' : 'Reject'} Resource
-              </h3>
-            </div>
-
-            <div className="p-6 space-y-4 flex-1 overflow-y-auto">
-              {/* Resource info */}
-              <div>
-                <p className="font-display font-bold text-navy">{reviewResource.title}</p>
-                <p className="text-slate text-sm">{reviewResource.courseCode} · {reviewResource.type}</p>
-              </div>
-
-              {/* Action toggle */}
-              <div className="flex gap-2">
-                <button
-                  onClick={() => setReviewAction(true)}
-                  className={`flex-1 py-2 rounded-xl font-display text-sm border-[3px] transition-all ${
-                    reviewAction
-                      ? 'bg-teal border-navy text-navy'
-                      : 'bg-ghost border-cloud text-slate hover:border-navy'
-                  }`}
-                >
-                  Approve
-                </button>
-                <button
-                  onClick={() => setReviewAction(false)}
-                  className={`flex-1 py-2 rounded-xl font-display text-sm border-[3px] transition-all ${
-                    !reviewAction
-                      ? 'bg-coral border-navy text-snow'
-                      : 'bg-ghost border-cloud text-slate hover:border-navy'
-                  }`}
-                >
-                  Reject
-                </button>
-              </div>
-
-              {/* Feedback */}
-              <div>
-                <label className="text-label text-slate mb-1 block">Feedback {!reviewAction && <span className="text-coral">(recommended)</span>}</label>
-                <textarea
-                  value={reviewFeedback}
-                  onChange={(e) => setReviewFeedback(e.target.value)}
-                  rows={3}
-                  placeholder={reviewAction ? 'Optional note for the student...' : 'Reason for rejection...'}
-                  className="w-full border-[3px] border-cloud rounded-xl px-4 py-3 text-sm text-navy font-normal focus:border-navy focus:outline-none transition-colors resize-none"
-                />
-              </div>
-
-              {/* Actions */}
-              <div className="flex gap-3 pt-2">
-                <button
-                  onClick={() => { setReviewResource(null); setReviewFeedback(""); }}
-                  className="flex-1 bg-ghost border-[3px] border-navy rounded-xl px-4 py-2.5 font-display text-sm text-navy hover:bg-cloud transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  disabled={approving !== null}
-                  onClick={() => {
-                    const id = (reviewResource as unknown as Record<string, string>)._id || (reviewResource as unknown as Record<string, string>).id;
-                    approveResource(id, reviewAction, reviewFeedback || undefined);
-                  }}
-                  className={`flex-1 border-[3px] border-navy rounded-xl px-4 py-2.5 font-display text-sm press-3 press-black transition-all disabled:opacity-50 ${
-                    reviewAction
-                      ? 'bg-teal text-navy'
-                      : 'bg-coral text-snow'
-                  }`}
-                >
-                  {approving ? '…' : reviewAction ? 'Approve Resource' : 'Reject Resource'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <Pagination page={page} totalPages={totalPages} onPage={setPage} variant="dark" />
       )}
 
-      <ConfirmModal
-        isOpen={deleteConfirm.isOpen}
-        onClose={() => !deleting && setDeleteConfirm({ isOpen: false, id: "" })}
-        onConfirm={async () => {
-          await deleteResource(deleteConfirm.id);
-          setDeleteConfirm({ isOpen: false, id: "" });
+      {/* ── Add Resource Modal ── */}
+      <AdminModal
+        isOpen={showAddModal}
+        onClose={() => {
+          setShowAddModal(false);
+          setFormData({});
+          setFieldErrors({});
         }}
+        title="Add New Resource"
+        kicker="RESOURCE LIBRARY"
+        accentColor="#84CC3D"
+        size="lg"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setShowAddModal(false);
+                setFormData({});
+                setFieldErrors({});
+              }}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="add-resource-form"
+              disabled={submitting}
+              className={`${TACTILE_SNOW} nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+            >
+              {submitting && <GearSpinner size={13} tone="dark" label="Adding" />}
+              <span>{submitting ? "Adding..." : "Add Resource"}</span>
+            </button>
+          </>
+        }
+      >
+        <form id="add-resource-form" onSubmit={handleSubmit} className="space-y-4">
+          <div>
+            <label className={ADMIN_LABEL}>Title *</label>
+            <input
+              type="text"
+              placeholder="e.g. GEG 201 Past Questions 2023"
+              value={formData.title ?? ""}
+              onChange={(e) => updateField("title", e.target.value)}
+              className={`${ADMIN_INPUT} ${fieldErrors.title ? "!border-[#F02B42]" : ""}`}
+            />
+            {fieldErrors.title && (
+              <p className="mt-1 font-mono text-[10px] text-[#F02B42]">{fieldErrors.title}</p>
+            )}
+          </div>
+
+          <div>
+            <label className={ADMIN_LABEL}>Description *</label>
+            <textarea
+              rows={3}
+              placeholder="Brief description of this resource..."
+              value={formData.description ?? ""}
+              onChange={(e) => updateField("description", e.target.value)}
+              className={`${ADMIN_INPUT} resize-none ${
+                fieldErrors.description ? "!border-[#F02B42]" : ""
+              }`}
+            />
+            {fieldErrors.description && (
+              <p className="mt-1 font-mono text-[10px] text-[#F02B42]">
+                {fieldErrors.description}
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={ADMIN_LABEL}>Type *</label>
+              <select
+                value={formData.type ?? ""}
+                onChange={(e) => updateField("type", e.target.value as ResourceFormData["type"])}
+                className={`${ADMIN_SELECT} ${fieldErrors.type ? "!border-[#F02B42]" : ""}`}
+              >
+                <option value="">Select type...</option>
+                {RESOURCE_TYPES.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.type && (
+                <p className="mt-1 font-mono text-[10px] text-[#F02B42]">{fieldErrors.type}</p>
+              )}
+            </div>
+
+            <div>
+              <label className={ADMIN_LABEL}>Level *</label>
+              <select
+                value={formData.level ?? ""}
+                onChange={(e) =>
+                  updateField("level", Number(e.target.value) as ResourceFormData["level"])
+                }
+                className={`${ADMIN_SELECT} ${fieldErrors.level ? "!border-[#F02B42]" : ""}`}
+              >
+                <option value="">Select level...</option>
+                {LEVELS.map((l) => (
+                  <option key={l} value={l}>
+                    {l}L
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.level && (
+                <p className="mt-1 font-mono text-[10px] text-[#F02B42]">{fieldErrors.level}</p>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label className={ADMIN_LABEL}>Semester</label>
+              <div className="grid grid-cols-2 gap-2">
+                {(["first", "second"] as const).map((sem) => {
+                  const active = formData.semester === sem;
+                  return (
+                    <button
+                      key={sem}
+                      type="button"
+                      onClick={() => updateField("semester", active ? null : sem)}
+                      className={`py-2.5 border font-mono text-[10px] font-bold uppercase tracking-[0.1em] transition-colors cursor-pointer ${
+                        active
+                          ? "bg-white text-[#070707] border-white"
+                          : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40 hover:text-white"
+                      }`}
+                    >
+                      {sem === "first" ? "1st Sem" : "2nd Sem"}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <label className={ADMIN_LABEL}>Course Code *</label>
+              <input
+                type="text"
+                placeholder="e.g. GEG201"
+                value={formData.courseCode ?? ""}
+                onChange={(e) => updateField("courseCode", e.target.value)}
+                className={`${ADMIN_INPUT} ${fieldErrors.courseCode ? "!border-[#F02B42]" : ""}`}
+              />
+              {fieldErrors.courseCode && (
+                <p className="mt-1 font-mono text-[10px] text-[#F02B42]">
+                  {fieldErrors.courseCode}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div>
+            <label className={ADMIN_LABEL}>Tags (comma-separated)</label>
+            <input
+              type="text"
+              placeholder="e.g. 2023, exam, mcq"
+              value={formData.tags ?? ""}
+              onChange={(e) => updateField("tags", e.target.value)}
+              className={ADMIN_INPUT}
+            />
+          </div>
+
+          <div>
+            <label className={ADMIN_LABEL}>Google Drive or YouTube URL *</label>
+            <input
+              type="url"
+              placeholder="https://drive.google.com/file/d/... or https://youtube.com/watch?v=..."
+              value={formData.url ?? ""}
+              onChange={(e) => updateField("url", e.target.value)}
+              className={`${ADMIN_INPUT} ${fieldErrors.url ? "!border-[#F02B42]" : ""}`}
+            />
+            {fieldErrors.url && (
+              <p className="mt-1 font-mono text-[10px] text-[#F02B42]">{fieldErrors.url}</p>
+            )}
+          </div>
+        </form>
+      </AdminModal>
+
+      {/* ── Review Modal ── */}
+      <AdminModal
+        isOpen={Boolean(reviewResource)}
+        onClose={() => {
+          setReviewResource(null);
+          setReviewFeedback("");
+        }}
+        title={reviewAction ? "Approve Resource" : "Reject Resource"}
+        description={reviewResource ? `${reviewResource.title} · ${reviewResource.courseCode}` : ""}
+        kicker="MODERATION DECISION"
+        accentColor={reviewAction ? "#84CC3D" : "#F02B42"}
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setReviewResource(null);
+                setReviewFeedback("");
+              }}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={approving !== null}
+              onClick={() => {
+                if (!reviewResource) return;
+                const id = reviewResource.id || reviewResource._id || "";
+                void approveResource(id, reviewAction, reviewFeedback || undefined);
+              }}
+              className={`${
+                reviewAction ? TACTILE_SNOW : TACTILE_CRIMSON
+              } nd-tactile-join-right inline-flex items-center gap-2 px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] disabled:opacity-45 cursor-pointer`}
+            >
+              {approving !== null && (
+                <GearSpinner
+                  size={13}
+                  tone={reviewAction ? "dark" : "light"}
+                  label="Submitting"
+                />
+              )}
+              <span>{reviewAction ? "Approve Resource" : "Reject Resource"}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={() => setReviewAction(true)}
+              className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                reviewAction
+                  ? "bg-[#84CC3D] text-[#070707] border-[#84CC3D]"
+                  : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40"
+              }`}
+            >
+              Approve
+            </button>
+            <button
+              type="button"
+              onClick={() => setReviewAction(false)}
+              className={`py-2.5 border font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] transition-colors cursor-pointer ${
+                !reviewAction
+                  ? "bg-[#F02B42] text-white border-[#F02B42]"
+                  : "bg-[#0B0B0E] text-white/60 border-white/15 hover:border-white/40"
+              }`}
+            >
+              Reject
+            </button>
+          </div>
+
+          <div>
+            <label className={ADMIN_LABEL}>
+              Feedback {!reviewAction && <span className="text-[#F02B42]">(recommended)</span>}
+            </label>
+            <textarea
+              value={reviewFeedback}
+              onChange={(e) => setReviewFeedback(e.target.value)}
+              rows={3}
+              placeholder={
+                reviewAction
+                  ? "Optional note for the student..."
+                  : "Explain why this submission was rejected..."
+              }
+              className={`${ADMIN_INPUT} resize-none`}
+            />
+          </div>
+        </div>
+      </AdminModal>
+
+      <AdminConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        onConfirm={handleDelete}
         title="Delete Resource"
-        message="Delete this resource? This cannot be undone."
+        message={`Permanently delete "${deleteTarget?.title || ""}"? This cannot be undone.`}
         confirmLabel="Delete"
         variant="danger"
-        isLoading={deleting === deleteConfirm.id}
+        isLoading={deleting}
       />
 
-      <ConfirmModal
-        isOpen={revokeConfirm.isOpen}
-        onClose={() => !approving && setRevokeConfirm({ isOpen: false, id: "" })}
+      <AdminConfirmModal
+        isOpen={Boolean(revokeTarget)}
+        onClose={() => !approving && setRevokeTarget(null)}
         onConfirm={async () => {
-          await approveResource(revokeConfirm.id, false);
-          setRevokeConfirm({ isOpen: false, id: "" });
+          if (!revokeTarget) return;
+          await approveResource(revokeTarget.id || revokeTarget._id || "", false);
         }}
         title="Revoke Approval"
-        message="Revoke approval for this resource? It will be moved back to pending."
+        message={`Move "${revokeTarget?.title || ""}" back to the pending review queue?`}
         confirmLabel="Revoke"
         variant="warning"
-        isLoading={approving === revokeConfirm.id}
+        isLoading={Boolean(approving)}
       />
     </div>
   );

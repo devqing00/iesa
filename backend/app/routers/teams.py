@@ -133,7 +133,7 @@ async def search_users_for_head(
     Return up to 15 students/admins matching the query for use in the head picker.
     """
     db = get_database()
-    regex = {"$regex": q, "$options": "i"}
+    regex = {"$regex": re.escape(q), "$options": "i"}
     users = await db["users"].find(
         {
             "$or": [
@@ -318,11 +318,12 @@ async def create_team(
     result = await db["custom_units"].insert_one(doc)
 
     await AuditLogger.log(
-        action="team_created",
+        action=AuditLogger.TEAM_CREATED,
         actor_id=str(user.get("_id", user.get("id", ""))),
         actor_email=user.get("email", ""),
         resource_type="team",
         resource_id=str(result.inserted_id),
+        resource_label=payload.label,
         details={"slug": slug, "label": payload.label, "memberPermissions": member_permissions},
     )
 
@@ -388,11 +389,12 @@ async def update_team(
             )
 
     await AuditLogger.log(
-        action="team_updated",
+        action=AuditLogger.TEAM_UPDATED,
         actor_id=str(user.get("_id", user.get("id", ""))),
         actor_email=user.get("email", ""),
         resource_type="team",
         resource_id=team_id,
+        session_id=str(session["_id"]),
         details={"changes": {k: v for k, v in updates.items() if k != "updatedAt"}},
     )
     return {"updated": True}
@@ -441,11 +443,13 @@ async def delete_team(
     )
 
     await AuditLogger.log(
-        action="team_deleted",
+        action=AuditLogger.TEAM_DELETED,
         actor_id=str(user.get("_id", user.get("id", ""))),
         actor_email=user.get("email", ""),
         resource_type="team",
         resource_id=team_id,
+        resource_label=unit_doc["label"],
+        session_id=session_id,
         details={"slug": unit_doc["slug"], "label": unit_doc["label"]},
     )
     return {"deleted": True}
@@ -546,13 +550,16 @@ async def set_team_head(
         invalidate_permissions_cache(payload.userId)
 
     await AuditLogger.log(
-        action="team_head_assigned",
+        action=AuditLogger.TEAM_HEAD_ASSIGNED,
         actor_id=str(user.get("_id", user.get("id", ""))),
         actor_email=user.get("email", ""),
         resource_type="team",
         resource_id=team_id,
+        session_id=session_id,
         details={
+            "teamLabel": TEAM_LABELS.get(team_id, team_id),
             "newHeadUserId": payload.userId,
+            "newHeadEmail": head_user.get("email"),
             "newHeadName": f"{head_user.get('firstName', '')} {head_user.get('lastName', '')}".strip(),
         },
     )
@@ -616,11 +623,12 @@ async def remove_team_head(
                 invalidate_permissions_cache(r["userId"])
 
     await AuditLogger.log(
-        action="team_head_removed",
+        action=AuditLogger.TEAM_HEAD_REMOVED,
         actor_id=str(user.get("_id", user.get("id", ""))),
         actor_email=user.get("email", ""),
         resource_type="team",
         resource_id=team_id,
-        details={},
+        session_id=session_id,
+        details={"teamLabel": TEAM_LABELS.get(team_id, team_id)},
     )
     return {"updated": True}

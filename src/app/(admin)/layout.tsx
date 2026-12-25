@@ -1,94 +1,95 @@
 "use client";
 
-import AdminSidebar from "@/components/admin/AdminSidebar";
-import AdminMobileNav from "@/components/admin/AdminMobileNav";
-import FullScreenLoader from "@/components/ui/FullScreenLoader";
+import AdminShell from "@/components/admin/AdminShell";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 import { useAuth } from "@/context/AuthContext";
+import { DMProvider } from "@/context/DMContext";
 import { usePermissions } from "@/context/PermissionsContext";
-import { SidebarProvider, useSidebar } from "@/context/SidebarContext";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useEffect, Suspense } from "react";
 import { useSSE } from "@/hooks/useSSE";
-import { hasAdminAccess as checkAdminAccess } from "@/lib/studentAccess";
+import { hasAdminAccess as checkAdminAccess, getPortalDestination } from "@/lib/studentAccess";
 import { buildAuthRedirect, pathWithQuery } from "@/lib/authRedirect";
 
-function AdminContent({ children }: { children: React.ReactNode }) {
-  const { isExpanded } = useSidebar();
-  useSSE();
-
+function AdminStatusScreen({ label }: { label: string }) {
   return (
-    <div className="min-h-screen bg-ghost">
-      <AdminSidebar />
-      <main
-        id="main-content"
-        className={`min-h-screen bg-ghost relative pb-20 md:pb-0 transition-all duration-300 md:ml-[72px] ${
-          isExpanded ? "lg:ml-[260px]" : ""
-        }`}
-      >
-        {/* Subtle dot pattern */}
-        <div className="absolute inset-0 -z-10 bg-dots opacity-20 pointer-events-none" />
-
-        <div className="p-4 md:p-6 lg:p-8 -mt-4">{children}</div>
-      </main>
-      <AdminMobileNav />
+    <div className="min-h-screen bg-[#070707] text-white flex flex-col items-center justify-center gap-5 px-6">
+      <GearSpinner size={52} tone="light" accentColor="#F02B42" label={label} />
+      <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-white/55">
+        {label}
+      </p>
     </div>
   );
 }
 
-function AdminLayoutInner({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+function AdminContent({ children }: { children: React.ReactNode }) {
+  useSSE();
+  return (
+    <DMProvider>
+      <AdminShell>{children}</AdminShell>
+    </DMProvider>
+  );
+}
+
+function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const { user, userProfile, loading } = useAuth();
   const { permissions, loading: permissionsLoading, loaded: permissionsLoaded } = usePermissions();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
-  // User has admin access if their role is admin/exco OR they have at least one
-  // permission that goes beyond basic student-level view/access.
+  // User has admin access if they have admin:dashboard permission
   const userHasAdminAccess = userProfile && checkAdminAccess(userProfile.role, permissions);
 
   useEffect(() => {
-    if (loading || permissionsLoading || !permissionsLoaded) return;
+    if (loading) return;
 
     if (!user) {
       const targetPath = pathWithQuery(pathname, searchParams?.toString());
       router.replace(buildAuthRedirect("/login", targetPath));
       return;
     }
-    // Redirect users with no admin access
-    if (userProfile && !userHasAdminAccess) {
-      router.replace("/dashboard");
-    }
-  }, [user, userProfile, loading, permissionsLoading, permissionsLoaded, userHasAdminAccess, pathname, searchParams, router]);
 
-  if (loading || permissionsLoading || !permissionsLoaded) {
-    return <FullScreenLoader size="md" />;
+    if (permissionsLoading || !permissionsLoaded) return;
+
+    // Redirect users with no admin access directly to their active ecosystem home
+    if (userProfile && !userHasAdminAccess) {
+      router.replace(
+        getPortalDestination({ currentLevel: userProfile.currentLevel, role: "student" }).href,
+      );
+    }
+  }, [
+    user,
+    userProfile,
+    loading,
+    permissionsLoading,
+    permissionsLoaded,
+    userHasAdminAccess,
+    pathname,
+    searchParams,
+    router,
+  ]);
+
+  if (loading) {
+    return <AdminStatusScreen label="Initializing admin console" />;
   }
 
   if (!user) return null;
 
-  // Block access for users without admin access while redirect is pending
-  if (userProfile && !userHasAdminAccess) {
-    return null;
+  if (permissionsLoading || !permissionsLoaded) {
+    return <AdminStatusScreen label="Verifying console permissions" />;
   }
 
-  return (
-    <SidebarProvider>
-      <AdminContent>{children}</AdminContent>
-    </SidebarProvider>
-  );
+  if (userProfile && !userHasAdminAccess) {
+    return <AdminStatusScreen label="Redirecting to your portal" />;
+  }
+
+  return <AdminContent>{children}</AdminContent>;
 }
 
-export default function AdminLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function AdminLayout({ children }: { children: React.ReactNode }) {
   return (
-    <Suspense fallback={<FullScreenLoader size="md" />}>
+    <Suspense fallback={<AdminStatusScreen label="Loading admin console" />}>
       <AdminLayoutInner>{children}</AdminLayoutInner>
     </Suspense>
   );

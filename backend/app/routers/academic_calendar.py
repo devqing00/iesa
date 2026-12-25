@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from ..core.permissions import get_current_user, get_current_session, require_permission
 from ..core.security import require_ipe_student
 from ..core.audit import AuditLogger
+from ..core.cache import cache_delete_pattern
 from ..db import get_database
 from ..models.academic_calendar import (
     AcademicEventCreate,
@@ -59,6 +60,8 @@ async def create_academic_event(
     }
     result = await db.academicEvents.insert_one(doc)
     doc["_id"] = result.inserted_id
+    await cache_delete_pattern("academic_context:*")
+    await cache_delete_pattern("student_dashboard:*")
 
     await AuditLogger.log(
         action="academic_event.created",
@@ -137,6 +140,8 @@ async def update_academic_event(
     )
     if not result:
         raise HTTPException(status_code=404, detail="Event not found")
+    await cache_delete_pattern("academic_context:*")
+    await cache_delete_pattern("student_dashboard:*")
 
     await AuditLogger.log(
         action="academic_event.updated",
@@ -167,6 +172,8 @@ async def delete_academic_event(
     result = await db.academicEvents.delete_one({"_id": ObjectId(event_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Event not found")
+    await cache_delete_pattern("academic_context:*")
+    await cache_delete_pattern("student_dashboard:*")
 
     await AuditLogger.log(
         action="academic_event.deleted",

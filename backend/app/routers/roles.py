@@ -246,14 +246,23 @@ async def create_role(
     created_role["id"] = str(created_role.pop("_id"))
     
     # Audit log
+    target_name = f"{user.get('firstName', '')} {user.get('lastName', '')}".strip() or None
     await AuditLogger.log(
         action=AuditLogger.ROLE_ASSIGNED,
         actor_id=current_user.get("_id") or str(current_user.get("id", "")),
         actor_email=current_user.get("email", "unknown"),
+        actor_name=f"{current_user.get('firstName', '')} {current_user.get('lastName', '')}".strip() or None,
         resource_type="role",
         resource_id=created_role["id"],
+        resource_label=f"{target_name or user.get('email', role.userId)} · {role.position}",
         session_id=role.sessionId,
-        details={"position": role.position, "userId": role.userId},
+        details={
+            "position": role.position,
+            "userId": role.userId,
+            "targetEmail": user.get("email"),
+            "targetName": target_name,
+            "permissions": created_role.get("permissions") or [],
+        },
         ip_address=request.client.host if request.client else None,
         user_agent=request.headers.get("user-agent"),
     )
@@ -642,15 +651,31 @@ async def update_role(
     invalidate_permissions_cache(updated_role.get("userId") or existing.get("userId"))
     
     # Audit log
-    await AuditLogger.log(
-        action="role.updated",
-        actor_id=current_user.get("_id") or str(current_user.get("id", "")),
-        actor_email=current_user.get("email", "unknown"),
+    target_user_id = updated_role.get("userId") or existing.get("userId")
+    target_user = (
+        await db["users"].find_one({"_id": ObjectId(target_user_id)}, {"firstName": 1, "lastName": 1, "email": 1})
+        if target_user_id and ObjectId.is_valid(str(target_user_id))
+        else None
+    )
+    target_name = f"{target_user.get('firstName', '')} {target_user.get('lastName', '')}".strip() if target_user else None
+    diff_keys = list(role_update.model_dump(exclude_unset=True).keys())
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.ROLE_UPDATED,
         resource_type="role",
         resource_id=role_id,
-        details={"changes": role_update.model_dump(exclude_unset=True)},
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
+        session_id=updated_role.get("sessionId") or existing.get("sessionId"),
+        resource_label=f"{target_name or (target_user or {}).get('email', target_user_id)} · {updated_role.get('position', '')}".strip(" ·"),
+        details={
+            "userId": target_user_id,
+            "targetEmail": (target_user or {}).get("email"),
+            "targetName": target_name,
+            "position": updated_role.get("position"),
+        },
+        before=existing,
+        after=updated_role,
+        diff_fields=diff_keys,
     )
     
     return Role(**updated_role)
@@ -708,14 +733,28 @@ async def delete_role(
             )
     
     # Audit log
-    await AuditLogger.log(
+    target_uid = role_doc.get("userId") if role_doc else None
+    target_user = (
+        await db["users"].find_one({"_id": ObjectId(target_uid)}, {"firstName": 1, "lastName": 1, "email": 1})
+        if target_uid and ObjectId.is_valid(str(target_uid))
+        else None
+    )
+    target_name = f"{target_user.get('firstName', '')} {target_user.get('lastName', '')}".strip() if target_user else None
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
         action=AuditLogger.ROLE_REVOKED,
-        actor_id=current_user.get("_id") or str(current_user.get("id", "")),
-        actor_email=current_user.get("email", "unknown"),
         resource_type="role",
         resource_id=role_id,
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
+        session_id=role_doc.get("sessionId") if role_doc else None,
+        resource_label=f"{target_name or (target_user or {}).get('email', target_uid or role_id)} · {(role_doc or {}).get('position', '')}".strip(" ·"),
+        details={
+            "userId": target_uid,
+            "targetEmail": (target_user or {}).get("email"),
+            "targetName": target_name,
+            "position": (role_doc or {}).get("position"),
+            "permissions": (role_doc or {}).get("permissions") or [],
+        },
     )
     
     return {"message": "Role assignment deleted successfully"}

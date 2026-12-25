@@ -91,6 +91,23 @@ def verify_paystack_signature(payload: bytes, signature: str) -> bool:
     return hmac.compare_digest(computed_signature, signature)
 
 
+async def _resolve_payment_session_info(db, payment: dict | None, transaction: dict | None = None) -> tuple[Optional[str], Optional[str]]:
+    """Resolve (session_id, session_name) from the payment record first, then the transaction."""
+    sid = None
+    sname = None
+    if payment:
+        sid = str(payment.get("sessionId") or "") or None
+    if not sid and transaction:
+        sid = str(transaction.get("academicSessionId") or transaction.get("sessionId") or "") or None
+    if transaction and transaction.get("sessionName"):
+        sname = str(transaction.get("sessionName"))
+    if sid and not sname and ObjectId.is_valid(sid):
+        s_doc = await db.sessions.find_one({"_id": ObjectId(sid)}, {"name": 1})
+        if s_doc:
+            sname = s_doc.get("name")
+    return sid, sname
+
+
 # Endpoints
 @router.post("/initialize", response_model=PaymentResponse)
 @limiter.limit("10/minute")
@@ -187,6 +204,9 @@ async def initialize_payment(
         _last = current_user.get("lastName", "")
         _student_name = f"{_first} {_last}".strip() or current_user.get("displayName", current_user.get("email", "Unknown"))
         
+        # Resolve the due's own academic session (supports paying past-session Basic Dues)
+        due_session_id, due_session_name = await _resolve_payment_session_info(db, payment)
+
         # Prepare Paystack request
         paystack_data = {
             "email": current_user.get("email", "student@example.com"),
@@ -199,6 +219,8 @@ async def initialize_payment(
                 "studentEmail": current_user.get("email", "student@example.com"),
                 "paymentId": payment_request.paymentId,
                 "paymentTitle": payment.get("title", "IESA Payment"),
+                "sessionId": due_session_id or "",
+                "sessionName": due_session_name or "",
                 "custom_fields": [
                     {
                         "display_name": "Student Name",
@@ -209,6 +231,11 @@ async def initialize_payment(
                         "display_name": "Payment Type",
                         "variable_name": "payment_type",
                         "value": payment.get("title", "IESA Payment")
+                    },
+                    {
+                        "display_name": "Academic Session",
+                        "variable_name": "academic_session",
+                        "value": due_session_name or "Current Session"
                     }
                 ]
             }
@@ -241,6 +268,8 @@ async def initialize_payment(
         transaction_record = {
             "reference": reference,
             "paymentId": payment_request.paymentId,
+            "sessionId": due_session_id,
+            "sessionName": due_session_name,
             "studentId": current_user["_id"],
             "studentName": _student_name,
             "studentLevel": current_user.get("currentLevel") or current_user.get("level") or "N/A",
@@ -405,13 +434,17 @@ async def verify_payment(
                         {"_id": ObjectId(pay_doc["linkedEventId"])},
                         {"$addToSet": {"registrations": current_user["_id"]}}
                     )
-                
+
+                due_sid, due_sname = await _resolve_payment_session_info(db, pay_doc, transaction)
+
                 # Idempotent upsert — prevents duplicate if webhook already created this
                 await db.transactions.update_one(
                     {"reference": reference},
                     {
                         "$setOnInsert": {
                             "paymentId": payment_id,
+                            "sessionId": due_sid,
+                            "sessionName": due_sname,
                             "studentId": current_user["_id"],
                             "amount": transaction["amount"],
                             "method": "paystack",
@@ -561,13 +594,17 @@ async def paystack_webhook(
                         {"_id": ObjectId(pay_doc["linkedEventId"])},
                         {"$addToSet": {"registrations": student_id}}
                     )
-                
+
+                due_sid, due_sname = await _resolve_payment_session_info(db, pay_doc, transaction)
+
                 # Idempotent upsert — prevents duplicate if verify already ran
                 await db.transactions.update_one(
                     {"reference": reference},
                     {
                         "$setOnInsert": {
                             "paymentId": payment_id,
+                            "sessionId": due_sid,
+                            "sessionName": due_sname,
                             "studentId": student_id,
                             "amount": transaction["amount"],
                             "method": "paystack",
@@ -595,7 +632,8 @@ async def paystack_webhook(
                 payment = None
                 if payment_id and ObjectId.is_valid(payment_id):
                     payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
-                student = await db.users.find_one({"_id": student_id}) if ObjectId.is_valid(student_id) else await db.users.find_one({"uid": student_id})
+                _, due_sname = await _resolve_payment_session_info(db, payment, transaction)
+                student = await db.users.find_one({"_id": ObjectId(student_id)}) if ObjectId.is_valid(str(student_id)) else await db.users.find_one({"uid": student_id})
                 student_matric = student.get("matricNumber") if student else None
                 await send_payment_receipt(
                     to=transaction.get("studentEmail", "student@example.com"),
@@ -607,7 +645,8 @@ async def paystack_webhook(
                     student_email=transaction.get("studentEmail", "student@example.com"),
                     student_level=transaction.get("studentLevel", "N/A"),
                     transaction_id=str(transaction.get("_id", reference)),
-                    student_matric=student_matric
+                    student_matric=student_matric,
+                    session_name=due_sname,
                 )
             except Exception:
                 # Log error but don't fail the payment
@@ -674,28 +713,42 @@ async def get_transactions(
         )
         raw_transactions = raw_transactions[:limit]
         
-        if not is_admin:
-            return raw_transactions
-        
-        # ── Admin enrichment: add user object + paymentCategory ──
-        # Batch-fetch linked payment docs for category info
+        # ── Enrichment (both student & admin): paymentTitle, category, sessionName ──
         payment_ids = list({
             txn["paymentId"] for txn in raw_transactions
-            if txn.get("paymentId") and ObjectId.is_valid(txn["paymentId"])
+            if txn.get("paymentId") and ObjectId.is_valid(str(txn["paymentId"]))
         })
         payment_map: dict = {}
         if payment_ids:
             pay_cursor = db.payments.find(
                 {"_id": {"$in": [ObjectId(pid) for pid in payment_ids]}},
-                {"title": 1, "category": 1},
+                {"title": 1, "category": 1, "sessionId": 1},
             )
             async for pay in pay_cursor:
                 payment_map[str(pay["_id"])] = pay
+
+        sess_ids = set()
+        for txn in raw_transactions:
+            sid = txn.get("academicSessionId") or txn.get("sessionId")
+            if sid and ObjectId.is_valid(str(sid)):
+                sess_ids.add(str(sid))
+        for pay in payment_map.values():
+            sid = pay.get("sessionId")
+            if sid and ObjectId.is_valid(str(sid)):
+                sess_ids.add(str(sid))
+        session_name_map: dict = {}
+        if sess_ids:
+            s_cursor = db.sessions.find(
+                {"_id": {"$in": [ObjectId(sid) for sid in sess_ids]}},
+                {"name": 1},
+            )
+            async for sdoc in s_cursor:
+                session_name_map[str(sdoc["_id"])] = sdoc.get("name", "")
         
         # Batch-fetch event docs for event payment titles
         event_ids = list({
             txn["eventId"] for txn in raw_transactions
-            if txn.get("eventId") and ObjectId.is_valid(txn["eventId"])
+            if txn.get("eventId") and ObjectId.is_valid(str(txn["eventId"]))
         })
         event_map: dict = {}
         if event_ids:
@@ -708,26 +761,37 @@ async def get_transactions(
         
         # Enrich each transaction
         for txn in raw_transactions:
-            # Structured user object for the frontend
-            first = txn.get("studentName", "").split(" ")[0] if txn.get("studentName") else ""
-            last = " ".join(txn.get("studentName", "").split(" ")[1:]) if txn.get("studentName") else ""
-            txn["user"] = {
-                "firstName": first or "Unknown",
-                "lastName": last or "",
-                "email": txn.get("studentEmail", ""),
-            }
-            # Payment category / title
-            pid = txn.get("paymentId")
-            eid = txn.get("eventId")
-            if pid and pid in payment_map:
-                txn["paymentCategory"] = payment_map[pid].get("category", "General")
-                txn["paymentTitle"] = payment_map[pid].get("title", "Payment")
+            pid = str(txn.get("paymentId") or "")
+            eid = str(txn.get("eventId") or "")
+            pay_doc = payment_map.get(pid) if pid else None
+            if pay_doc:
+                txn["paymentCategory"] = pay_doc.get("category", "General")
+                txn["paymentTitle"] = pay_doc.get("title", "Payment")
+                if not txn.get("sessionName"):
+                    txn["sessionName"] = session_name_map.get(str(pay_doc.get("sessionId") or ""))
+                if not txn.get("academicSessionId") and pay_doc.get("sessionId"):
+                    txn["academicSessionId"] = str(pay_doc.get("sessionId"))
             elif eid and eid in event_map:
                 txn["paymentCategory"] = "Event"
                 txn["paymentTitle"] = event_map[eid].get("title", "Event")
             else:
                 txn["paymentCategory"] = txn.get("paymentCategory") or "General"
                 txn["paymentTitle"] = txn.get("paymentTitle") or "Payment"
+
+            if not txn.get("sessionName"):
+                fallback_sid = str(txn.get("academicSessionId") or txn.get("sessionId") or "")
+                if fallback_sid in session_name_map:
+                    txn["sessionName"] = session_name_map[fallback_sid]
+
+            if is_admin:
+                # Structured user object for the admin table
+                first = txn.get("studentName", "").split(" ")[0] if txn.get("studentName") else ""
+                last = " ".join(txn.get("studentName", "").split(" ")[1:]) if txn.get("studentName") else ""
+                txn["user"] = {
+                    "firstName": first or "Unknown",
+                    "lastName": last or "",
+                    "email": txn.get("studentEmail", ""),
+                }
         
         return raw_transactions
         
@@ -777,6 +841,7 @@ async def _execute_local_reversal(db, transaction: dict, new_status: str):
 
 @router.post("/transactions/{transaction_id}/reverse")
 async def reverse_paystack_transaction_local(
+    request: Request,
     transaction_id: str,
     current_user: dict = Depends(get_current_user)
 ):
@@ -785,6 +850,7 @@ async def reverse_paystack_transaction_local(
     Admin only.
     """
     from app.db import get_database
+    from app.core.audit import AuditLogger
     from app.core.permissions import get_user_permissions
     db = get_database()
     
@@ -805,11 +871,25 @@ async def reverse_paystack_transaction_local(
     if not transaction:
         raise HTTPException(status_code=404, detail="Transaction not found")
         
+    prev_status = transaction.get("status")
     await _execute_local_reversal(db, transaction, new_status="reversed")
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.TRANSACTION_REVERSED,
+        resource_type="transaction",
+        resource_id=transaction_id,
+        session_id=str(active_session["_id"]),
+        resource_label=transaction.get("reference"),
+        details={"provider": "paystack", "reference": transaction.get("reference"), "amount": transaction.get("amount"), "studentId": transaction.get("studentId")},
+        before={"status": prev_status},
+        after={"status": "reversed"},
+    )
     return {"message": "Transaction reversed locally"}
 
 @router.post("/transactions/{transaction_id}/refund")
 async def refund_paystack_transaction(
+    request: Request,
     transaction_id: str,
     current_user: dict = Depends(get_current_user)
 ):
@@ -818,6 +898,7 @@ async def refund_paystack_transaction(
     Admin only.
     """
     from app.db import get_database
+    from app.core.audit import AuditLogger
     from app.core.permissions import get_user_permissions
     db = get_database()
     
@@ -842,6 +923,7 @@ async def refund_paystack_transaction(
         raise HTTPException(status_code=500, detail="Paystack secret key not configured")
         
     reference = transaction.get("reference")
+    prev_status = transaction.get("status")
     
     # Execute Paystack API refund
     try:
@@ -862,6 +944,18 @@ async def refund_paystack_transaction(
         
     # If successful, perform local reversal
     await _execute_local_reversal(db, transaction, new_status="refunded")
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.TRANSACTION_REFUNDED,
+        resource_type="transaction",
+        resource_id=transaction_id,
+        session_id=str(active_session["_id"]),
+        resource_label=reference,
+        details={"provider": "paystack", "reference": reference, "amount": transaction.get("amount"), "studentId": transaction.get("studentId")},
+        before={"status": prev_status},
+        after={"status": "refunded"},
+    )
     return {"message": "Transaction refunded via Paystack"}
 
 
@@ -1029,13 +1123,23 @@ async def get_receipt_data(
                     detail=f"Receipt not available. Transfer status: {transaction.get('status', 'pending')}"
                 )
         
-        # Verify ownership
+        # Verify ownership or finance/admin permission
         student_id = transaction.get("studentId")
-        if student_id != current_user["_id"]:
-            raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
+        user_id = current_user.get("_id") or current_user.get("id")
+        is_owner = str(student_id) == str(user_id)
+        if not is_owner:
+            from app.core.permissions import get_user_permissions
+            perms = await get_user_permissions(str(user_id))
+            if current_user.get("role") not in ("admin", "superadmin") and "payment:view_all" not in perms and "bank_transfer:review" not in perms:
+                raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
         
-        # For Paystack, check status
+        # For online receipts, check status
         if receipt_type == "paystack" and transaction.get("status") != "success":
+            raise HTTPException(
+                status_code=400,
+                detail=f"Receipt not available. Payment status: {transaction.get('status', 'pending')}"
+            )
+        if receipt_type == "bachs" and transaction.get("status") not in ("verified", "success"):
             raise HTTPException(
                 status_code=400,
                 detail=f"Receipt not available. Payment status: {transaction.get('status', 'pending')}"
@@ -1046,9 +1150,9 @@ async def get_receipt_data(
         event_data = None
         metadata = transaction.get("metadata", {})
         event_id = metadata.get("eventId") or transaction.get("eventId")
-        if event_id:
+        if event_id and ObjectId.is_valid(str(event_id)):
             is_event_payment = True
-            event = await db.events.find_one({"_id": ObjectId(event_id)})
+            event = await db.events.find_one({"_id": ObjectId(str(event_id))})
             if event:
                 event_data = {
                     "id": str(event["_id"]),
@@ -1061,16 +1165,29 @@ async def get_receipt_data(
         # Get payment details
         payment_id = transaction.get("paymentId")
         payment = None
-        if payment_id:
+        if payment_id and ObjectId.is_valid(str(payment_id)):
             try:
-                payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+                payment = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
             except Exception:
                 pass
         
-        # Get student details
-        student = await db.users.find_one({"uid": student_id})
+        # Resolve academic session name from the due itself
+        _, session_name = await _resolve_payment_session_info(db, payment, transaction)
+        
+        # Get student details (support both ObjectId _id and Firebase uid)
+        student = None
+        if student_id and ObjectId.is_valid(str(student_id)):
+            student = await db.users.find_one({"_id": ObjectId(str(student_id))})
+        if not student and student_id:
+            student = await db.users.find_one({"uid": student_id})
         if not student:
-            raise HTTPException(status_code=404, detail="Student not found")
+            student = {
+                "firstName": transaction.get("studentName", "Student"),
+                "lastName": "",
+                "email": transaction.get("studentEmail", ""),
+                "currentLevel": transaction.get("studentLevel", "N/A"),
+                "department": "Industrial Engineering",
+            }
         
         # Safely serialize date fields — convert datetime to ISO string
         def safe_date(val):
@@ -1096,10 +1213,24 @@ async def get_receipt_data(
         else:
             payment_title = transaction.get("paymentTitle", "Payment")
             payment_category = "General"
+
+        if receipt_type == "paystack":
+            method_label = "Online (Paystack)"
+            channel_label = transaction.get("channel", "Paystack")
+            status_label = "Successful"
+        elif receipt_type == "bachs":
+            method_label = "Online Checkout"
+            channel_label = transaction.get("channel", "Online")
+            status_label = "Successful"
+        else:
+            method_label = f"Bank Transfer ({transaction.get('senderBank', '')})".replace(" ()", "")
+            channel_label = "Bank Transfer"
+            status_label = "Successful" if transaction.get("status") == "approved" else transaction.get("status", "Pending")
         
         receipt_data = {
             "transactionId": str(transaction["_id"]),
             "reference": reference,
+            "sessionName": session_name,
             "receiptType": receipt_type,
             "isEventPayment": is_event_payment,
             "event": event_data,
@@ -1115,13 +1246,14 @@ async def get_receipt_data(
                 "category": payment_category,
                 "amount": float(transaction.get("amount", 0)),
                 "description": payment.get("description") if payment else None,
+                "sessionName": session_name,
             },
             "transaction": {
-                "method": "Online (Paystack)" if receipt_type == "paystack" else f"Bank Transfer ({transaction.get('senderBank', '')})",
+                "method": method_label,
                 "reference": reference,
                 "date": safe_date(tx_date),
-                "status": "Successful" if receipt_type == "paystack" or transaction.get("status") == "approved" else transaction.get("status", "Pending"),
-                "channel": transaction.get("channel", "Paystack") if receipt_type == "paystack" else "Bank Transfer",
+                "status": status_label,
+                "channel": channel_label,
                 "verifiedBy": transaction.get("verifiedBy") or transaction.get("reviewedBy"),
                 "bankAccount": {
                     "bank": transaction.get("bankAccountBank"),
@@ -1182,19 +1314,21 @@ async def resend_receipt_email(
     if transaction.get("status") not in ["success", "verified"]:
         raise HTTPException(status_code=400, detail="Receipt only available for successful payments")
     
-    # Get payment title
+    # Get payment title & academic session
     payment_title = "IESA Payment"
+    payment = None
     payment_id = transaction.get("paymentId")
     if payment_id and ObjectId.is_valid(str(payment_id)):
-        payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+        payment = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
         if payment:
             payment_title = payment.get("title", "IESA Payment")
     else:
         event_id = transaction.get("eventId")
-        if event_id:
-            event = await db.events.find_one({"_id": ObjectId(event_id)})
+        if event_id and ObjectId.is_valid(str(event_id)):
+            event = await db.events.find_one({"_id": ObjectId(str(event_id))})
             if event:
                 payment_title = f"Event: {event.get('title', 'IESA Event')}"
+    _, due_sname = await _resolve_payment_session_info(db, payment, transaction)
     
     # Build student info
     first = current_user.get("firstName", "")
@@ -1218,7 +1352,8 @@ async def resend_receipt_email(
             student_email=student_email,
             student_level=student_level,
             transaction_id=str(transaction.get("_id", reference)),
-            student_matric=current_user.get("matricNumber")
+            student_matric=current_user.get("matricNumber"),
+            session_name=due_sname,
         )
         return {"message": "Receipt email sent successfully"}
     except Exception as e:
@@ -1256,9 +1391,14 @@ async def download_receipt(
         if not transaction:
             raise HTTPException(status_code=404, detail=f"Transaction not found with reference: {reference}")
         
-        # Verify ownership
-        if transaction["studentId"] != current_user["_id"]:
-            raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
+        # Verify ownership or authorized finance/admin staff
+        user_id = current_user.get("_id") or current_user.get("id")
+        is_owner = str(transaction.get("studentId")) == str(user_id)
+        if not is_owner:
+            from app.core.permissions import get_user_permissions
+            perms = await get_user_permissions(str(user_id))
+            if current_user.get("role") not in ("admin", "superadmin") and "payment:view_all" not in perms and "bank_transfer:review" not in perms:
+                raise HTTPException(status_code=403, detail="Not authorized to access this receipt")
         
         # Check if payment was successful/verified
         status = transaction.get("status")
@@ -1269,9 +1409,10 @@ async def download_receipt(
             )
         
         # Get payment details
+        payment = None
         payment_id = transaction.get("paymentId")
-        if payment_id:
-            payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+        if payment_id and ObjectId.is_valid(str(payment_id)):
+            payment = await db.payments.find_one({"_id": ObjectId(str(payment_id))})
             if not payment:
                 raise HTTPException(status_code=404, detail="Payment record not found")
             payment_title = payment.get("title", "IESA Payment")
@@ -1279,13 +1420,15 @@ async def download_receipt(
         else:
             # Event payment - get event details
             event_id = transaction.get("eventId")
-            if event_id:
-                event = await db.events.find_one({"_id": ObjectId(event_id)})
+            if event_id and ObjectId.is_valid(str(event_id)):
+                event = await db.events.find_one({"_id": ObjectId(str(event_id))})
                 payment_title = f"Event: {event.get('title', 'IESA Event')}" if event else "IESA Event"
                 payment_category = "Event Registration"
             else:
                 payment_title = "IESA Payment"
                 payment_category = "Payment"
+
+        _, due_sname = await _resolve_payment_session_info(db, payment, transaction)
         
         # Get student level — prefer currentLevel from user profile, fall back to transaction data
         student_level = (
@@ -1303,24 +1446,56 @@ async def download_receipt(
         student_name = f"{first} {last}".strip()
         if not student_name:
             student_name = current_user.get("displayName", transaction.get("studentName", "Unknown Student"))
+        if not is_owner and transaction.get("studentName"):
+            student_name = transaction.get("studentName")
         
         # Get payment date
         paid_at = transaction.get("paidAt") or transaction.get("createdAt") or datetime.now(timezone.utc)
         
+        # Fetch bank transfer details if this transaction came from a bank transfer
+        bt_doc = None
+        if payment_method == "Bank Transfer":
+            bt_id = transaction.get("bankTransferId")
+            if bt_id and ObjectId.is_valid(str(bt_id)):
+                bt_doc = await db.bankTransfers.find_one({"_id": ObjectId(str(bt_id))})
+            if not bt_doc:
+                bt_doc = await db.bankTransfers.find_one({"transactionReference": reference})
+
+        # Get student details (support owner OR admin download)
+        payer_doc = current_user
+        if not is_owner:
+            sid = transaction.get("studentId")
+            found = await db.users.find_one({"_id": ObjectId(str(sid))}) if sid and ObjectId.is_valid(str(sid)) else None
+            if found:
+                payer_doc = found
+
+        student_department = payer_doc.get("department") or "Industrial Engineering"
+        student_matric = payer_doc.get("matricNumber")
+        channel_display = transaction.get("channel") or payment_method
+        if bt_doc:
+            sender_bank = (bt_doc.get("senderBank") or "").strip()
+            channel_display = f"Bank Transfer ({sender_bank})" if sender_bank else "Bank Transfer"
+
         # Generate PDF receipt
         from ..utils.receipt_generator import generate_payment_receipt
         pdf_buffer = generate_payment_receipt(
             transaction_id=str(transaction["_id"]),
             reference=reference,
             student_name=student_name,
-            student_email=current_user.get("email", transaction.get("studentEmail", "student@example.com")),
+            student_email=payer_doc.get("email", transaction.get("studentEmail", "student@example.com")),
             student_level=student_level,
             payment_title=payment_title,
             amount=transaction["amount"],
             paid_at=paid_at,
-            channel=transaction.get("channel", payment_method),
+            channel=channel_display,
             payment_type=payment_category,
-            student_matric=current_user.get("matricNumber")
+            student_matric=student_matric,
+            session_name=due_sname,
+            student_department=student_department,
+            destination_bank=bt_doc.get("bankAccountBank") if bt_doc else None,
+            destination_account=bt_doc.get("bankAccountNumber") if bt_doc else None,
+            destination_account_name=bt_doc.get("bankAccountName") if bt_doc else None,
+            status_label="SUCCESSFUL",
         )
         
         # Return PDF as downloadable file

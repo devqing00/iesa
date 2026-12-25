@@ -3,16 +3,23 @@
 import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
-import Image from "next/image";
 import { getApiUrl } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
+import { getPortalDestination } from "@/lib/studentAccess";
 import FullScreenLoader from "@/components/ui/FullScreenLoader";
+import { AuthShell } from "@/components/auth/AuthShell";
+import { RollingText } from "@/components/landing/MotionPrimitives";
 
 function VerifySecondaryEmailContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const token = searchParams.get("token");
+  const { user } = useAuth();
+  const profileDestination = user ? getPortalDestination(user).profileHref : "/login?next=/dashboard/profile";
 
-  const [status, setStatus] = useState<"verifying" | "success" | "error" | "already-verified">("verifying");
+  const [status, setStatus] = useState<
+    "verifying" | "success" | "error" | "already-verified"
+  >("verifying");
   const [errorMessage, setErrorMessage] = useState("");
 
   useEffect(() => {
@@ -24,143 +31,127 @@ function VerifySecondaryEmailContent() {
 
     const verifyEmail = async () => {
       try {
-        const fullUrl = getApiUrl(`/api/v1/auth/verify-secondary-email?token=${token}`);
-
+        const fullUrl = getApiUrl(
+          `/api/v1/auth/verify-secondary-email?token=${token}`,
+        );
         const response = await fetch(fullUrl, {
           method: "GET",
           headers: { "Content-Type": "application/json" },
         });
-
         const data = await response.json();
-
         if (!response.ok) {
           throw new Error(data.detail || "Verification failed");
         }
-
-        if (data.alreadyVerified) {
-          setStatus("already-verified");
-        } else {
-          setStatus("success");
-        }
+        setStatus(data.alreadyVerified ? "already-verified" : "success");
       } catch (error: unknown) {
         setStatus("error");
-        if (error instanceof Error) {
-          setErrorMessage(error.message);
-        } else {
-          setErrorMessage("Failed to verify email. Please try again.");
-        }
+        setErrorMessage(
+          error instanceof Error
+            ? error.message
+            : "Failed to verify email. Please try again.",
+        );
       }
     };
-
     verifyEmail();
   }, [token]);
 
-  const handleGoToProfile = () => {
-    router.push("/dashboard/profile");
-  };
-
   return (
-    <div className="min-h-screen bg-ghost flex items-center justify-center p-8">
-      <div className="w-full max-w-md space-y-8">
-        {/* Logo */}
-        <Link href="/" className="w-full inline-flex justify-center items-center gap-3">
-          <div className="w-10 h-10 flex items-center justify-center overflow-hidden">
-            <Image src="/assets/images/logo.svg" alt="IESA Logo" width={28} height={28} className="object-contain" />
+    <AuthShell
+      eyebrow="ALTERNATE EMAIL"
+      eyebrowSub="予備メール確認"
+      headline="Link"
+      headlineMuted="Verified."
+      subtitle="Linking a secondary email guarantees uninterrupted chapter dispatches and payment receipts."
+      quote="Redundant communication channels built for reliability."
+    >
+      <div className="border border-black/[0.10] bg-[#FAFAFA] p-7 sm:p-9 space-y-6">
+        {status === "verifying" && (
+          <div className="space-y-4">
+            <span className="nd-label text-[#F02B42]">CHECKING TOKEN</span>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] text-black">
+              Verifying Email...
+            </h1>
+            <p className="text-sm text-black/60">
+              Please wait while we validate your secondary email link.
+            </p>
           </div>
-          <span className="font-display font-black text-xl text-navy">IESA</span>
-        </Link>
+        )}
 
-        {/* Card */}
-        <div className="bg-snow border-[3px] border-navy rounded-3xl p-8 shadow-[3px_3px_0_0_#000]">
-          {status === "verifying" && (
-            <div className="space-y-6 text-center">
-              <div className="flex justify-center">
-                <div className="animate-spin rounded-full h-12 w-12 border-[3px] border-navy border-t-transparent"></div>
-              </div>
-              <div className="space-y-2">
-                <h1 className="font-display font-black text-2xl text-navy">Verifying Email</h1>
-                <p className="font-display font-normal text-slate">Please wait while we verify your secondary email address...</p>
-              </div>
-            </div>
-          )}
+        {status === "success" && (
+          <div className="space-y-5">
+            <span className="nd-label text-[#F02B42]">CONFIRMED ✓</span>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] text-black">
+              Secondary Email Verified
+            </h1>
+            <p className="text-sm text-black/60 leading-relaxed">
+              Your secondary email has been verified and enabled for portal
+              notifications and receipts.
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push(profileDestination)}
+              data-cursor="button"
+              className="nd-tactile nd-tactile-dark nd-roll-trigger w-full flex items-center justify-between px-7 py-4"
+            >
+              <RollingText text={user ? "OPEN MY PROFILE" : "SIGN IN"} className="nd-label" />
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        )}
 
-          {status === "success" && (
-            <div className="space-y-6 text-center">
-              <div className="flex justify-center">
-                <div className="w-16 h-16 rounded-full bg-teal border-[3px] border-navy flex items-center justify-center">
-                  <svg aria-hidden="true" className="w-8 h-8 text-navy" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={3} d="M5 13l4 4L19 7" />
-                  </svg>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <h1 className="font-display font-black text-2xl text-navy">Secondary Email Verified!</h1>
-                <p className="font-display font-normal text-slate">Your secondary email has been successfully verified. You can now use it for notifications.</p>
-              </div>
-              <button onClick={handleGoToProfile}
-                className="w-full bg-lime border-[3px] border-navy press-3 press-navy px-8 py-4 rounded-2xl text-body font-bold text-lg text-navy transition-all"
+        {status === "already-verified" && (
+          <div className="space-y-5">
+            <span className="nd-label text-black/55">ALREADY ACTIVE</span>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] text-black">
+              Already Verified
+            </h1>
+            <p className="text-sm text-black/60 leading-relaxed">
+              This secondary email address has already been confirmed on your
+              account.
+            </p>
+            <button
+              type="button"
+              onClick={() => router.push(profileDestination)}
+              data-cursor="button"
+              className="nd-tactile nd-tactile-dark nd-roll-trigger w-full flex items-center justify-between px-7 py-4"
+            >
+              <RollingText text={user ? "OPEN MY PROFILE" : "SIGN IN"} className="nd-label" />
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        )}
+
+        {status === "error" && (
+          <div className="space-y-5">
+            <span className="nd-label text-[#F02B42]">LINK INVALID</span>
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] text-black">
+              Verification Failed
+            </h1>
+            <p className="text-sm text-black/60 leading-relaxed">
+              {errorMessage || "Failed to verify email. The link may have expired."}
+            </p>
+            <div className="space-y-3">
+              <button
+                type="button"
+                onClick={() => router.push(profileDestination)}
+                data-cursor="button"
+                className="nd-tactile nd-tactile-dark nd-roll-trigger w-full flex items-center justify-between px-7 py-4"
               >
-                Go to Profile
+                <RollingText text={user ? "OPEN MY PROFILE" : "SIGN IN"} className="nd-label" />
+                <span aria-hidden="true">→</span>
               </button>
-            </div>
-          )}
-
-          {status === "already-verified" && (
-            <div className="space-y-6 text-center">
-              <div className="flex justify-center">
-                <div className="w-16 h-16 rounded-full bg-sunny border-[3px] border-navy flex items-center justify-center">
-                  <svg aria-hidden="true" className="w-8 h-8 text-navy" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                  </svg>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <h1 className="font-display font-black text-2xl text-navy">Already Verified</h1>
-                <p className="font-display font-normal text-slate">This secondary email has already been verified.</p>
-              </div>
-              <button onClick={handleGoToProfile}
-                className="w-full bg-lime border-[3px] border-navy press-3 press-navy px-8 py-4 rounded-2xl text-body font-bold text-lg text-navy transition-all"
+              <Link
+                href="/contact"
+                className="nd-roll-trigger w-full flex items-center justify-between border border-black/15 px-7 py-3.5 nd-label text-black hover:border-[#F02B42] hover:text-[#F02B42] transition-colors"
               >
-                Go to Profile
-              </button>
+                <RollingText text="CONTACT SUPPORT" />
+                <span aria-hidden="true">↗</span>
+              </Link>
             </div>
-          )}
-
-          {status === "error" && (
-            <div className="space-y-6 text-center">
-              <div className="flex justify-center">
-                <div className="w-16 h-16 rounded-full bg-coral border-[3px] border-navy flex items-center justify-center">
-                  <svg aria-hidden="true" className="w-8 h-8 text-navy" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-                  </svg>
-                </div>
-              </div>
-              <div className="space-y-2">
-                <h1 className="font-display font-black text-2xl text-navy">Verification Failed</h1>
-                <p className="font-display font-normal text-slate">{errorMessage || "Failed to verify email. The link may have expired."}</p>
-              </div>
-              <div className="space-y-3">
-                <button onClick={handleGoToProfile}
-                  className="w-full bg-lime border-[3px] border-navy press-3 press-navy px-8 py-4 rounded-2xl text-body font-bold text-lg text-navy transition-all"
-                >
-                  Go to Profile
-                </button>
-                <Link
-                  href="/contact"
-                  className="block w-full bg-transparent border-[3px] border-navy px-8 py-3 rounded-xl font-display font-bold text-base text-navy hover:bg-navy hover:text-lime hover:border-lime transition-all text-center"
-                >
-                  Contact Support
-                </Link>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <p className="text-center text-body font-normal text-sm text-slate">
-          Need help? <Link href="/contact" className="text-navy hover:underline">Contact support</Link>
-        </p>
+          </div>
+        )}
       </div>
-    </div>
+    </AuthShell>
   );
 }
 

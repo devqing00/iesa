@@ -5,7 +5,7 @@ CRITICAL: All events are session-scoped.
 Events from different academic sessions are completely separate.
 """
 
-from fastapi import APIRouter, HTTPException, Depends, status, Query, UploadFile, File
+from fastapi import APIRouter, HTTPException, Depends, status, Query, Request, UploadFile, File
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 import re
@@ -199,14 +199,17 @@ async def list_events(
             {"title": {"$regex": escaped, "$options": "i"}},
             {"description": {"$regex": escaped, "$options": "i"}},
         ]
-    if upcoming_only:
+    if upcoming_only is True:
         query["date"] = {"$gte": datetime.now(timezone.utc)}
+    elif upcoming_only is False:
+        query["date"] = {"$lt": datetime.now(timezone.utc)}
     
     # Get total count for pagination
     total = await events.count_documents(query)
     
-    # Get events for this session with pagination
-    cursor = events.find(query).sort("date", 1).skip(skip).limit(limit)
+    # Get events for this session with pagination (newest first for past events)
+    sort_order = -1 if upcoming_only is False else 1
+    cursor = events.find(query).sort("date", sort_order).skip(skip).limit(limit)
     event_list = await cursor.to_list(length=limit)
     
     # ── Batch-prefetch payment data to avoid N+1 queries ──
@@ -664,6 +667,7 @@ class CheckInRequest(BaseModel):
 
 @router.post("/{event_id}/check-in")
 async def check_in_event(
+    request: Request,
     event_id: str,
     check_in_data: CheckInRequest,
     current_user: dict = Depends(get_current_user),
@@ -697,7 +701,18 @@ async def check_in_event(
             "$set": {"updatedAt": datetime.now(timezone.utc)}
         }
     )
-    
+
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=current_user,
+        action=AuditLogger.EVENT_CHECKED_IN,
+        resource_type="event",
+        resource_id=event_id,
+        resource_label=event.get("title"),
+        session_id=str(event.get("sessionId") or "") or None,
+        details={"title": event.get("title"), "studentId": user_id},
+    )
+
     return {"message": "Check-in successful", "success": True}
 
 @router.post("/{event_id}/pay")
@@ -1162,7 +1177,9 @@ async def update_event(
         actor_email=user.get("email", ""),
         resource_type="event",
         resource_id=event_id,
-        details={"updated_fields": list(update_data.keys())}
+        resource_label=updated_event.get("title"),
+        session_id=str(updated_event.get("sessionId") or "") or None,
+        details={"title": updated_event.get("title"), "updated_fields": [k for k in update_data.keys() if k != "updatedAt"]},
     )
     from app.routers.sse import publish
     from app.core.cache import cache_delete, cache_delete_pattern
@@ -1174,6 +1191,7 @@ async def update_event(
 
 @router.delete("/{event_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_event(
+    request: Request,
     event_id: str,
     user: dict = Depends(require_permission("event:delete"))
 ):
@@ -1190,6 +1208,7 @@ async def delete_event(
             detail="Invalid event ID format"
         )
     
+    existing = await events.find_one({"_id": ObjectId(event_id)}, {"title": 1, "sessionId": 1, "registrations": 1, "category": 1})
     result = await events.delete_one({"_id": ObjectId(event_id)})
     
     if result.deleted_count == 0:
@@ -1198,12 +1217,19 @@ async def delete_event(
             detail=f"Event {event_id} not found"
         )
     
-    await AuditLogger.log(
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
         action=AuditLogger.EVENT_DELETED,
-        actor_id=user["_id"],
-        actor_email=user.get("email", ""),
         resource_type="event",
         resource_id=event_id,
+        resource_label=(existing or {}).get("title"),
+        session_id=str((existing or {}).get("sessionId") or "") or None,
+        details={
+            "title": (existing or {}).get("title"),
+            "category": (existing or {}).get("category"),
+            "registrationsCount": len((existing or {}).get("registrations") or []),
+        },
     )
     from app.routers.sse import publish
     from app.core.cache import cache_delete, cache_delete_pattern
@@ -1367,7 +1393,7 @@ async def admin_remove_registration(
         raise HTTPException(status_code=404, detail="Event not found")
 
     await AuditLogger.log(
-        action="event:registration_removed",
+        action=AuditLogger.EVENT_REGISTRATION_REMOVED,
         actor_id=admin["_id"],
         actor_email=admin.get("email", ""),
         resource_type="event",
@@ -1416,12 +1442,14 @@ async def admin_mark_all_attended(
     )
 
     await AuditLogger.log(
-        action="event:bulk_attendance_marked",
+        action=AuditLogger.EVENT_BULK_ATTENDANCE_MARKED,
         actor_id=admin["_id"],
         actor_email=admin.get("email", ""),
         resource_type="event",
         resource_id=event_id,
-        details={"marked_count": len(valid_ids)},
+        resource_label=event.get("title"),
+        session_id=str(event.get("sessionId") or "") or None,
+        details={"title": event.get("title"), "marked_count": len(valid_ids)},
     )
 
     return {"message": f"Marked {len(valid_ids)} attendee(s)", "markedCount": len(valid_ids)}
@@ -1429,6 +1457,7 @@ async def admin_mark_all_attended(
 
 @router.post("/{event_id}/attendees")
 async def admin_mark_attended(
+    request: Request,
     event_id: str,
     body:     AttendMarkRequest,
     admin: dict = Depends(require_permission("event:edit"))
@@ -1458,11 +1487,22 @@ async def admin_mark_attended(
             "$set":      {"updatedAt": datetime.now(timezone.utc)},
         }
     )
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=admin,
+        action=AuditLogger.EVENT_ATTENDANCE_MARKED,
+        resource_type="event",
+        resource_id=event_id,
+        resource_label=event.get("title"),
+        session_id=str(event.get("sessionId") or "") or None,
+        details={"title": event.get("title"), "studentId": body.userId},
+    )
     return {"message": "Attendance marked"}
 
 
 @router.delete("/{event_id}/attendees/{user_id}", status_code=204)
 async def admin_unmark_attended(
+    request: Request,
     event_id: str,
     user_id:  str,
     admin: dict = Depends(require_permission("event:edit"))
@@ -1488,6 +1528,16 @@ async def admin_unmark_attended(
             "$pull": {"attendees": user_id},
             "$set":  {"updatedAt": datetime.now(timezone.utc)},
         }
+    )
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=admin,
+        action=AuditLogger.EVENT_ATTENDANCE_UNMARKED,
+        resource_type="event",
+        resource_id=event_id,
+        resource_label=event.get("title"),
+        session_id=str(event.get("sessionId") or "") or None,
+        details={"title": event.get("title"), "studentId": user_id},
     )
 
 

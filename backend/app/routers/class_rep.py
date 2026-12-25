@@ -15,7 +15,9 @@ Every endpoint auto-scopes data to the rep's assigned level.
 
 import csv
 import io
+import re
 import asyncio
+from contextvars import ContextVar
 import os
 from datetime import datetime, timezone
 from typing import Optional
@@ -29,7 +31,44 @@ from app.core.security import get_current_user
 from app.core.audit import AuditLogger
 from app.db import get_database
 
-router = APIRouter(prefix="/api/v1/class-rep", tags=["class-rep"])
+_portal_scope_var: ContextVar[Optional[str]] = ContextVar("class_rep_portal_scope", default=None)
+
+
+async def _audit_class_rep(
+    request: Optional[Request],
+    user: Optional[dict],
+    action: str,
+    resource_id: Optional[str] = None,
+    session_id: Optional[str] = None,
+    resource_label: Optional[str] = None,
+    details: Optional[dict] = None,
+) -> None:
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=action,
+        resource_type="class_rep",
+        resource_id=resource_id,
+        resource_label=resource_label,
+        session_id=session_id,
+        details=details,
+    )
+
+
+async def _bind_portal_scope(request: Request):
+    scope = (request.headers.get("x-portal-scope") or request.query_params.get("portal") or "").strip().lower()
+    token = _portal_scope_var.set(scope if scope == "freshers" else None)
+    try:
+        yield
+    finally:
+        _portal_scope_var.reset(token)
+
+
+router = APIRouter(
+    prefix="/api/v1/class-rep",
+    tags=["class-rep"],
+    dependencies=[Depends(_bind_portal_scope)],
+)
 
 
 # ──────────────────────────────────────────────────────────────────
@@ -40,8 +79,14 @@ async def _get_rep_level(user: dict) -> str:
     """
     Resolve the level scope from the caller's active portal role.
     Supports class reps, assistant class reps, and freshers coordinator.
+    When called from the Freshers portal (X-Portal-Scope: freshers),
+    strictly scopes to 100L for authorized admins / freshers coordinators.
     Raises 403 if the caller has no active role for this portal.
     """
+    if _portal_scope_var.get() == "freshers":
+        await _require_active_freshers_role(user)
+        return "100L"
+
     db = get_database()
     user_id = str(user.get("_id") or user.get("id", ""))
 
@@ -93,10 +138,21 @@ async def _get_rep_level(user: dict) -> str:
 
 
 async def _require_active_freshers_role(user: dict) -> None:
-    """Ensure caller has an active freshers_coordinator role for the active session."""
+    """Ensure caller is a super_admin/admin or has an active freshers_coordinator role."""
+    if str(user.get("role") or "").lower() in ("super_admin", "admin"):
+        return
+
     db = get_database()
     user_id = str(user.get("_id") or user.get("id", ""))
     active_session_id = await _get_active_session_id()
+
+    admin_role = await db["roles"].find_one({
+        "userId": user_id,
+        "position": {"$in": ["super_admin", "admin"]},
+        "isActive": True,
+    })
+    if admin_role:
+        return
 
     role = await db["roles"].find_one({
         "userId": user_id,
@@ -360,7 +416,7 @@ async def list_cohort(
     query: dict = {"_id": {"$in": oid_list}}
 
     if search:
-        regex = {"$regex": search, "$options": "i"}
+        regex = {"$regex": re.escape(search), "$options": "i"}
         query["$or"] = [
             {"firstName": regex},
             {"lastName": regex},
@@ -886,6 +942,7 @@ async def export_unpaid_payment_pdf(
     dependencies=[Depends(require_permission("class_rep:view_stats"))],
 )
 async def remind_unpaid_payment_students(
+    request: Request,
     payment_id: str,
     body: dict,
     current_user: dict = Depends(get_current_user),
@@ -988,37 +1045,15 @@ async def remind_unpaid_payment_students(
             if not recipient_emails:
                 continue
 
-            subject = f"IESA Payment Reminder — {payment.get('title', 'Payment')}"
-            frontend_url = os.getenv("FRONTEND_URL", "http://localhost:3000").rstrip("/")
-            html = f"""<!DOCTYPE html>
-            <html lang="en">
-            <head>
-              <meta charset="utf-8">
-              <meta name="viewport" content="width=device-width, initial-scale=1.0">
-              <style>
-                body {{ margin: 0; padding: 0; background-color: #FFFFFF; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; -webkit-font-smoothing: antialiased; color: #334155; }}
-                a {{ color: #0F172A; }}
-              </style>
-            </head>
-            <body style="margin:0;padding:32px 16px;background-color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;color:#334155;">
-              <div style="max-width:580px;margin:0 auto;text-align:left;">
-                <p style="margin:0 0 16px;font-size:15px;line-height:1.65;color:#334155;">Hi {escape(display_name)},</p>
-                <p style="margin:0 0 20px;font-size:15px;line-height:1.65;color:#334155;">{escape(message)}</p>
-
-                <div style="margin-top:24px;">
-                  <a href="{frontend_url}/dashboard/payments" style="display:inline-block;background:#0F172A;color:#FFFFFF;font-size:13px;font-weight:600;text-decoration:none;padding:10px 18px;border-radius:6px;">Open Payments &rarr;</a>
-                </div>
-
-                <div style="margin-top:40px;padding-top:20px;border-top:1px solid #E2E8F0;">
-                  <p style="margin:0;font-size:12px;line-height:1.6;color:#94A3B8;">
-                    Industrial Engineering Students&apos; Association · University of Ibadan<br>
-                    Department of Industrial &amp; Production Engineering
-                  </p>
-                </div>
-              </div>
-            </body>
-            </html>
-            """
+            from app.core.email import EmailTemplate
+            subject, html = service._render_template(
+                EmailTemplate.PAYMENT_REMINDER,
+                {
+                    "name": display_name,
+                    "payment_title": payment.get("title", "Payment"),
+                    "message": message,
+                },
+            )
 
             for recipient in recipient_emails:
                 email_queued += 1
@@ -1030,6 +1065,15 @@ async def remind_unpaid_payment_students(
 
             asyncio.create_task(_send_all_emails())
 
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.payment_reminder_sent",
+        resource_id=payment_id,
+        session_id=session_id,
+        resource_label=payment.get("title"),
+        details={"level": level, "channel": channel, "totalUnpaid": len(unpaid_ids), "inAppQueued": in_app_queued, "emailQueued": email_queued},
+    )
     return {
         "message": "Reminder dispatch queued",
         "paymentId": payment_id,
@@ -1081,6 +1125,7 @@ async def list_deadlines(current_user: dict = Depends(get_current_user)):
     dependencies=[Depends(require_permission("class_rep:manage_deadlines"))],
 )
 async def create_deadline(
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1150,6 +1195,15 @@ async def create_deadline(
 
     asyncio.create_task(_notify_cohort())
 
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.deadline_created",
+        resource_id=doc["id"],
+        session_id=session_id,
+        resource_label=title,
+        details={"level": level, "title": title, "course": doc.get("course")},
+    )
     return doc
 
 
@@ -1158,6 +1212,7 @@ async def create_deadline(
     dependencies=[Depends(require_permission("class_rep:manage_deadlines"))],
 )
 async def update_deadline(
+    request: Request,
     deadline_id: str,
     body: dict,
     current_user: dict = Depends(get_current_user),
@@ -1184,6 +1239,13 @@ async def update_deadline(
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Deadline not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.deadline_updated",
+        resource_id=deadline_id,
+        details={"updatedFields": [k for k in update.keys() if k != "updatedAt"]},
+    )
     return {"message": "Deadline updated"}
 
 
@@ -1191,13 +1253,27 @@ async def update_deadline(
     "/deadlines/{deadline_id}",
     dependencies=[Depends(require_permission("class_rep:manage_deadlines"))],
 )
-async def delete_deadline(deadline_id: str):
+async def delete_deadline(
+    request: Request,
+    deadline_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     if not ObjectId.is_valid(deadline_id):
         raise HTTPException(status_code=400, detail="Invalid deadline ID")
     db = get_database()
+    existing = await db["class_rep_deadlines"].find_one({"_id": ObjectId(deadline_id)}, {"title": 1, "level": 1, "sessionId": 1})
     result = await db["class_rep_deadlines"].delete_one({"_id": ObjectId(deadline_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Deadline not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.deadline_deleted",
+        resource_id=deadline_id,
+        session_id=(existing or {}).get("sessionId"),
+        resource_label=(existing or {}).get("title"),
+        details={"title": (existing or {}).get("title"), "level": (existing or {}).get("level")},
+    )
     return {"message": "Deadline deleted"}
 
 
@@ -1379,6 +1455,7 @@ async def vote_on_member_poll(
     dependencies=[Depends(require_permission("class_rep:manage_polls"))],
 )
 async def create_poll(
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1413,6 +1490,15 @@ async def create_poll(
     result = await db["class_rep_polls"].insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None)
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.poll_created",
+        resource_id=doc["id"],
+        session_id=session_id,
+        resource_label=question,
+        details={"level": level, "question": question, "optionsCount": len(doc["options"])},
+    )
     return doc
 
 
@@ -1465,7 +1551,11 @@ async def vote_on_poll(
     "/polls/{poll_id}/close",
     dependencies=[Depends(require_permission("class_rep:manage_polls"))],
 )
-async def close_poll(poll_id: str):
+async def close_poll(
+    request: Request,
+    poll_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     """Close a poll so no more votes can be cast."""
     if not ObjectId.is_valid(poll_id):
         raise HTTPException(status_code=400, detail="Invalid poll ID")
@@ -1476,6 +1566,7 @@ async def close_poll(poll_id: str):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Poll not found")
+    await _audit_class_rep(request=request, user=current_user, action="class_rep.poll_closed", resource_id=poll_id)
     return {"message": "Poll closed"}
 
 
@@ -1483,13 +1574,27 @@ async def close_poll(poll_id: str):
     "/polls/{poll_id}",
     dependencies=[Depends(require_permission("class_rep:manage_polls"))],
 )
-async def delete_poll(poll_id: str):
+async def delete_poll(
+    request: Request,
+    poll_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     if not ObjectId.is_valid(poll_id):
         raise HTTPException(status_code=400, detail="Invalid poll ID")
     db = get_database()
+    existing = await db["class_rep_polls"].find_one({"_id": ObjectId(poll_id)}, {"question": 1, "level": 1, "sessionId": 1})
     result = await db["class_rep_polls"].delete_one({"_id": ObjectId(poll_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Poll not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.poll_deleted",
+        resource_id=poll_id,
+        session_id=(existing or {}).get("sessionId"),
+        resource_label=(existing or {}).get("question"),
+        details={"level": (existing or {}).get("level")},
+    )
     return {"message": "Poll deleted"}
 
 
@@ -1563,6 +1668,7 @@ async def list_member_updates(current_user: dict = Depends(get_current_user)):
     dependencies=[Depends(require_permission("class_rep:manage_relay"))],
 )
 async def create_relay_post(
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1595,6 +1701,15 @@ async def create_relay_post(
     result = await db["class_rep_relay"].insert_one(doc)
     doc["id"] = str(result.inserted_id)
     doc.pop("_id", None)
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.relay_created",
+        resource_id=doc["id"],
+        session_id=session_id,
+        resource_label=title,
+        details={"level": level, "course": doc.get("course")},
+    )
     return doc
 
 
@@ -1602,7 +1717,12 @@ async def create_relay_post(
     "/relay/{post_id}",
     dependencies=[Depends(require_permission("class_rep:manage_relay"))],
 )
-async def update_relay_post(post_id: str, body: dict):
+async def update_relay_post(
+    request: Request,
+    post_id: str,
+    body: dict,
+    current_user: dict = Depends(get_current_user),
+):
     """Update a relay post."""
     if not ObjectId.is_valid(post_id):
         raise HTTPException(status_code=400, detail="Invalid post ID")
@@ -1620,6 +1740,13 @@ async def update_relay_post(post_id: str, body: dict):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Post not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.relay_updated",
+        resource_id=post_id,
+        details={"updatedFields": [k for k in update.keys() if k != "updatedAt"]},
+    )
     return {"message": "Post updated"}
 
 
@@ -1627,7 +1754,12 @@ async def update_relay_post(post_id: str, body: dict):
     "/relay/{post_id}/pin",
     dependencies=[Depends(require_permission("class_rep:pin_relay"))],
 )
-async def toggle_pin_relay(post_id: str, body: dict):
+async def toggle_pin_relay(
+    request: Request,
+    post_id: str,
+    body: dict,
+    current_user: dict = Depends(get_current_user),
+):
     """Pin or unpin a relay post."""
     if not ObjectId.is_valid(post_id):
         raise HTTPException(status_code=400, detail="Invalid post ID")
@@ -1640,6 +1772,13 @@ async def toggle_pin_relay(post_id: str, body: dict):
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Post not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.relay_pin_toggled",
+        resource_id=post_id,
+        details={"isPinned": pinned},
+    )
     return {"message": f"Post {'pinned' if pinned else 'unpinned'}"}
 
 
@@ -1647,13 +1786,27 @@ async def toggle_pin_relay(post_id: str, body: dict):
     "/relay/{post_id}",
     dependencies=[Depends(require_permission("class_rep:manage_relay"))],
 )
-async def delete_relay_post(post_id: str):
+async def delete_relay_post(
+    request: Request,
+    post_id: str,
+    current_user: dict = Depends(get_current_user),
+):
     if not ObjectId.is_valid(post_id):
         raise HTTPException(status_code=400, detail="Invalid post ID")
     db = get_database()
+    existing = await db["class_rep_relay"].find_one({"_id": ObjectId(post_id)}, {"title": 1, "level": 1, "sessionId": 1})
     result = await db["class_rep_relay"].delete_one({"_id": ObjectId(post_id)})
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Post not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.relay_deleted",
+        resource_id=post_id,
+        session_id=(existing or {}).get("sessionId"),
+        resource_label=(existing or {}).get("title"),
+        details={"level": (existing or {}).get("level")},
+    )
     return {"message": "Post deleted"}
 
 
@@ -1666,6 +1819,7 @@ async def delete_relay_post(post_id: str):
     dependencies=[Depends(require_permission("announcement:create"))],
 )
 async def create_level_announcement(
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1710,6 +1864,15 @@ async def create_level_announcement(
     except Exception:
         pass  # Non-critical — don't fail the announcement
 
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.announcement_created",
+        resource_id=doc["id"],
+        session_id=session_id,
+        resource_label=title,
+        details={"level": level, "priority": doc.get("priority")},
+    )
     return doc
 
 
@@ -1756,6 +1919,7 @@ async def level_timetable(current_user: dict = Depends(get_current_user)):
     dependencies=[Depends(require_permission("class_rep:manage_timetable"))],
 )
 async def create_level_timetable_entry(
+    request: Request,
     body: dict,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1817,6 +1981,15 @@ async def create_level_timetable_entry(
         "updatedAt": now,
     }
     result = await db["classSessions"].insert_one(doc)
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.timetable_created",
+        resource_id=str(result.inserted_id),
+        session_id=session_id,
+        resource_label=f"{doc['courseCode']} ({doc['day']})",
+        details={"level": level, "courseCode": doc["courseCode"], "day": doc["day"], "startTime": doc["startTime"], "endTime": doc["endTime"]},
+    )
     return {
         "id": str(result.inserted_id),
         "courseCode": doc["courseCode"],
@@ -1836,6 +2009,7 @@ async def create_level_timetable_entry(
     dependencies=[Depends(require_permission("class_rep:manage_timetable"))],
 )
 async def update_level_timetable_entry(
+    request: Request,
     entry_id: str,
     body: dict,
     current_user: dict = Depends(get_current_user),
@@ -1920,6 +2094,14 @@ async def update_level_timetable_entry(
     )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="Timetable entry not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.timetable_updated",
+        resource_id=entry_id,
+        session_id=session_id,
+        details={"level": level, "updatedFields": [k for k in update.keys() if k != "updatedAt"]},
+    )
     return {"message": "Timetable entry updated"}
 
 
@@ -1928,6 +2110,7 @@ async def update_level_timetable_entry(
     dependencies=[Depends(require_permission("class_rep:manage_timetable"))],
 )
 async def delete_level_timetable_entry(
+    request: Request,
     entry_id: str,
     current_user: dict = Depends(get_current_user),
 ):
@@ -1940,6 +2123,14 @@ async def delete_level_timetable_entry(
     session_id = await _get_active_session_id()
     db = get_database()
 
+    existing = await db["classSessions"].find_one(
+        {
+            "_id": ObjectId(entry_id),
+            "sessionId": session_id,
+            "level": {"$in": [level_num, str(level_num), f"{level_num}L"]},
+        },
+        {"courseCode": 1, "day": 1},
+    )
     result = await db["classSessions"].delete_one(
         {
             "_id": ObjectId(entry_id),
@@ -1949,4 +2140,13 @@ async def delete_level_timetable_entry(
     )
     if result.deleted_count == 0:
         raise HTTPException(status_code=404, detail="Timetable entry not found")
+    await _audit_class_rep(
+        request=request,
+        user=current_user,
+        action="class_rep.timetable_deleted",
+        resource_id=entry_id,
+        session_id=session_id,
+        resource_label=(existing or {}).get("courseCode"),
+        details={"level": level, "courseCode": (existing or {}).get("courseCode"), "day": (existing or {}).get("day")},
+    )
     return {"message": "Timetable entry deleted"}

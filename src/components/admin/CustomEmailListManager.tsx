@@ -18,6 +18,10 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { apiClient } from "@/lib/api/client";
+import {
+  ADMIN_INPUT,
+  AdminConfirmModal,
+} from "@/components/admin/AdminModal";
 
 interface RegisteredStudentInfo {
   email: string;
@@ -76,13 +80,12 @@ export function CustomEmailListManager({
   const [isVerifying, setIsVerifying] = useState(false);
   const [registeredMap, setRegisteredMap] = useState<Record<string, RegisteredStudentInfo>>({});
   const [showPasteZone, setShowPasteZone] = useState(emails.length === 0);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
 
-  // Live preview of what's in the paste box
   const pastePreview = useMemo(() => {
     return parseAndFormatEmailBlob(pasteInput);
   }, [pasteInput]);
 
-  // Breakdown of domains in current list
   const domainStats = useMemo(() => {
     const stats: Record<string, number> = {};
     for (const email of emails) {
@@ -93,31 +96,56 @@ export function CustomEmailListManager({
     return stats;
   }, [emails]);
 
-  // Filtered emails based on search & selected domain
   const displayedEmails = useMemo(() => {
     return emails.filter((email) => {
-      const matchesSearch = !searchQuery || email.toLowerCase().includes(searchQuery.toLowerCase().trim());
+      const matchesSearch =
+        !searchQuery || email.toLowerCase().includes(searchQuery.toLowerCase().trim());
       const domain = email.split("@")[1] || "other";
       const matchesDomain = selectedDomain === "all" || domain === selectedDomain;
       return matchesSearch && matchesDomain;
     });
   }, [emails, searchQuery, selectedDomain]);
 
-  // Handle parsing paste zone and adding to list
+  const verifyRegisteredEmails = async (emailList: string[]) => {
+    if (emailList.length === 0) return;
+    setIsVerifying(true);
+    try {
+      const res = await apiClient.post<{
+        registeredStudents?: RegisteredStudentInfo[];
+      }>(
+        "/api/v1/announcements/parse-custom-emails",
+        { emails: emailList },
+        { showErrorToast: false },
+      );
+
+      const students = res?.registeredStudents;
+      if (students && Array.isArray(students)) {
+        const map: Record<string, RegisteredStudentInfo> = {};
+        for (const st of students) {
+          map[st.email.toLowerCase()] = st;
+        }
+        setRegisteredMap(map);
+      }
+    } catch {
+      // Non-blocking background verification
+    } finally {
+      setIsVerifying(false);
+    }
+  };
+
   const handleApplyPaste = () => {
     if (!pasteInput.trim()) {
       toast.error("Please paste or type some emails first");
       return;
     }
 
-    const { uniqueEmails, totalExtracted, duplicatesRemoved } = parseAndFormatEmailBlob(pasteInput);
+    const { uniqueEmails, duplicatesRemoved } = parseAndFormatEmailBlob(pasteInput);
 
     if (uniqueEmails.length === 0) {
       toast.error("No valid email addresses found in the pasted content");
       return;
     }
 
-    // Merge with existing list
     const combinedSet = new Set(emails);
     let newlyAdded = 0;
     for (const e of uniqueEmails) {
@@ -132,14 +160,14 @@ export function CustomEmailListManager({
     setPasteInput("");
     setShowPasteZone(false);
 
-    const dupMsg = duplicatesRemoved > 0 ? ` (${duplicatesRemoved} duplicate${duplicatesRemoved > 1 ? "s" : ""} removed)` : "";
-    toast.success(`Smartly arranged ${newlyAdded} new email${newlyAdded === 1 ? "" : "s"}!${dupMsg}`);
-
-    // Trigger background check for registered students
-    verifyRegisteredEmails(updated);
+    const dupMsg =
+      duplicatesRemoved > 0
+        ? ` (${duplicatesRemoved} duplicate${duplicatesRemoved > 1 ? "s" : ""} removed)`
+        : "";
+    toast.success(`Added ${newlyAdded} new email${newlyAdded === 1 ? "" : "s"}${dupMsg}`);
+    void verifyRegisteredEmails(updated);
   };
 
-  // Add single email
   const handleAddSingle = () => {
     const trimmed = singleInput.toLowerCase().trim();
     if (!trimmed) return;
@@ -161,78 +189,44 @@ export function CustomEmailListManager({
     toast.success(`Added ${trimmed}`);
   };
 
-  // Remove one email
   const handleRemoveEmail = (emailToRemove: string) => {
-    const next = emails.filter((e) => e !== emailToRemove);
-    onChange(next);
+    onChange(emails.filter((e) => e !== emailToRemove));
   };
 
-  // Clear all emails
-  const handleClearAll = () => {
-    if (emails.length === 0) return;
-    if (confirm(`Remove all ${emails.length} custom recipient emails?`)) {
-      onChange([]);
-      setRegisteredMap({});
-      setShowPasteZone(true);
-      toast.info("Recipient list cleared");
-    }
+  const handleClearConfirmed = () => {
+    onChange([]);
+    setRegisteredMap({});
+    setShowPasteZone(true);
+    setConfirmClearOpen(false);
+    toast.info("Recipient list cleared");
   };
 
-  // Sort A-Z
   const handleSortAZ = () => {
-    const sorted = [...emails].sort((a, b) => a.localeCompare(b));
-    onChange(sorted);
-    toast.success("Sorted A-Z");
+    onChange([...emails].sort((a, b) => a.localeCompare(b)));
+    toast.success("Sorted A–Z");
   };
 
-  // Group by Domain
   const handleGroupByDomain = () => {
-    const sorted = [...emails].sort((a, b) => {
-      const domainA = a.split("@")[1] || "";
-      const domainB = b.split("@")[1] || "";
-      if (domainA !== domainB) return domainA.localeCompare(domainB);
-      return a.localeCompare(b);
-    });
-    onChange(sorted);
-    toast.success("Grouped and sorted by domain");
+    onChange(
+      [...emails].sort((a, b) => {
+        const domainA = a.split("@")[1] || "";
+        const domainB = b.split("@")[1] || "";
+        if (domainA !== domainB) return domainA.localeCompare(domainB);
+        return a.localeCompare(b);
+      }),
+    );
+    toast.success("Grouped by domain");
   };
 
-  // Copy clean list
   const handleCopyCleanList = async () => {
     if (emails.length === 0) return;
     try {
       await navigator.clipboard.writeText(emails.join(", "));
       setCopied(true);
-      toast.success(`Copied ${emails.length} clean emails to clipboard`);
+      toast.success(`Copied ${emails.length} emails to clipboard`);
       setTimeout(() => setCopied(false), 2000);
     } catch {
       toast.error("Failed to copy to clipboard");
-    }
-  };
-
-  // Fast verify against registered students in backend
-  const verifyRegisteredEmails = async (emailList: string[]) => {
-    if (emailList.length === 0) return;
-    setIsVerifying(true);
-    try {
-      const res = await apiClient.post<{
-        registeredStudents?: RegisteredStudentInfo[];
-      }>("/api/v1/announcements/parse-custom-emails", {
-        emails: emailList,
-      }, { showErrorToast: false });
-
-      const students = res?.registeredStudents;
-      if (students && Array.isArray(students)) {
-        const map: Record<string, RegisteredStudentInfo> = {};
-        for (const st of students) {
-          map[st.email.toLowerCase()] = st;
-        }
-        setRegisteredMap(map);
-      }
-    } catch {
-      // Non-blocking: background check fails silently
-    } finally {
-      setIsVerifying(false);
     }
   };
 
@@ -241,94 +235,102 @@ export function CustomEmailListManager({
   }, [emails, registeredMap]);
 
   return (
-    <div className="space-y-4">
-      {/* Top Header Card */}
-      <div className="p-4 bg-yellow-50 dark:bg-yellow-950/20 border-[2.5px] border-navy dark:border-white/20 rounded-xl shadow-[3px_3px_0_0_#1E293B] dark:shadow-none">
+    <div className="space-y-3.5">
+      {/* Summary Header */}
+      <div className="p-4 bg-[#121215] border border-[#E0B434]/40">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-yellow-400 text-navy rounded-lg font-black shadow-[2px_2px_0_0_#1E293B]">
-              <Mail className="w-5 h-5" />
+          <div className="flex items-start gap-3">
+            <div className="h-9 w-9 bg-[#E0B434]/15 border border-[#E0B434]/45 text-[#E0B434] flex items-center justify-center shrink-0">
+              <Mail className="h-4 w-4" />
             </div>
             <div>
-              <h4 className="text-sm font-black text-navy dark:text-white uppercase tracking-wider flex items-center gap-2">
-                Custom Recipient List
+              <h4 className="font-mono text-[11px] font-bold text-white uppercase tracking-[0.14em] flex items-center gap-2 flex-wrap">
+                <span>Custom Recipient List</span>
                 {emails.length > 0 && (
-                  <span className="px-2 py-0.5 text-xs font-black bg-navy text-white dark:bg-white dark:text-navy rounded-full">
-                    {emails.length} email{emails.length === 1 ? "" : "s"}
+                  <span className="px-2 py-0.5 text-[10px] bg-white text-[#070707] tabular-nums">
+                    {emails.length}
                   </span>
                 )}
               </h4>
-              <p className="text-xs text-charcoal/70 dark:text-white/60 font-medium">
-                Paste messy text, spreadsheets, or comma-separated emails. We clean, format, and personalize automatically.
+              <p className="text-xs text-white/55 mt-0.5">
+                Paste messy text, spreadsheet columns, or comma-separated emails. Duplicates are stripped automatically.
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
             <button
               type="button"
-              onClick={() => setShowPasteZone(!showPasteZone)}
-              className="px-3 py-1.5 text-xs font-black uppercase rounded-lg border-2 border-navy dark:border-white/30 bg-white dark:bg-navy text-navy dark:text-white hover:bg-yellow-300 dark:hover:bg-navy-light transition-all flex items-center gap-1.5 shadow-[2px_2px_0_0_#1E293B]"
+              onClick={() => setShowPasteZone((v) => !v)}
+              className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] border border-white/15 bg-[#0B0B0E] text-white/85 hover:border-[#E0B434] hover:text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <ClipboardPaste className="w-3.5 h-3.5" />
-              {showPasteZone ? "Hide Paste Zone" : "Paste / Import Emails"}
+              <ClipboardPaste className="h-3.5 w-3.5 text-[#E0B434]" />
+              <span>{showPasteZone ? "Hide Paste Box" : "Paste / Import"}</span>
             </button>
 
             {emails.length > 0 && (
               <button
                 type="button"
                 onClick={handleCopyCleanList}
-                className="px-3 py-1.5 text-xs font-black uppercase rounded-lg border-2 border-navy dark:border-white/30 bg-white dark:bg-navy text-navy dark:text-white hover:bg-emerald-100 dark:hover:bg-emerald-950 transition-all flex items-center gap-1.5 shadow-[2px_2px_0_0_#1E293B]"
-                title="Copy clean formatted list to clipboard"
+                className="px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.1em] border border-white/15 bg-[#0B0B0E] text-white/85 hover:border-[#84CC3D] hover:text-white transition-colors inline-flex items-center gap-1.5 cursor-pointer"
+                title="Copy clean formatted list"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-                {copied ? "Copied!" : "Copy List"}
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-[#84CC3D]" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5 text-white/60" />
+                )}
+                <span>{copied ? "Copied" : "Copy List"}</span>
               </button>
             )}
           </div>
         </div>
 
-        {/* Registered Students badge summary */}
         {emails.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-navy/15 dark:border-white/10 flex flex-wrap items-center justify-between text-xs gap-2">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-bold">
-                <UserCheck className="w-3.5 h-3.5" />
+          <div className="mt-3 pt-3 border-t border-dashed border-white/12 flex flex-wrap items-center justify-between text-xs gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[#84CC3D] font-medium">
+                <UserCheck className="h-3.5 w-3.5" />
                 {registeredCount > 0 ? (
-                  <>
-                    <strong className="underline decoration-emerald-500 underline-offset-2">{registeredCount}</strong> registered student{registeredCount === 1 ? "" : "s"} recognized
-                  </>
+                  <span>
+                    <strong className="tabular-nums">{registeredCount}</strong> registered student
+                    {registeredCount === 1 ? "" : "s"} recognized
+                  </span>
                 ) : (
-                  <span>Checking registered profiles...</span>
+                  <span className="text-white/55">No matched student profiles yet</span>
                 )}
               </span>
-              <span className="text-charcoal/40 dark:text-white/30">•</span>
-              <span className="text-charcoal/70 dark:text-white/60">
-                {emails.length - registeredCount} external / guest recipient{emails.length - registeredCount === 1 ? "" : "s"}
+              <span className="text-white/25">·</span>
+              <span className="text-white/55 tabular-nums">
+                {emails.length - registeredCount} external recipient
+                {emails.length - registeredCount === 1 ? "" : "s"}
               </span>
             </div>
-
             {isVerifying && (
-              <span className="text-xs text-blue-600 font-semibold animate-pulse">
-                Verifying student profiles...
+              <span className="font-mono text-[10px] uppercase tracking-[0.1em] text-[#3EA898] animate-pulse">
+                Verifying profiles...
               </span>
             )}
           </div>
         )}
       </div>
 
-      {/* PASTE & SMART ARRANGE ZONE */}
+      {/* Paste Box */}
       {showPasteZone && (
-        <div className="p-4 bg-white dark:bg-navy-light/40 border-[2.5px] border-navy dark:border-white/20 rounded-xl shadow-[4px_4px_0_0_#1E293B] space-y-3">
-          <div className="flex items-center justify-between">
-            <label htmlFor={pasteTextareaId} className="text-xs font-black uppercase tracking-wider text-navy dark:text-white flex items-center gap-1.5">
-              <Sparkles className="w-4 h-4 text-yellow-500" />
-              Smart Paste Box (Any Format Accepted)
+        <div className="p-4 bg-[#0B0B0E] border border-white/15 space-y-3">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <label
+              htmlFor={pasteTextareaId}
+              className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/70 inline-flex items-center gap-1.5"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#E0B434]" />
+              <span>Smart Paste Box</span>
             </label>
             {pastePreview.totalExtracted > 0 && (
-              <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 px-2 py-0.5 rounded border border-emerald-500">
-                ✨ Detected {pastePreview.uniqueEmails.length} valid email{pastePreview.uniqueEmails.length === 1 ? "" : "s"}
-                {pastePreview.duplicatesRemoved > 0 && ` (${pastePreview.duplicatesRemoved} duplicate${pastePreview.duplicatesRemoved === 1 ? "" : "s"} stripped)`}
+              <span className="font-mono text-[10px] font-bold uppercase tracking-[0.08em] text-[#84CC3D] border border-[#84CC3D]/40 bg-[#84CC3D]/10 px-2 py-0.5 tabular-nums">
+                {pastePreview.uniqueEmails.length} valid
+                {pastePreview.duplicatesRemoved > 0 &&
+                  ` · ${pastePreview.duplicatesRemoved} dup stripped`}
               </span>
             )}
           </div>
@@ -339,21 +341,20 @@ export function CustomEmailListManager({
             onChange={(e) => setPasteInput(e.target.value)}
             disabled={disabled}
             rows={4}
-            placeholder={`Paste messy text with emails, e.g.:\njohn.doe@ui.edu.ng, Jane <jane.smith@gmail.com>; 219800@stu.ui.edu.ng\nOr copy-paste directly from an Excel/Sheets column!`}
-            className="w-full text-xs font-mono p-3 bg-snow dark:bg-navy border-2 border-navy dark:border-white/20 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400 placeholder:text-charcoal/40 dark:placeholder:text-white/30"
+            placeholder={`john.doe@ui.edu.ng, Jane <jane.smith@gmail.com>; 219800@stu.ui.edu.ng\nOr paste directly from a spreadsheet column...`}
+            className={`${ADMIN_INPUT} !font-mono !text-xs resize-none`}
           />
 
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <p className="text-[11px] text-charcoal/60 dark:text-white/50">
-              Supports commas, semicolons, lines, spaces, and &quot;Name &lt;email&gt;&quot; format.
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-[11px] text-white/45">
+              Supports commas, semicolons, line breaks, spaces, and &quot;Name &lt;email&gt;&quot; format.
             </p>
-
             <div className="flex items-center gap-2">
               {pasteInput && (
                 <button
                   type="button"
                   onClick={() => setPasteInput("")}
-                  className="px-3 py-1 text-xs font-bold text-charcoal/70 hover:text-red-600 dark:text-white/70 transition-colors"
+                  className="px-2.5 py-1 font-mono text-[10px] uppercase tracking-[0.1em] text-white/55 hover:text-[#F02B42] transition-colors cursor-pointer"
                 >
                   Clear Box
                 </button>
@@ -362,22 +363,21 @@ export function CustomEmailListManager({
                 type="button"
                 onClick={handleApplyPaste}
                 disabled={disabled || !pasteInput.trim()}
-                className="px-4 py-2 text-xs font-black uppercase rounded-lg border-2 border-navy dark:border-white/20 bg-yellow-400 text-navy hover:bg-yellow-300 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-[2px_2px_0_0_#1E293B] flex items-center gap-1.5"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#E0B434] text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.1em] hover:bg-[#f0c74d] disabled:opacity-45 disabled:cursor-not-allowed transition-colors cursor-pointer"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                Format & Add to List
+                <Sparkles className="h-3.5 w-3.5" />
+                <span>Format &amp; Add</span>
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* QUICK SINGLE ADD & SEARCH FILTER BAR */}
+      {/* Single Add + Search */}
       <div className="flex flex-col sm:flex-row gap-2">
-        {/* Single email add */}
         <div className="flex-1 flex gap-2">
           <div className="relative flex-1">
-            <Mail className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-charcoal/40 dark:text-white/40" />
+            <Mail className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
             <input
               id={singleEmailInputId}
               type="email"
@@ -391,139 +391,133 @@ export function CustomEmailListManager({
               }}
               disabled={disabled}
               placeholder="Add single email (e.g. user@ui.edu.ng)"
-              className="w-full pl-9 pr-3 py-2 text-xs font-medium bg-white dark:bg-navy border-2 border-navy dark:border-white/20 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400"
+              className={`${ADMIN_INPUT} !pl-9 !py-2 !text-xs`}
             />
           </div>
           <button
             type="button"
             onClick={handleAddSingle}
             disabled={disabled || !singleInput.trim()}
-            className="px-3 py-2 text-xs font-black uppercase bg-navy text-white dark:bg-white dark:text-navy rounded-lg border-2 border-navy dark:border-white/20 hover:opacity-90 disabled:opacity-50 transition-all flex items-center gap-1 shadow-[2px_2px_0_0_#1E293B]"
+            className="px-3.5 py-2 bg-white text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.1em] hover:bg-[#84CC3D] disabled:opacity-45 transition-colors inline-flex items-center gap-1 shrink-0 cursor-pointer"
           >
-            <Plus className="w-3.5 h-3.5" />
-            Add
+            <Plus className="h-3.5 w-3.5" />
+            <span>Add</span>
           </button>
         </div>
 
-        {/* Search inside list if list > 4 */}
         {emails.length > 4 && (
-          <div className="relative sm:w-60">
-            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-charcoal/40 dark:text-white/40" />
+          <div className="relative sm:w-56">
+            <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-white/40 pointer-events-none" />
             <input
               id={searchFilterInputId}
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search in recipients..."
-              className="w-full pl-9 pr-3 py-2 text-xs font-medium bg-white dark:bg-navy border-2 border-navy dark:border-white/20 rounded-lg focus:outline-none focus:ring-2 focus:ring-yellow-400"
+              placeholder="Filter recipients..."
+              className={`${ADMIN_INPUT} !pl-9 !py-2 !text-xs`}
             />
           </div>
         )}
       </div>
 
-      {/* DOMAIN FILTER PILLS & ACTION TOOLBAR */}
+      {/* Domain Filters & Sort Controls */}
       {emails.length > 0 && (
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-          {/* Domain tabs */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 flex-wrap">
             <button
               type="button"
               onClick={() => setSelectedDomain("all")}
-              className={`px-2.5 py-1 text-[11px] font-black rounded-md border-2 transition-all ${
+              className={`px-2.5 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.08em] border transition-colors cursor-pointer ${
                 selectedDomain === "all"
-                  ? "bg-navy text-white border-navy dark:bg-white dark:text-navy"
-                  : "bg-white dark:bg-navy text-charcoal/80 dark:text-white/80 border-navy/20 hover:border-navy"
+                  ? "bg-white text-[#070707] border-white"
+                  : "bg-[#0B0B0E] text-white/65 border-white/15 hover:border-white/40 hover:text-white"
               }`}
             >
               All ({emails.length})
             </button>
-
             {Object.entries(domainStats).map(([dom, count]) => (
               <button
                 key={dom}
                 type="button"
                 onClick={() => setSelectedDomain(dom)}
-                className={`px-2.5 py-1 text-[11px] font-bold rounded-md border-2 transition-all flex items-center gap-1 ${
+                className={`px-2.5 py-1 font-mono text-[10px] font-bold border transition-colors inline-flex items-center gap-1 cursor-pointer ${
                   selectedDomain === dom
-                    ? "bg-navy text-white border-navy dark:bg-white dark:text-navy"
-                    : "bg-white dark:bg-navy text-charcoal/80 dark:text-white/80 border-navy/20 hover:border-navy"
+                    ? "bg-white text-[#070707] border-white"
+                    : "bg-[#0B0B0E] text-white/65 border-white/15 hover:border-white/40 hover:text-white"
                 }`}
               >
-                <Globe className="w-3 h-3 opacity-60" />
-                {dom} ({count})
+                <Globe className="h-3 w-3 opacity-60" />
+                <span>
+                  {dom} ({count})
+                </span>
               </button>
             ))}
           </div>
 
-          {/* Quick arranging tools */}
           <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={handleSortAZ}
-              className="px-2 py-1 text-[11px] font-bold bg-white dark:bg-navy border border-navy/30 dark:border-white/20 rounded hover:bg-snow dark:hover:bg-navy-light flex items-center gap-1"
-              title="Sort Alphabetically"
+              className="px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.08em] border border-white/15 bg-[#0B0B0E] text-white/70 hover:border-white/40 hover:text-white inline-flex items-center gap-1 cursor-pointer"
             >
-              <ArrowUpDown className="w-3 h-3" />
-              Sort A-Z
+              <ArrowUpDown className="h-3 w-3" />
+              <span>A–Z</span>
             </button>
             <button
               type="button"
               onClick={handleGroupByDomain}
-              className="px-2 py-1 text-[11px] font-bold bg-white dark:bg-navy border border-navy/30 dark:border-white/20 rounded hover:bg-snow dark:hover:bg-navy-light flex items-center gap-1"
-              title="Group by email domain"
+              className="px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.08em] border border-white/15 bg-[#0B0B0E] text-white/70 hover:border-white/40 hover:text-white inline-flex items-center gap-1 cursor-pointer"
             >
-              <Layers className="w-3 h-3" />
-              Group by Domain
+              <Layers className="h-3 w-3" />
+              <span>Group</span>
             </button>
             <button
               type="button"
-              onClick={handleClearAll}
-              className="px-2 py-1 text-[11px] font-bold text-red-600 bg-red-50 dark:bg-red-950/20 border border-red-300 dark:border-red-900 rounded hover:bg-red-100 flex items-center gap-1"
-              title="Remove all recipients"
+              onClick={() => setConfirmClearOpen(true)}
+              className="px-2 py-1 font-mono text-[10px] font-bold uppercase tracking-[0.08em] border border-[#F02B42]/40 bg-[#F02B42]/10 text-[#F02B42] hover:bg-[#F02B42] hover:text-white transition-colors inline-flex items-center gap-1 cursor-pointer"
             >
-              <Trash2 className="w-3 h-3" />
-              Clear
+              <Trash2 className="h-3 w-3" />
+              <span>Clear</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* RECIPIENT CHIPS LIST */}
+      {/* Recipient Rows */}
       {emails.length > 0 ? (
-        <div className="max-h-72 overflow-y-auto p-3 bg-snow/80 dark:bg-navy/30 border-2 border-navy dark:border-white/20 rounded-xl space-y-1.5 scrollbar-thin">
+        <div
+          data-lenis-prevent
+          className="max-h-64 overflow-y-auto minimal-scroll p-2.5 bg-[#0B0B0E] border border-white/12 space-y-1"
+        >
           {displayedEmails.length === 0 ? (
-            <p className="text-center py-6 text-xs text-charcoal/50 dark:text-white/50">
-              No emails matching your filter or search query.
+            <p className="text-center py-6 font-mono text-[10.5px] uppercase tracking-[0.1em] text-white/45">
+              No emails match your filter.
             </p>
           ) : (
             displayedEmails.map((email, idx) => {
               const domain = email.split("@")[1] || "";
               const student = registeredMap[email];
-
               return (
                 <div
                   key={email}
-                  className="flex items-center justify-between gap-2 p-2 bg-white dark:bg-navy rounded-lg border border-navy/20 dark:border-white/10 hover:border-navy dark:hover:border-white/30 transition-all text-xs"
+                  className="flex items-center justify-between gap-2 px-3 py-2 bg-[#141418] border border-white/10 hover:border-white/25 transition-colors text-xs"
                 >
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="font-mono text-[10px] text-charcoal/40 dark:text-white/30 w-5 text-right shrink-0">
+                    <span className="font-mono text-[10px] text-white/35 w-5 text-right shrink-0 tabular-nums">
                       {idx + 1}.
                     </span>
-
-                    <span className="font-mono font-bold text-navy dark:text-white truncate">
+                    <span className="font-mono font-medium text-white truncate">
                       {email}
                     </span>
-
-                    {/* Domain badge */}
-                    <span className="hidden sm:inline-block px-1.5 py-0.5 text-[10px] font-mono bg-charcoal/5 dark:bg-white/10 text-charcoal/70 dark:text-white/60 rounded">
+                    <span className="hidden sm:inline-block px-1.5 py-0.5 font-mono text-[9.5px] bg-white/[0.06] text-white/50">
                       @{domain}
                     </span>
-
-                    {/* Student profile tag if registered */}
                     {student && (
-                      <span className="px-2 py-0.5 text-[10px] font-bold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 rounded-full border border-emerald-300 dark:border-emerald-800 flex items-center gap-1 shrink-0">
-                        <CheckCircle2 className="w-3 h-3" />
-                        {student.name} ({student.level || "Student"})
+                      <span className="px-2 py-0.5 font-mono text-[9.5px] font-bold bg-[#84CC3D]/15 text-[#84CC3D] border border-[#84CC3D]/40 inline-flex items-center gap-1 shrink-0">
+                        <CheckCircle2 className="h-3 w-3" />
+                        <span>
+                          {student.name} ({student.level || "Student"})
+                        </span>
                       </span>
                     )}
                   </div>
@@ -532,10 +526,11 @@ export function CustomEmailListManager({
                     type="button"
                     onClick={() => handleRemoveEmail(email)}
                     disabled={disabled}
-                    className="p-1 text-charcoal/40 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40 rounded transition-colors"
+                    className="p-1 text-white/40 hover:text-[#F02B42] transition-colors cursor-pointer"
                     title={`Remove ${email}`}
+                    aria-label={`Remove ${email}`}
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
+                    <Trash2 className="h-3.5 w-3.5" />
                   </button>
                 </div>
               );
@@ -543,16 +538,26 @@ export function CustomEmailListManager({
           )}
         </div>
       ) : (
-        <div className="p-8 text-center border-2 border-dashed border-navy/30 dark:border-white/20 rounded-xl bg-white/40 dark:bg-navy/20 space-y-2">
-          <Mail className="w-8 h-8 mx-auto text-charcoal/40 dark:text-white/40" />
-          <p className="text-xs font-black uppercase text-navy dark:text-white">
-            No recipient emails added yet
+        <div className="p-6 text-center border border-dashed border-white/15 bg-[#0B0B0E] space-y-1.5">
+          <Mail className="h-6 w-6 mx-auto text-white/30" />
+          <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] text-white/65">
+            No recipients added yet
           </p>
-          <p className="text-xs text-charcoal/60 dark:text-white/60 max-w-sm mx-auto">
-            Click &quot;Paste / Import Emails&quot; above or type an email address to build your custom target audience.
+          <p className="text-xs text-white/40 max-w-sm mx-auto">
+            Paste a list above or add emails one by one to build a custom audience.
           </p>
         </div>
       )}
+
+      <AdminConfirmModal
+        isOpen={confirmClearOpen}
+        onClose={() => setConfirmClearOpen(false)}
+        onConfirm={handleClearConfirmed}
+        title="Clear Recipient List"
+        message={`Remove all ${emails.length} custom recipient email${emails.length === 1 ? "" : "s"}?`}
+        confirmLabel="Clear All"
+        variant="danger"
+      />
     </div>
   );
 }

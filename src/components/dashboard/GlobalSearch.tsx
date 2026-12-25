@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
+import { GearSpinner } from "@/components/ui/GearSpinner";
 
 interface SearchResult {
   id: string;
@@ -44,12 +45,20 @@ export default function GlobalSearch() {
   const router = useRouter();
   const debounceRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
-  // Keyboard shortcut: Ctrl+K / Cmd+K
+  // Keyboard shortcut: "/" to quick-focus Student Search (avoids colliding with Ctrl+K / Cmd+K Command Palette)
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !inEditable) {
         e.preventDefault();
-        setOpen((prev) => !prev);
+        setOpen(true);
       }
       if (e.key === "Escape") setOpen(false);
     };
@@ -115,8 +124,11 @@ export default function GlobalSearch() {
           <path fillRule="evenodd" d="M10.5 3.75a6.75 6.75 0 1 0 0 13.5 6.75 6.75 0 0 0 0-13.5ZM2.25 10.5a8.25 8.25 0 1 1 14.59 5.28l4.69 4.69a.75.75 0 1 1-1.06 1.06l-4.69-4.69A8.25 8.25 0 0 1 2.25 10.5Z" clipRule="evenodd" />
         </svg>
         <span className="hidden lg:inline">Search</span>
-        <kbd className="hidden xl:inline-flex items-center text-[10px] font-bold text-navy/30 bg-snow border border-navy/15 rounded px-1.5 py-0.5 ml-2">
-          {typeof navigator !== "undefined" && /Mac/.test(navigator.userAgent) ? "⌘" : "Ctrl"}K
+        <kbd
+          title="Press / to search or Ctrl+K for Command Palette"
+          className="hidden xl:inline-flex items-center text-[10px] font-bold text-navy/35 bg-snow border border-navy/15 rounded px-1.5 py-0.5 ml-2"
+        >
+          /
         </kbd>
       </button>
     );
@@ -148,7 +160,7 @@ export default function GlobalSearch() {
               placeholder="Search announcements, events, resources, notices..."
             />
             {loading && (
-              <div className="w-5 h-5 border-2 border-lime border-t-transparent rounded-full animate-spin" />
+              <GearSpinner size={18} className="text-navy" label="Searching" />
             )}
             <button
               type="button"

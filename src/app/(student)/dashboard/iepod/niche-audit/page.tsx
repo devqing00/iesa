@@ -1,8 +1,7 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { useAuth } from "@/context/AuthContext";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import Link from "next/link";
 import { toast } from "sonner";
 import {
@@ -14,7 +13,30 @@ import {
   PHASE_LABELS,
 } from "@/lib/api";
 import type { NicheAudit, Society } from "@/lib/api";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import { GearSpinner } from "@/components/ui/GearSpinner";
+import {
+  FilmGrainOverlay,
+  HeroToroidalVortexCanvas,
+  LinedGrid,
+} from "@/components/landing/MotionPrimitives";
+import { TextReveal } from "@/components/landing/TextReveal";
+import {
+  TACTILE_DARK,
+  TACTILE_LIGHT,
+  TACTILE_LIME,
+} from "@/components/student/StudentPrimitives";
+
+const SIGNAL = {
+  crimson: "#F02B42",
+  teal: "#3EA898",
+  lavender: "#8E74D1",
+  sunny: "#E0B434",
+  lime: "#84CC3D",
+  obsidian: "#070707",
+} as const;
+
+const INPUT_CLS =
+  "w-full bg-white border-2 border-[#070707] px-3.5 py-2.5 text-sm font-medium text-[#070707] placeholder:text-black/40 focus:outline-none focus:border-[#F02B42] transition-colors";
 
 const STEPS = [
   { key: "focus", title: "Focus Problem", desc: "What engineering problem do you want to explore?" },
@@ -35,14 +57,12 @@ const SKILL_SUGGESTIONS = [
 
 export default function NicheAuditPage() {
   const { user } = useAuth();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("iepod-niche-audit");
   const [audit, setAudit] = useState<NicheAudit | null>(null);
   const [societies, setSocieties] = useState<Society[]>([]);
   const [loading, setLoading] = useState(true);
   const [step, setStep] = useState(0);
   const [submitting, setSubmitting] = useState(false);
 
-  // Form state
   const [focusProblem, setFocusProblem] = useState("");
   const [targetAudience, setTargetAudience] = useState("");
   const [constraints, setConstraints] = useState("");
@@ -56,36 +76,15 @@ export default function NicheAuditPage() {
   const [phaseLocked, setPhaseLocked] = useState(false);
   const [currentPhase, setCurrentPhase] = useState<string>("stimulate");
 
-  const fetchData = useCallback(async () => {
-    try {
-      const [auditData, societyData, profileData] = await Promise.allSettled([
-        getMyNicheAudit(),
-        listSocieties(),
-        getMyIepodProfile(),
-      ]);
-      if (auditData.status === "fulfilled" && auditData.value) {
-        setAudit(auditData.value);
-        populateForm(auditData.value);
-      }
-      if (societyData.status === "fulfilled") setSocieties(societyData.value);
-      if (profileData.status === "fulfilled") {
-        const registration = profileData.value.registration;
-        const phase = registration?.phase || "stimulate";
-        setCurrentPhase(phase);
-        setPhaseLocked(!(phase === "carve" || phase === "pitch"));
-      }
-    } catch {
-      toast.error("Failed to load data");
-    } finally {
-      setLoading(false);
-    }
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
 
-  useEffect(() => {
-    if (user) fetchData();
-  }, [user, fetchData]);
-
-  function populateForm(a: NicheAudit) {
+  const populateForm = useCallback((a: NicheAudit) => {
     setFocusProblem(a.focusProblem);
     setTargetAudience(a.targetAudience);
     setConstraints(a.constraints);
@@ -93,30 +92,61 @@ export default function NicheAuditPage() {
     setRelevantSkills(a.relevantSkills);
     setRelatedSociety(a.relatedSociety || "");
     setInspirations(a.inspirations || "");
-  }
+  }, []);
+
+  const fetchData = useCallback(async () => {
+    try {
+      const [auditData, societyData, profileData] = await Promise.allSettled([
+        getMyNicheAudit(),
+        listSocieties(),
+        getMyIepodProfile(),
+      ]);
+      if (!mountedRef.current) return;
+      if (auditData.status === "fulfilled" && auditData.value) {
+        setAudit(auditData.value);
+        populateForm(auditData.value);
+      }
+      if (societyData.status === "fulfilled") setSocieties(societyData.value);
+      if (profileData.status === "fulfilled") {
+        const phase = profileData.value.registration?.phase || "stimulate";
+        setCurrentPhase(phase);
+        setPhaseLocked(!(phase === "carve" || phase === "pitch"));
+      }
+    } catch {
+      if (mountedRef.current) toast.error("Failed to load niche audit data");
+    } finally {
+      if (mountedRef.current) setLoading(false);
+    }
+  }, [populateForm]);
+
+  useEffect(() => {
+    if (user) void fetchData();
+  }, [user, fetchData]);
+
+  const isFormValid =
+    focusProblem.trim().length > 0 &&
+    targetAudience.trim().length > 0 &&
+    constraints.trim().length > 0 &&
+    proposedApproach.trim().length > 0;
 
   async function handleSubmit() {
-    if (!focusProblem.trim() || !targetAudience.trim() || !constraints.trim() || !proposedApproach.trim()) {
-      toast.error("Please fill in all required fields");
-      return;
-    }
+    if (!isFormValid || submitting) return;
     setSubmitting(true);
     try {
       const data = {
-        focusProblem,
-        targetAudience,
-        constraints,
-        proposedApproach,
+        focusProblem: focusProblem.trim(),
+        targetAudience: targetAudience.trim(),
+        constraints: constraints.trim(),
+        proposedApproach: proposedApproach.trim(),
         relevantSkills: relevantSkills.length > 0 ? relevantSkills : undefined,
         relatedSociety: relatedSociety || undefined,
-        inspirations: inspirations || undefined,
+        inspirations: inspirations.trim() || undefined,
       };
-
       if (audit) {
         const updated = await updateNicheAudit(data);
         setAudit(updated);
         setEditMode(false);
-        toast.success("Niche audit updated!");
+        toast.success("Niche audit updated");
       } else {
         const created = await createNicheAudit(data);
         setAudit(created);
@@ -147,373 +177,418 @@ export default function NicheAuditPage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen">
-        <DashboardHeader title="Niche Audit" />
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-          <div className="bg-snow border-[3px] border-cloud rounded-2xl p-8 animate-pulse">
-            <div className="h-6 bg-cloud rounded w-1/3 mb-6" />
-            <div className="h-4 bg-cloud rounded w-full mb-3" />
-            <div className="h-4 bg-cloud rounded w-3/4" />
-          </div>
-        </div>
-      </div>
+      <main id="main-content" className="min-h-screen bg-[#F2F2F2] flex flex-col items-center justify-center gap-4 p-6">
+        <GearSpinner size={68} className="text-[#070707]" accentColor={SIGNAL.lavender} label="Loading niche audit" />
+        <span className="font-mono text-[11px] font-bold uppercase tracking-[0.18em] text-black/60">
+          Loading Niche Audit…
+        </span>
+      </main>
     );
   }
 
-  if (phaseLocked) {
-    return (
-      <div className="min-h-screen">
-        <DashboardHeader title="Niche Audit" />
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-          <Link href="/dashboard/iepod" className="text-lavender font-bold text-sm hover:underline">
-            &larr; Back to IEPOD
+  const isEditingExisting = Boolean(audit && editMode);
+
+  return (
+    <main id="main-content" className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* Compact obsidian hero */}
+      <section className="relative bg-[#070707] text-white border-b-2 border-[#070707] overflow-x-clip">
+        <HeroToroidalVortexCanvas variant="hero" />
+        <FilmGrainOverlay opacity={0.48} />
+        <LinedGrid dark withTicks />
+
+        <div className="relative z-10 mx-auto max-w-4xl px-4 sm:px-6 lg:px-8 py-12 sm:py-16">
+          <Link
+            href="/dashboard/iepod"
+            className="inline-flex items-center gap-1.5 font-mono text-[11px] font-bold uppercase tracking-wider text-white/65 hover:text-white mb-5 transition-colors"
+          >
+            ← Back to IEPOD
           </Link>
-          <div className="bg-sunny-light border-[4px] border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000] text-center space-y-4">
-            <svg className="w-12 h-12 text-sunny mx-auto" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <path fillRule="evenodd" d="M12 1.5a5.25 5.25 0 0 0-5.25 5.25v3a3 3 0 0 0-3 3v6.75a3 3 0 0 0 3 3h10.5a3 3 0 0 0 3-3v-6.75a3 3 0 0 0-3-3v-3c0-2.9-2.35-5.25-5.25-5.25Zm3.75 8.25v-3a3.75 3.75 0 1 0-7.5 0v3h7.5Z" clipRule="evenodd" />
-            </svg>
-            <h2 className="font-display font-black text-2xl text-navy">Niche Audit Is Phase-Locked</h2>
-            <p className="text-navy-muted font-medium max-w-md mx-auto">
-              Niche Audit opens in Phase 2 (Carve Your Niche). Your current phase is <strong>{PHASE_LABELS[(currentPhase as "stimulate" | "carve" | "pitch") || "stimulate"]}</strong>.
+          <div className="space-y-3">
+            <span className="font-mono text-[10px] uppercase tracking-[0.2em] text-white/45 block">
+              IEPOD · Phase 2 · Carve Your Niche
+            </span>
+            <TextReveal
+              as="h1"
+              trigger="onAppear"
+              duration={140}
+              pause={0}
+              delay={0}
+              text={audit && !editMode ? "Your Niche Audit." : isEditingExisting ? "Edit Niche Audit." : "Niche Audit."}
+              revealColor={SIGNAL.lavender}
+              revealColor2="#FFFFFF"
+              beforeColor="rgba(255,255,255,0.14)"
+              afterColor="#FFFFFF"
+              className="font-display font-normal tracking-[-0.035em] text-3xl sm:text-5xl leading-[1.05] text-white"
+            />
+            <p className="text-sm sm:text-base text-white/65 max-w-xl">
+              Define the engineering problem you want to explore, who it serves, and how you plan to approach it.
             </p>
-            <Link
-              href="/dashboard/iepod"
-              className="bg-navy border-[3px] border-lime text-lime font-display font-black text-sm px-6 py-3 rounded-xl press-4 press-lime inline-block transition-all mt-2"
-            >
-              Back to Dashboard
-            </Link>
           </div>
         </div>
-      </div>
-    );
-  }
+      </section>
 
-  /* ── View mode: existing audit ─────────────────────── */
-  if (audit && !editMode) {
-    return (
-      <div className="min-h-screen">
-        <DashboardHeader title="Niche Audit" />
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-          <div className="flex items-center justify-between">
-            <Link
-              href="/dashboard/iepod"
-              className="text-lavender font-bold text-sm hover:underline"
+      <div className="mx-auto w-full max-w-4xl min-h-[65vh] px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+        {phaseLocked ? (
+          <section className="bg-white border-2 border-[#070707] border-t-4 border-t-[#E0B434] p-8 text-center space-y-4">
+            <span
+              className="inline-block font-mono text-[10px] font-bold uppercase px-2.5 py-0.5"
+              style={{ backgroundColor: SIGNAL.sunny, color: SIGNAL.obsidian }}
             >
-              &larr; Back to IEPOD
-            </Link>
-            <button
-              onClick={() => setEditMode(true)}
-              className="bg-lime border-[3px] border-navy press-4 press-navy px-5 py-2 rounded-xl font-display font-black text-sm text-navy transition-all"
-            >
-              Edit Audit
-            </button>
-          </div>
-
-          <div className="bg-teal-light border-[3px] border-teal rounded-xl px-4 py-2 inline-block">
-            <span className="font-bold text-teal text-xs">Completed</span>
-          </div>
-
-          {/* Display cards */}
-          <div className="space-y-4">
-            <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-              <h3 className="font-display font-black text-base text-navy mb-2">Focus Problem</h3>
-              <p className="text-navy-muted text-sm">{audit.focusProblem}</p>
+              Locked
+            </span>
+            <h2 className="font-display font-bold text-2xl">Unlocks in Phase 2</h2>
+            <p className="text-sm text-black/65 max-w-md mx-auto">
+              Niche Audit opens in Carve Your Niche. Your current phase is{" "}
+              <strong>{PHASE_LABELS[(currentPhase as "stimulate" | "carve" | "pitch") || "stimulate"]}</strong>.
+            </p>
+            <div className="pt-2">
+              <Link href="/dashboard/iepod" className={`${TACTILE_DARK} px-6 py-2.5 font-mono text-xs font-bold uppercase`}>
+                Back to IEPOD Hub
+              </Link>
             </div>
+          </section>
+        ) : audit && !editMode ? (
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <span
+                className="font-mono text-[10px] font-bold uppercase px-3 py-1"
+                style={{ backgroundColor: SIGNAL.teal, color: SIGNAL.obsidian }}
+              >
+                Completed
+              </span>
+              <button
+                onClick={() => setEditMode(true)}
+                className={`${TACTILE_LIME} px-5 py-2 font-mono text-xs font-bold uppercase`}
+              >
+                Edit Audit
+              </button>
+            </div>
+
+            <article className="bg-white border-2 border-[#070707] border-t-4 border-t-[#3EA898] p-6 space-y-2">
+              <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Focus Problem</h3>
+              <p className="text-sm text-[#070707] leading-relaxed whitespace-pre-wrap">{audit.focusProblem}</p>
+            </article>
 
             <div className="grid md:grid-cols-2 gap-4">
-              <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-                <h3 className="font-display font-black text-base text-navy mb-2">Target Audience</h3>
-                <p className="text-navy-muted text-sm">{audit.targetAudience}</p>
-              </div>
-              <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-                <h3 className="font-display font-black text-base text-navy mb-2">Constraints</h3>
-                <p className="text-navy-muted text-sm">{audit.constraints}</p>
-              </div>
+              <article className="bg-white border-2 border-[#070707] border-t-4 border-t-[#E0B434] p-6 space-y-2">
+                <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Target Audience</h3>
+                <p className="text-sm text-[#070707] leading-relaxed whitespace-pre-wrap">{audit.targetAudience}</p>
+              </article>
+              <article className="bg-white border-2 border-[#070707] border-t-4 border-t-[#F02B42] p-6 space-y-2">
+                <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Constraints</h3>
+                <p className="text-sm text-[#070707] leading-relaxed whitespace-pre-wrap">{audit.constraints}</p>
+              </article>
             </div>
 
-            <div className="bg-lavender border-[4px] border-navy rounded-3xl p-6 shadow-[8px_8px_0_0_#000] rotate-[-0.5deg]">
-              <h3 className="font-display font-black text-base text-navy mb-2">Proposed Approach</h3>
-              <p className="text-navy-muted text-sm">{audit.proposedApproach}</p>
-            </div>
+            <article
+              className="border-2 border-[#070707] p-6 space-y-2 text-white"
+              style={{ backgroundColor: SIGNAL.lavender }}
+            >
+              <h3 className="font-mono text-[11px] font-bold uppercase opacity-85">Proposed Approach</h3>
+              <p className="text-sm leading-relaxed whitespace-pre-wrap">{audit.proposedApproach}</p>
+            </article>
 
             {audit.relevantSkills.length > 0 && (
-              <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-                <h3 className="font-display font-black text-base text-navy mb-3">Relevant Skills</h3>
+              <article className="bg-white border-2 border-[#070707] border-t-4 border-t-[#84CC3D] p-6 space-y-3">
+                <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Relevant Skills</h3>
                 <div className="flex flex-wrap gap-2">
                   {audit.relevantSkills.map((s) => (
-                    <span key={s} className="bg-lime-light border-[2px] border-navy/20 text-navy font-bold text-xs px-3 py-1 rounded-xl">
+                    <span
+                      key={s}
+                      className="font-mono text-[11px] font-bold uppercase px-2.5 py-1 border border-[#070707]"
+                      style={{ backgroundColor: `${SIGNAL.lime}33`, color: SIGNAL.obsidian }}
+                    >
                       {s}
                     </span>
                   ))}
                 </div>
-              </div>
+              </article>
             )}
 
             {(audit.relatedSociety || audit.inspirations) && (
               <div className="grid md:grid-cols-2 gap-4">
                 {audit.relatedSociety && (
-                  <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-                    <h3 className="font-display font-black text-base text-navy mb-2">Related Society</h3>
-                    <p className="text-navy-muted text-sm">{audit.relatedSociety}</p>
-                  </div>
+                  <article className="bg-white border-2 border-[#070707] p-6 space-y-1.5">
+                    <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Related Society</h3>
+                    <p className="text-sm font-bold">{audit.relatedSociety}</p>
+                  </article>
                 )}
                 {audit.inspirations && (
-                  <div className="bg-snow border-[4px] border-navy rounded-3xl p-6 shadow-[6px_6px_0_0_#000]">
-                    <h3 className="font-display font-black text-base text-navy mb-2">Inspirations</h3>
-                    <p className="text-navy-muted text-sm">{audit.inspirations}</p>
-                  </div>
+                  <article className="bg-white border-2 border-[#070707] p-6 space-y-1.5">
+                    <h3 className="font-mono text-[11px] font-bold uppercase text-black/50">Inspirations</h3>
+                    <p className="text-sm text-[#070707] whitespace-pre-wrap">{audit.inspirations}</p>
+                  </article>
                 )}
               </div>
             )}
 
-            <p className="text-slate text-xs text-right">
-              Last updated: {new Date(audit.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })}
+            <p className="font-mono text-[10px] uppercase text-black/45 text-right">
+              Last updated{" "}
+              {new Date(audit.updatedAt).toLocaleDateString("en-GB", {
+                day: "numeric",
+                month: "short",
+                year: "numeric",
+              })}
             </p>
           </div>
-        </div>
-      </div>
-    );
-  }
-
-  /* ── Form mode: wizard steps ───────────────────────── */
-  const isEditingExisting = audit && editMode;
-
-  return (
-    <div className="min-h-screen">
-      <DashboardHeader title={isEditingExisting ? "Edit Niche Audit" : "Niche Audit"} />
-      <ToolHelpModal toolId="iepod-niche-audit" isOpen={showHelp} onClose={closeHelp} />
-      <div className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        <div className="flex items-center justify-between">
-          <Link
-            href="/dashboard/iepod"
-            className="text-lavender font-bold text-sm hover:underline inline-block"
-          >
-            &larr; Back to IEPOD
-          </Link>
-          <HelpButton onClick={openHelp} />
-        </div>
-
-        {/* Step indicator */}
-        <div className="flex items-center gap-1 overflow-x-auto pb-2">
-          {STEPS.map((s, i) => (
-            <button
-              key={s.key}
-              onClick={() => setStep(i)}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all ${
-                i === step
-                  ? "bg-navy text-lime"
-                  : i < step
-                  ? "bg-teal-light text-teal"
-                  : "bg-cloud text-slate"
-              }`}
-            >
-              <span className="font-display font-black">{i < step ? "✓" : `0${i + 1}`}</span>
-              <span className="hidden sm:inline">{s.title}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Step content */}
-        <div className="bg-snow border-[4px] border-navy rounded-3xl p-8 shadow-[8px_8px_0_0_#000]">
-          <h3 className="font-display font-black text-xl text-navy mb-2">{STEPS[step].title}</h3>
-          <p className="text-slate text-sm mb-6">{STEPS[step].desc}</p>
-
-          {/* Step 0: Focus Problem */}
-          {step === 0 && (
-            <div>
-              <textarea
-                value={focusProblem}
-                onChange={(e) => setFocusProblem(e.target.value)}
-                rows={6}
-                maxLength={2000}
-                placeholder="Describe an industrial/systems engineering problem that interests you. Be specific about the domain, scale, and potential impact..."
-                className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-              />
-              <p className="text-slate text-xs mt-2">{focusProblem.length}/2000 characters</p>
+        ) : (
+          <div className="space-y-5">
+            {/* Step progress strip */}
+            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 no-scrollbar">
+              {STEPS.map((s, i) => {
+                const active = i === step;
+                const done = i < step;
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    onClick={() => setStep(i)}
+                    className="px-3 py-2 border-2 font-mono text-[10px] font-bold uppercase whitespace-nowrap shrink-0 transition-colors flex items-center gap-1.5"
+                    style={{
+                      backgroundColor: active
+                        ? SIGNAL.obsidian
+                        : done
+                          ? SIGNAL.lime
+                          : "#FFFFFF",
+                      borderColor: SIGNAL.obsidian,
+                      color: active ? "#FFFFFF" : SIGNAL.obsidian,
+                    }}
+                  >
+                    <span>{done ? "✓" : `0${i + 1}`}</span>
+                    <span className="hidden sm:inline">{s.title}</span>
+                  </button>
+                );
+              })}
             </div>
-          )}
 
-          {/* Step 1: Target Audience */}
-          {step === 1 && (
-            <div>
-              <textarea
-                value={targetAudience}
-                onChange={(e) => setTargetAudience(e.target.value)}
-                rows={5}
-                maxLength={1000}
-                placeholder="Who would benefit from a solution? Think about stakeholders, end users, and communities affected..."
-                className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-              />
-              <p className="text-slate text-xs mt-2">{targetAudience.length}/1000 characters</p>
-            </div>
-          )}
-
-          {/* Step 2: Constraints */}
-          {step === 2 && (
-            <div>
-              <textarea
-                value={constraints}
-                onChange={(e) => setConstraints(e.target.value)}
-                rows={5}
-                maxLength={1000}
-                placeholder="What are the limitations? Consider budget, technology, time, regulations, geographical, social factors..."
-                className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-              />
-              <p className="text-slate text-xs mt-2">{constraints.length}/1000 characters</p>
-            </div>
-          )}
-
-          {/* Step 3: Proposed Approach */}
-          {step === 3 && (
-            <div>
-              <textarea
-                value={proposedApproach}
-                onChange={(e) => setProposedApproach(e.target.value)}
-                rows={6}
-                maxLength={2000}
-                placeholder="How would you begin tackling this problem? Think about methodology, frameworks, tools, research methods..."
-                className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-              />
-              <p className="text-slate text-xs mt-2">{proposedApproach.length}/2000 characters</p>
-            </div>
-          )}
-
-          {/* Step 4: Skills */}
-          {step === 4 && (
-            <div className="space-y-4">
-              <div className="flex flex-wrap gap-2">
-                {SKILL_SUGGESTIONS.map((skill) => {
-                  const selected = relevantSkills.includes(skill);
-                  return (
-                    <button
-                      key={skill}
-                      type="button"
-                      onClick={() => toggleSkill(skill)}
-                      className={`px-3 py-1.5 rounded-xl border-[2px] text-xs font-bold transition-all ${
-                        selected
-                          ? "bg-lime border-navy text-navy"
-                          : "bg-snow border-cloud text-slate hover:border-navy"
-                      }`}
-                    >
-                      {skill}
-                    </button>
-                  );
-                })}
+            <section className="bg-white border-2 border-[#070707] border-t-4 border-t-[#8E74D1] p-6 sm:p-8 space-y-5">
+              <div>
+                <p className="font-mono text-[10px] font-bold uppercase text-black/45">
+                  Step 0{step + 1} of 0{STEPS.length}
+                </p>
+                <h2 className="font-display font-bold text-2xl mt-0.5">{STEPS[step].title}</h2>
+                <p className="text-sm text-black/60 mt-1">{STEPS[step].desc}</p>
               </div>
 
-              <div className="flex gap-2">
-                <input
-                  value={customSkill}
-                  onChange={(e) => setCustomSkill(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && (e.preventDefault(), addCustomSkill())}
-                  placeholder="Add custom skill..."
-                  className="flex-1 border-[3px] border-navy rounded-xl px-4 py-2 text-sm font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime"
-                />
-                <button
-                  type="button"
-                  onClick={addCustomSkill}
-                  className="bg-navy text-lime font-bold text-xs px-4 py-2 rounded-xl border-[2px] border-lime press-2 press-lime"
-                >
-                  Add
-                </button>
-              </div>
-
-              {relevantSkills.length > 0 && (
+              {step === 0 && (
                 <div>
-                  <p className="text-label text-navy text-xs mb-2">Selected ({relevantSkills.length}/8):</p>
-                  <div className="flex flex-wrap gap-2">
-                    {relevantSkills.map((s) => (
-                      <span
-                        key={s}
-                        className="bg-lime-light border-[2px] border-navy/20 text-navy font-bold text-xs px-3 py-1 rounded-xl flex items-center gap-1.5"
-                      >
-                        {s}
+                  <textarea
+                    value={focusProblem}
+                    onChange={(e) => setFocusProblem(e.target.value)}
+                    rows={6}
+                    maxLength={2000}
+                    placeholder="Describe an industrial or systems engineering problem that interests you…"
+                    className={`${INPUT_CLS} resize-none`}
+                  />
+                  <p className="font-mono text-[10px] text-black/45 mt-1.5">
+                    {focusProblem.length}/2000 characters
+                  </p>
+                </div>
+              )}
+
+              {step === 1 && (
+                <div>
+                  <textarea
+                    value={targetAudience}
+                    onChange={(e) => setTargetAudience(e.target.value)}
+                    rows={5}
+                    maxLength={1000}
+                    placeholder="Who benefits from solving this? Stakeholders, end users, communities…"
+                    className={`${INPUT_CLS} resize-none`}
+                  />
+                  <p className="font-mono text-[10px] text-black/45 mt-1.5">
+                    {targetAudience.length}/1000 characters
+                  </p>
+                </div>
+              )}
+
+              {step === 2 && (
+                <div>
+                  <textarea
+                    value={constraints}
+                    onChange={(e) => setConstraints(e.target.value)}
+                    rows={5}
+                    maxLength={1000}
+                    placeholder="Budget, tech, time, regulation, or environmental boundaries…"
+                    className={`${INPUT_CLS} resize-none`}
+                  />
+                  <p className="font-mono text-[10px] text-black/45 mt-1.5">
+                    {constraints.length}/1000 characters
+                  </p>
+                </div>
+              )}
+
+              {step === 3 && (
+                <div>
+                  <textarea
+                    value={proposedApproach}
+                    onChange={(e) => setProposedApproach(e.target.value)}
+                    rows={6}
+                    maxLength={2000}
+                    placeholder="Outline your methodology, tools, or starting experiments…"
+                    className={`${INPUT_CLS} resize-none`}
+                  />
+                  <p className="font-mono text-[10px] text-black/45 mt-1.5">
+                    {proposedApproach.length}/2000 characters
+                  </p>
+                </div>
+              )}
+
+              {step === 4 && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap gap-1.5">
+                    {SKILL_SUGGESTIONS.map((skill) => {
+                      const selected = relevantSkills.includes(skill);
+                      return (
                         <button
+                          key={skill}
                           type="button"
-                          onClick={() => setRelevantSkills(relevantSkills.filter((sk) => sk !== s))}
-                          className="text-slate hover:text-coral text-sm"
+                          onClick={() => toggleSkill(skill)}
+                          className="px-2.5 py-1.5 border-2 font-mono text-[10px] font-bold uppercase transition-colors"
+                          style={{
+                            backgroundColor: selected ? SIGNAL.lime : "#FFFFFF",
+                            borderColor: selected ? SIGNAL.obsidian : "#D4D4D4",
+                            color: SIGNAL.obsidian,
+                          }}
                         >
-                          &times;
+                          {selected ? "✓ " : ""}
+                          {skill}
                         </button>
-                      </span>
-                    ))}
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-stretch gap-1">
+                    <div className="nd-tactile nd-tactile-light nd-tactile-static nd-tactile-join-left flex-1 flex items-center px-3.5 py-2 focus-within:border-[#F02B42]">
+                      <input
+                        value={customSkill}
+                        onChange={(e) => setCustomSkill(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addCustomSkill();
+                          }
+                        }}
+                        placeholder="Add custom skill…"
+                        className="w-full bg-transparent text-sm font-medium text-[#070707] placeholder:text-black/40 focus:outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={addCustomSkill}
+                      disabled={!customSkill.trim()}
+                      className={`${TACTILE_DARK} nd-tactile-join-right px-5 py-2 font-mono text-xs font-bold uppercase disabled:opacity-40`}
+                    >
+                      Add
+                    </button>
+                  </div>
+
+                  {relevantSkills.length > 0 && (
+                    <div className="space-y-2 pt-2">
+                      <p className="font-mono text-[10px] uppercase text-black/50">
+                        Selected ({relevantSkills.length}/8)
+                      </p>
+                      <div className="flex flex-wrap gap-1.5">
+                        {relevantSkills.map((s) => (
+                          <span
+                            key={s}
+                            className="inline-flex items-center gap-1.5 font-mono text-[10px] font-bold uppercase px-2.5 py-1 border border-[#070707]"
+                            style={{ backgroundColor: `${SIGNAL.lime}33` }}
+                          >
+                            {s}
+                            <button
+                              type="button"
+                              onClick={() => setRelevantSkills(relevantSkills.filter((sk) => sk !== s))}
+                              className="text-[#F02B42] font-bold"
+                              aria-label={`Remove ${s}`}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {step === 5 && (
+                <div className="space-y-4">
+                  <div>
+                    <label
+                      htmlFor="related-society"
+                      className="font-mono text-[11px] font-bold uppercase text-black/70 mb-1.5 block"
+                    >
+                      Related Society (optional)
+                    </label>
+                    <select
+                      id="related-society"
+                      aria-label="Related Society"
+                      value={relatedSociety}
+                      onChange={(e) => setRelatedSociety(e.target.value)}
+                      className={INPUT_CLS}
+                    >
+                      <option value="">None</option>
+                      {societies.map((s) => (
+                        <option key={s._id} value={s.shortName}>
+                          {s.name} ({s.shortName})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="font-mono text-[11px] font-bold uppercase text-black/70 mb-1.5 block">
+                      Inspirations (optional)
+                    </label>
+                    <textarea
+                      value={inspirations}
+                      onChange={(e) => setInspirations(e.target.value)}
+                      rows={4}
+                      maxLength={1000}
+                      placeholder="Papers, talks, or experiences that sparked your idea…"
+                      className={`${INPUT_CLS} resize-none`}
+                    />
                   </div>
                 </div>
               )}
-            </div>
-          )}
 
-          {/* Step 5: Extras */}
-          {step === 5 && (
-            <div className="space-y-4">
-              <div>
-                <label htmlFor="related-society" className="text-label text-navy text-xs mb-2 block">Related Society (optional)</label>
-                <select
-                  id="related-society"
-                  aria-label="Related Society"
-                  value={relatedSociety}
-                  onChange={(e) => setRelatedSociety(e.target.value)}
-                  className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime"
+              {/* Bottom step actions */}
+              <div className="flex items-center justify-between gap-3 pt-4 border-t border-black/10">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (step > 0) setStep(step - 1);
+                    else if (isEditingExisting) setEditMode(false);
+                  }}
+                  disabled={step === 0 && !isEditingExisting}
+                  className={`${TACTILE_LIGHT} px-5 py-2.5 font-mono text-xs font-bold uppercase disabled:opacity-40`}
                 >
-                  <option value="">None</option>
-                  {societies.map((s) => (
-                    <option key={s._id} value={s.shortName}>{s.name} ({s.shortName})</option>
-                  ))}
-                </select>
+                  {step === 0 ? "Cancel" : "Previous"}
+                </button>
+
+                {step < STEPS.length - 1 ? (
+                  <button
+                    type="button"
+                    onClick={() => setStep(step + 1)}
+                    className={`${TACTILE_DARK} px-6 py-2.5 font-mono text-xs font-bold uppercase`}
+                  >
+                    Next →
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => void handleSubmit()}
+                    disabled={!isFormValid || submitting}
+                    className={`${TACTILE_LIME} px-6 py-2.5 font-mono text-xs font-bold uppercase disabled:opacity-40`}
+                  >
+                    {submitting ? "Saving…" : isEditingExisting ? "Update Audit" : "Submit Audit"}
+                  </button>
+                )}
               </div>
-
-              <div>
-                <label className="text-label text-navy text-xs mb-2 block">Inspirations (optional)</label>
-                <textarea
-                  value={inspirations}
-                  onChange={(e) => setInspirations(e.target.value)}
-                  rows={4}
-                  maxLength={1000}
-                  placeholder="Papers, projects, TED talks, or experiences that inspired your focus..."
-                  className="w-full border-[3px] border-navy rounded-xl px-4 py-3 font-medium text-navy bg-snow focus:outline-none focus:ring-2 focus:ring-lime resize-none"
-                />
-              </div>
-            </div>
-          )}
-
-          {/* Navigation */}
-          <div className="flex items-center justify-between mt-8">
-            <button
-              type="button"
-              onClick={() => {
-                if (step > 0) setStep(step - 1);
-                else if (isEditingExisting) setEditMode(false);
-              }}
-              className="bg-transparent border-[3px] border-navy px-5 py-2 rounded-xl font-display font-bold text-sm text-navy hover:bg-navy hover:text-lime transition-all"
-            >
-              {step === 0 ? (isEditingExisting ? "Cancel" : "Back") : "Previous"}
-            </button>
-
-            {step < STEPS.length - 1 ? (
-              <button
-                type="button"
-                onClick={() => setStep(step + 1)}
-                className="bg-navy border-[3px] border-lime px-5 py-2 rounded-xl font-display font-bold text-sm text-lime press-3 press-lime"
-              >
-                Next &rarr;
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSubmit}
-                disabled={submitting}
-                className="bg-lime border-[4px] border-navy press-5 press-navy px-8 py-3 rounded-2xl font-display font-black text-base text-navy transition-all disabled:opacity-50"
-              >
-                {submitting
-                  ? "Saving..."
-                  : isEditingExisting
-                  ? "Update Audit"
-                  : "Submit Audit"}
-              </button>
-            )}
+            </section>
           </div>
-        </div>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

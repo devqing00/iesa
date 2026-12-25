@@ -13,7 +13,23 @@ export default function ServiceWorkerManager() {
   useEffect(() => {
     if (!supportsServiceWorkerRegistration()) return;
 
+    const isLocalDev =
+      window.location.hostname === "localhost" ||
+      window.location.hostname === "127.0.0.1";
+
+    if (isLocalDev) {
+      if ("caches" in window) {
+        caches.keys().then((keys) => keys.forEach((k) => caches.delete(k)));
+      }
+      navigator.serviceWorker
+        .getRegistrations()
+        .then((regs) => regs.forEach((r) => r.unregister()))
+        .catch(() => {});
+      return;
+    }
+
     let registration: ServiceWorkerRegistration | null = null;
+    const hadController = Boolean(navigator.serviceWorker.controller);
 
     const requestImmediateActivation = () => {
       if (registration?.waiting) {
@@ -65,7 +81,7 @@ export default function ServiceWorkerManager() {
       });
 
     const onControllerChange = () => {
-      if (refreshingRef.current) return;
+      if (!hadController || refreshingRef.current) return;
       refreshingRef.current = true;
       window.location.reload();
     };

@@ -27,7 +27,7 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
       { icon: "trending", title: "Announcements", desc: "Never miss important notices from the department" },
     ],
     tips: [
-      "Complete your profile to unlock all features",
+      "Complete your profile to use all features",
       "Check back daily — new announcements appear at the top",
     ],
   },
@@ -137,7 +137,7 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
       { icon: "users", title: "Roles & Permissions", desc: "See your assigned roles and active enrollments" },
     ],
     tips: [
-      "A complete profile unlocks all platform features",
+      "A complete profile gives access to all portal features",
       "Your level is calculated automatically from your admission year",
     ],
   },
@@ -156,7 +156,7 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
     ],
     tips: [
       "New conversations start as message requests — the other person must accept",
-      "Messages are delivered in real-time via WebSocket",
+      "Messages are delivered instantly when both users are online",
       "You can block or mute conversations from the chat menu",
     ],
   },
@@ -325,7 +325,7 @@ export const PAGE_HELP_STUDENT: Record<string, ToolHelpContent> = {
     steps: [
       { icon: "chart", title: "Cohort Snapshot", desc: "See enrollment totals and active class activities at a glance" },
       { icon: "clock", title: "Important Deadlines", desc: "Publish key onboarding and academic deadlines" },
-      { icon: "list", title: "Pulse Checks", desc: "Create polls to collect quick feedback from your cohort" },
+      { icon: "list", title: "Check-Ins", desc: "Create polls to collect quick feedback from your cohort" },
       { icon: "users", title: "Announcements", desc: "Send focused updates to keep freshers informed and aligned" },
     ],
     tips: [
@@ -614,7 +614,7 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
       { icon: "users", title: "Assign Roles", desc: "Roles are assigned to users from the Users page" },
     ],
     tips: [
-      "Permissions follow the scope:action pattern (e.g. announcement:create)",
+      "Each permission controls a specific area, such as creating announcements or approving transfers",
       "Super Admin has all permissions by default",
     ],
   },
@@ -727,20 +727,21 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
     ],
   },
 
-  /* ── Admin Messages ── */
+  /* ── Admin Messages (Public Contact Inbox) ── */
   "admin-messages": {
     toolId: "admin-messages",
-    title: "Message Oversight",
-    subtitle: "Monitor and manage the student messaging system",
+    title: "Contact Inbox",
+    subtitle: "Read and reply to messages sent from the public Contact page",
     accentColor: "bg-lavender",
     steps: [
-      { icon: "list", title: "View Conversations", desc: "Browse all active conversations across the platform" },
-      { icon: "search", title: "Search Messages", desc: "Search message content or filter by user" },
-      { icon: "chart", title: "Message Stats", desc: "See total messages, active conversations, and unread counts" },
+      { icon: "list", title: "Review Inquiries", desc: "See incoming questions, partnership requests, and visitor feedback" },
+      { icon: "filter", title: "Filter by Status", desc: "Switch between unread, read, replied, and archived messages" },
+      { icon: "pencil", title: "Reply by Email", desc: "Send a response directly to the sender's email address from the inbox" },
+      { icon: "check", title: "Keep It Clean", desc: "Mark resolved threads as replied, archive old notes, or delete spam" },
     ],
     tips: [
-      "Admin message oversight is for moderation purposes only",
-      "Use the Moderation page to handle flagged content",
+      "Obvious spam and gibberish submissions are filtered before they reach your inbox",
+      "Use Moderation to handle reported student direct messages instead",
     ],
   },
 
@@ -770,7 +771,7 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
     accentColor: "bg-teal",
     steps: [
       { icon: "chart", title: "Service Status", desc: "See the health status of the database, email, and other services" },
-      { icon: "clock", title: "Response Times", desc: "Check API response times and identify bottlenecks" },
+      { icon: "clock", title: "Response Times", desc: "Check server response times and spot slowdowns" },
       { icon: "gear", title: "Refresh Health", desc: "Click refresh to get a fresh health check from the backend" },
     ],
     tips: [
@@ -830,6 +831,24 @@ export const PAGE_HELP_ADMIN: Record<string, ToolHelpContent> = {
     tips: [
       "Student applications route here from the student Applications page",
       "Teams can have multiple coordinators and members",
+    ],
+  },
+
+  /* ── Admin Alumni Operations ── */
+  "admin-alumni": {
+    toolId: "admin-alumni",
+    title: "Alumni Desk",
+    subtitle: "Verify graduate accounts, review donations, and respond to partner offers",
+    accentColor: "bg-teal",
+    steps: [
+      { icon: "check", title: "Verify Graduates", desc: "Approve or decline pending self-registered alumni accounts" },
+      { icon: "list", title: "Review Donations", desc: "Confirm bank transfer claims and make receipts available to donors" },
+      { icon: "users", title: "Contribution Offers", desc: "Coordinate mentorship, talks, and placement offers from alumni" },
+      { icon: "pencil", title: "Partner Inquiries", desc: "Track and update outreach sent from the public alumni pages" },
+    ],
+    tips: [
+      "Use the search box in Verifications to find graduates by name, email, matric number, or year",
+      "Confirm bank transfer receipts match the reference and amount before approving",
     ],
   },
 };

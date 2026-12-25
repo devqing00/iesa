@@ -263,21 +263,23 @@ async def update_timp_settings(
     """Toggle the TIMP application form open/closed. Requires timp:manage."""
     db = get_database()
     sid = str(session["_id"])
+    before_settings = await db.timpSettings.find_one({"sessionId": sid})
     await db.timpSettings.update_one(
         {"sessionId": sid},
         {"$set": {"formOpen": formOpen, "updatedAt": datetime.now(timezone.utc)}},
         upsert=True,
     )
 
-    await AuditLogger.log(
-        action="timp.settings_updated",
-        actor_id=str(user["_id"]),
-        actor_email=user.get("email", "unknown"),
-        resource_type="timp_settings",
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.TIMP_SETTINGS_UPDATED,
+        resource_type="timp",
         resource_id=sid,
+        session_id=sid,
         details={"formOpen": formOpen},
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
+        before={"formOpen": before_settings.get("formOpen", True) if before_settings else True},
+        after={"formOpen": formOpen},
     )
 
     return {"formOpen": formOpen}
@@ -498,6 +500,62 @@ async def get_my_application(
     if not doc:
         return None
     return _app_to_response(doc)
+
+
+@router.patch("/my-application", response_model=MentorApplicationResponse)
+async def update_my_application(
+    data: MentorApplicationCreate,
+    user: dict = Depends(require_ipe_student),
+    session: dict = Depends(get_current_session),
+):
+    """Allow applicant to edit their mentor application while still pending."""
+    db = get_database()
+    uid = str(user["_id"])
+    sid = str(session["_id"])
+    doc = await db.timpApplications.find_one({
+        "$or": [{"userId": uid}, {"studentId": uid}],
+        "sessionId": sid,
+    })
+    if not doc:
+        raise HTTPException(status_code=404, detail="No mentor application found")
+    if doc.get("status") != ApplicationStatus.pending.value:
+        raise HTTPException(status_code=400, detail="Only pending applications can be edited")
+
+    updates = {
+        "motivation": data.motivation.strip(),
+        "skills": data.skills.strip(),
+        "availability": data.availability.strip(),
+        "maxMentees": data.maxMentees,
+        "updatedAt": datetime.now(timezone.utc),
+    }
+    updated = await db.timpApplications.find_one_and_update(
+        {"_id": doc["_id"]},
+        {"$set": updates},
+        return_document=True,
+    )
+    return _app_to_response(updated)
+
+
+@router.delete("/my-application")
+async def withdraw_my_application(
+    user: dict = Depends(require_ipe_student),
+    session: dict = Depends(get_current_session),
+):
+    """Allow applicant to withdraw their pending mentor application."""
+    db = get_database()
+    uid = str(user["_id"])
+    sid = str(session["_id"])
+    doc = await db.timpApplications.find_one({
+        "$or": [{"userId": uid}, {"studentId": uid}],
+        "sessionId": sid,
+    })
+    if not doc:
+        raise HTTPException(status_code=404, detail="No mentor application found")
+    if doc.get("status") != ApplicationStatus.pending.value:
+        raise HTTPException(status_code=400, detail="Only pending applications can be withdrawn")
+
+    await db.timpApplications.delete_one({"_id": doc["_id"]})
+    return {"message": "Application withdrawn"}
 
 
 # ═══════════════════════════════════════════════════════════════════
@@ -786,6 +844,32 @@ async def create_pair(
         await _sync_pair_role_tags(db, sid, data.mentorId, data.menteeId)
     except Exception:
         pass
+
+    # Automatically accept DM connection between mentor & mentee so Open DM works immediately
+    try:
+        now = datetime.now(timezone.utc)
+        existing_conn = await db.dm_connections.find_one({
+            "$or": [
+                {"fromUserId": data.mentorId, "toUserId": data.menteeId},
+                {"fromUserId": data.menteeId, "toUserId": data.mentorId},
+            ]
+        })
+        if existing_conn:
+            if existing_conn.get("status") != "accepted":
+                await db.dm_connections.update_one(
+                    {"_id": existing_conn["_id"]},
+                    {"$set": {"status": "accepted", "acceptedAt": now}},
+                )
+        else:
+            await db.dm_connections.insert_one({
+                "fromUserId": data.mentorId,
+                "toUserId": data.menteeId,
+                "status": "accepted",
+                "createdAt": now,
+                "acceptedAt": now,
+            })
+    except Exception:
+        pass  # Non-critical: never block pairing on DM upsert
 
     await AuditLogger.log(
         action="timp.pair_created",
@@ -1107,6 +1191,21 @@ async def get_my_timp_info(
             "skills": user_doc.get("skills") if user_doc else None,
         }
 
+    # Batch fetch latest feedback timestamp per pair (zero N+1)
+    pair_ids = [str(p["_id"]) for p in pairs]
+    last_feedback_map: dict[str, str] = {}
+    if pair_ids:
+        agg = await db.timpFeedback.aggregate([
+            {"$match": {"pairId": {"$in": pair_ids}}},
+            {"$group": {"_id": "$pairId", "lastAt": {"$max": "$createdAt"}}},
+        ]).to_list(length=len(pair_ids))
+        for row in agg:
+            val = row.get("lastAt")
+            if isinstance(val, datetime):
+                last_feedback_map[str(row["_id"])] = val.isoformat()
+            elif val:
+                last_feedback_map[str(row["_id"])] = str(val)
+
     pairs_payload = []
     for pair in pairs:
         pair_data = _pair_to_response(pair).model_dump()
@@ -1114,6 +1213,7 @@ async def get_my_timp_info(
         mentee_id = pair.get("menteeId", "")
         pair_data["mentor"] = _pair_person(user_map.get(mentor_id), pair.get("mentorName", ""), mentor_id)
         pair_data["mentee"] = _pair_person(user_map.get(mentee_id), pair.get("menteeName", ""), mentee_id)
+        pair_data["lastFeedbackAt"] = last_feedback_map.get(str(pair["_id"]))
         pairs_payload.append(pair_data)
 
     # Get form open status
@@ -1213,7 +1313,7 @@ class TimpMessageCreate(BaseModel):
     content: str = Field(..., min_length=1, max_length=2000)
 
 
-@router.post("/pairs/{pair_id}/messages")
+@router.post("/pairs/{pair_id}/messages", deprecated=True)
 async def send_pair_message(
     pair_id: str,
     data: TimpMessageCreate,
@@ -1266,7 +1366,7 @@ async def send_pair_message(
     return {"message": "Message sent"}
 
 
-@router.get("/pairs/{pair_id}/messages")
+@router.get("/pairs/{pair_id}/messages", deprecated=True)
 async def get_pair_messages(
     pair_id: str,
     user: dict = Depends(require_ipe_student),

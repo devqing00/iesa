@@ -1,11 +1,15 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { 
-  type DriveItem, 
+import { toast } from "sonner";
+import { useAuth } from "@/context/AuthContext";
+import { cacheFile, isFileCached } from "@/lib/driveCache";
+import {
+  type DriveItem,
   type DriveBreadcrumb,
   type FileProgress,
   formatDuration,
+  getDriveStreamUrl,
   getFileTypeColor,
   getFileTypeLabel,
 } from "@/lib/api/drive";
@@ -485,7 +489,7 @@ export interface DriveExplorerProps {
   onShareOffline?: (item: DriveItem) => void;
 }
 
-const rotations = ["", "rotate-[0.3deg]", "", "rotate-[-0.3deg]", "rotate-[0.2deg]", ""];
+const rotations = [""];
 
 export default function DriveExplorer({
   items,
@@ -510,6 +514,62 @@ export default function DriveExplorer({
   const isRoot = !folderId || breadcrumbs.length <= 1;
   const folders = items.filter((i) => i.isFolder);
   const files = items.filter((i) => !i.isFolder);
+  const cacheableFiles = files.filter((i) => i.fileType === "pdf" || i.fileType === "image");
+  const { getAccessToken } = useAuth();
+  const [packStatus, setPackStatus] = useState<{ running: boolean; done: number; total: number }>({
+    running: false,
+    done: 0,
+    total: 0,
+  });
+
+  const handleSaveStudyPack = async () => {
+    if (packStatus.running || cacheableFiles.length === 0) return;
+    setPackStatus({ running: true, done: 0, total: cacheableFiles.length });
+    let saved = 0;
+    let skipped = 0;
+    let failed = 0;
+    try {
+      const token = await getAccessToken();
+      for (let idx = 0; idx < cacheableFiles.length; idx += 1) {
+        const item = cacheableFiles[idx];
+        const already = await isFileCached(item.id);
+        if (already) {
+          skipped += 1;
+          setPackStatus({ running: true, done: idx + 1, total: cacheableFiles.length });
+          continue;
+        }
+        try {
+          const res = await fetch(getDriveStreamUrl(item.id), {
+            headers: token ? { Authorization: `Bearer ${token}` } : {},
+            credentials: "include",
+          });
+          if (!res.ok) {
+            failed += 1;
+          } else {
+            const blob = await res.blob();
+            if (blob.size > 0) {
+              await cacheFile(item.id, blob, item.name, item.mimeType || "application/pdf");
+              saved += 1;
+            } else {
+              failed += 1;
+            }
+          }
+        } catch {
+          failed += 1;
+        }
+        setPackStatus({ running: true, done: idx + 1, total: cacheableFiles.length });
+      }
+      if (saved > 0 || skipped > 0) {
+        toast.success(
+          `Offline Study Pack ready: ${saved} saved${skipped ? `, ${skipped} already cached` : ""}${failed ? `, ${failed} failed` : ""}.`
+        );
+      } else {
+        toast.error("Could not cache files in this folder right now.");
+      }
+    } finally {
+      setPackStatus({ running: false, done: 0, total: 0 });
+    }
+  };
 
   // Searching mode
   const isSearching = searchQuery.length > 0 && searchResults !== null;
@@ -618,13 +678,26 @@ export default function DriveExplorer({
           {/* Files */}
           {files.length > 0 && (
             <div>
-              {folders.length > 0 && (
-                <h3 className="font-display font-black text-navy text-sm mb-3 flex items-center gap-2">
-                  <FileIcon fileType="other" className="w-4 h-4 text-lavender" />
-                  Files
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <h3 className="font-display font-bold text-[#070707] text-sm flex items-center gap-2">
+                  <FileIcon fileType="other" className="w-4 h-4 text-[#8E74D1]" />
+                  Files ({files.length})
                 </h3>
-              )}
-              <div className="grid gap-3">
+                {cacheableFiles.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveStudyPack()}
+                    disabled={packStatus.running}
+                    className="px-3 py-1.5 border border-[#070707] bg-[#84CC3D] text-[#070707] font-mono text-[10px] font-bold uppercase tracking-wider hover:bg-[#0B0B0B] hover:text-white transition-colors disabled:opacity-60 disabled:cursor-wait"
+                    title="Cache all PDFs and images in this folder for offline exam reading"
+                  >
+                    {packStatus.running
+                      ? `Caching ${packStatus.done}/${packStatus.total}…`
+                      : `Save Offline Pack (${cacheableFiles.length})`}
+                  </button>
+                )}
+              </div>
+              <div className="grid gap-3 pb-2">
                 {files.map((item, i) => (
                   <FileCard
                     key={item.id}

@@ -4,12 +4,18 @@ import { useEffect, useState, useCallback, useRef } from "react";
 import PublicProfileModal from "@/components/profile/PublicProfileModal";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
+import { MentorshipContextStrip } from "@/components/alumni/MentorshipContextStrip";
+import {
+  ALUMNI_CHAT_STARTERS,
+  PEER_CHAT_STARTERS,
+  getAudioContextCtor,
+  getSpeechRecognitionCtor,
+  type SpeechRecognitionLike,
+} from "@/components/messages/MessageUtils";
 import { getApiUrl } from "@/lib/api";
 import { useDM } from "@/context/DMContext";
-import DashboardHeader from "@/components/dashboard/DashboardHeader";
 import { toast } from "sonner";
 import { ConfirmModal } from "@/components/ui/Modal";
-import { HelpButton, ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 
 /* ─── Types ─────────────────────────────────────────────────────── */
 
@@ -26,6 +32,8 @@ interface Conversation {
   unreadCount: number;
   isBlocked?: boolean;
   mutedUntil?: string | null;
+  otherUserLevel?: string | null;
+  isAlumni?: boolean;
 }
 
 interface ReplyTo {
@@ -316,46 +324,13 @@ type SidebarTab = "chats" | "requests" | "connections";
 
 export default function MessagesPage() {
 
-  const [hideLastSeen, setHideLastSeen] = useState(false);
-  const [hideLastSeenLoading, setHideLastSeenLoading] = useState(false);
   const [profileModalUserId, setProfileModalUserId] = useState<string | null>(null);
-
-  useEffect(() => {
-    // Fetch initial hideLastSeen pref
-    fetch('/api/v1/users/me')
-      .then(res => res.json())
-      .then(data => {
-        if (data.hideLastSeen !== undefined) {
-          setHideLastSeen(data.hideLastSeen);
-        }
-      })
-      .catch(console.error);
-  }, []);
-
-  const toggleHideLastSeen = async () => {
-    try {
-      setHideLastSeenLoading(true);
-      const res = await fetch('/api/v1/users/me/hide-last-seen', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hideLastSeen: !hideLastSeen })
-      });
-      if (res.ok) {
-        setHideLastSeen(!hideLastSeen);
-        toast.success(`Last seen status is now ${!hideLastSeen ? 'hidden' : 'visible'}`);
-      } else {
-        toast.error("Failed to update privacy settings");
-      }
-    } catch (e) {
-      toast.error("An error occurred");
-    } finally {
-      setHideLastSeenLoading(false);
-    }
-  };
+  const [chatFilter, setChatFilter] = useState<"all" | "unread" | "alumni" | "students">("all");
+  const [showScrollDown, setShowScrollDown] = useState(false);
+  const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const { getAccessToken, userProfile } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { showHelp, openHelp, closeHelp } = useToolHelp("messages");
   const { subscribe, setMessagesPageOpen, syncTotalUnread, sendWsMessage } = useDM();
   const currentUserId = userProfile?.id || "";
   // Stable ref so event handler closures always read the latest value
@@ -452,9 +427,8 @@ export default function MessagesPage() {
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const voiceChunksRef = useRef<Blob[]>([]);
-  const speechRecognitionRef = useRef<any>(null);
+  const speechRecognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const transcriptionRef = useRef<string>("");
-  const [liveTranscription, setLiveTranscription] = useState("");
   const [recordingVoice, setRecordingVoice] = useState(false);
   const [recordingSeconds, setRecordingSeconds] = useState(0);
   const recordingTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -988,34 +962,32 @@ export default function MessagesPage() {
       mediaRecorderRef.current = recorder;
       voiceChunksRef.current = [];
       setRecordingSeconds(0);
-      setLiveTranscription("");
       transcriptionRef.current = "";
       setIsRecordingLocked(false);
       setDragOffset({ x: 0, y: 0 });
       setIsCanceling(false);
 
       // Setup BabelFish (Web Speech API)
-      const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      const SpeechRecognition = getSpeechRecognitionCtor();
       if (SpeechRecognition) {
         const recognition = new SpeechRecognition();
         recognition.continuous = true;
         recognition.interimResults = true;
         recognition.lang = 'en-US';
         
-        recognition.onresult = (event: any) => {
+        recognition.onresult = (event) => {
           let currentTranscript = "";
           for (let i = 0; i < event.results.length; i++) {
             currentTranscript += event.results[i][0].transcript;
           }
           transcriptionRef.current = currentTranscript;
-          setLiveTranscription(currentTranscript);
         };
         
         recognition.start();
         speechRecognitionRef.current = recognition;
       }
 
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      const AudioCtx = getAudioContextCtor();
       if (AudioCtx) {
         const audioCtx = new AudioCtx();
         audioContextRef.current = audioCtx;
@@ -1074,7 +1046,6 @@ export default function MessagesPage() {
            if (file.size > 0 && !currentIsCanceling) {
              void handleFileUpload(file, finalTranscription);
            }
-           setLiveTranscription("");
            transcriptionRef.current = "";
            return currentIsCanceling;
         });
@@ -1416,8 +1387,42 @@ export default function MessagesPage() {
   }, [fetchMessages]);
 
   const openConversationFromDeepLink = useCallback(() => {
-    const dmUserId = searchParams.get("dmUserId")?.trim() || "";
-    if (!dmUserId || dmUserId === currentUserIdRef.current || loadingConvs) return;
+    const tabParam = (searchParams.get("tab") || "").trim().toLowerCase();
+    const filterParam = (searchParams.get("filter") || "").trim().toLowerCase();
+    const searchParam = (searchParams.get("search") || "").trim();
+    const dmUserId =
+      searchParams.get("dmUserId")?.trim() ||
+      searchParams.get("peer")?.trim() ||
+      searchParams.get("userId")?.trim() ||
+      "";
+
+    // Handle tab / filter / search deep links even when no specific user ID is passed
+    if (!dmUserId) {
+      if (!tabParam && !filterParam && !searchParam) return;
+      const navKey = `nav|${tabParam}|${filterParam}|${searchParam}`;
+      if (deepLinkHandledRef.current === navKey) return;
+      deepLinkHandledRef.current = navKey;
+
+      if (tabParam === "requests") {
+        setSidebarTab("requests");
+      } else if (tabParam === "connections" || tabParam === "people") {
+        setSidebarTab("connections");
+      } else if (tabParam === "chats") {
+        setSidebarTab("chats");
+      }
+      if (filterParam === "unread" || filterParam === "alumni" || filterParam === "students" || filterParam === "all") {
+        setSidebarTab("chats");
+        setChatFilter(filterParam);
+      }
+      if (searchParam) {
+        setSidebarTab("chats");
+        setSearchQuery(searchParam);
+      }
+      router.replace("/dashboard/messages", { scroll: false });
+      return;
+    }
+
+    if (dmUserId === currentUserIdRef.current || loadingConvs) return;
 
     const dmName = searchParams.get("dmName")?.trim() || "";
     const dmEmail = searchParams.get("dmEmail")?.trim() || "";
@@ -1428,6 +1433,10 @@ export default function MessagesPage() {
 
     if (deepLinkHandledRef.current === deepLinkKey) return;
     deepLinkHandledRef.current = deepLinkKey;
+
+    // Always bring the target chat into view in the sidebar
+    setSidebarTab("chats");
+    setChatFilter("all");
 
     const existing = conversations.find((conv) => conv.otherUserId === dmUserId);
     if (existing) {
@@ -1730,24 +1739,86 @@ export default function MessagesPage() {
   const totalUnread = conversations.reduce((s, c) => s + c.unreadCount, 0);
   const totalRequests = msgRequests.length + connRequests.length;
 
+  const isConvAlumni = (c: Conversation) => {
+    const lvl = String(c.otherUserLevel || "").toLowerCase();
+    return Boolean(c.isAlumni || lvl.includes("alumni") || lvl.includes("grad"));
+  };
+
+  const filteredConversations = conversations.filter((conv) => {
+    if (chatFilter === "unread") return conv.unreadCount > 0;
+    if (chatFilter === "alumni") return isConvAlumni(conv);
+    if (chatFilter === "students") return !isConvAlumni(conv);
+    return true;
+  });
+
+  // Esc key closes search / reply / mobile thread
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      if (inChatSearchOpen) {
+        setInChatSearchOpen(false);
+        setInChatQuery("");
+        return;
+      }
+      if (msgSearchOpen) {
+        setMsgSearchOpen(false);
+        return;
+      }
+      if (replyTo) {
+        setReplyTo(null);
+        return;
+      }
+      if (showThread && typeof window !== "undefined" && window.innerWidth < 768) {
+        setShowThread(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [inChatSearchOpen, msgSearchOpen, replyTo, showThread]);
+
   /* ═══ Render ═══ */
   return (
-    <main id="main-content" className="min-h-screen bg-ghost">
-      <DashboardHeader title="Messages" />
-      <ToolHelpModal toolId="messages" isOpen={showHelp} onClose={closeHelp} />
+    <main id="main-content" className="min-h-screen bg-[#F2F2F2] text-[#070707]">
+      {/* Compact Dark Obsidian Header */}
+      <section className="bg-[#070707] text-white border-b-2 border-[#070707]">
+        <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[9px] uppercase tracking-[0.2em] text-white/45 block">
+              Direct Messaging · Students &amp; Alumni
+            </span>
+            <h1 className="font-display font-normal tracking-[-0.03em] text-2xl sm:text-3xl text-white mt-0.5 leading-tight">
+              Messages.
+            </h1>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="px-3 py-1 bg-[#141414] border border-white/15 font-mono text-[10px] font-bold uppercase text-white/80">
+              {conversations.length} Chats
+            </span>
+            {totalUnread > 0 && (
+              <span className="px-3 py-1 bg-[#F02B42] font-mono text-[10px] font-bold uppercase text-white">
+                {totalUnread} Unread
+              </span>
+            )}
+            {totalRequests > 0 && (
+              <span className="px-3 py-1 bg-[#E0B434] font-mono text-[10px] font-bold uppercase text-[#070707]">
+                {totalRequests} Requests
+              </span>
+            )}
+          </div>
+        </div>
+      </section>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
-        <div className="flex justify-end mb-3"><HelpButton onClick={openHelp} /></div>
+      <div className="max-w-[1440px] mx-auto px-4 sm:px-8 lg:px-10 py-4 sm:py-6">
         {/* ── Mute Banner ── */}
         {muteInfo?.muted && (
-          <div className="mb-4 bg-coral-light border-[3px] border-coral rounded-2xl p-4 flex items-start gap-3">
-            <svg aria-hidden="true" className="w-5 h-5 text-coral shrink-0 mt-0.5" viewBox="0 0 24 24" fill="currentColor">
-              <path fillRule="evenodd" d="M9.401 3.003c1.155-2 4.043-2 5.197 0l7.355 12.748c1.154 2-.29 4.499-2.599 4.499H4.645c-2.309 0-3.752-2.5-2.598-4.5L9.4 3.003ZM12 8.25a.75.75 0 0 1 .75.75v3.75a.75.75 0 0 1-1.5 0V9a.75.75 0 0 1 .75-.75Zm0 8.25a.75.75 0 1 0 0-1.5.75.75 0 0 0 0 1.5Z" clipRule="evenodd" />
-            </svg>
+          <div className="mb-4 bg-[#FFF1F2] border-2 border-[#F02B42] p-4 flex items-start gap-3">
+            <span className="px-2 py-0.5 bg-[#F02B42] text-white font-mono text-[9px] font-bold uppercase shrink-0 mt-0.5">
+              Muted
+            </span>
             <div>
-              <p className="font-bold text-navy text-sm">Messaging Suspended</p>
-              <p className="text-navy-muted text-xs mt-0.5">
-                Your messaging privileges are suspended until{" "}
+              <p className="font-bold text-[#070707] text-sm">Messaging Suspended</p>
+              <p className="text-black/65 text-xs mt-0.5">
+                Suspended until{" "}
                 {new Date(muteInfo.mutedUntil!).toLocaleDateString("en-NG", { month: "long", day: "numeric", year: "numeric" })}.
                 {muteInfo.reason && ` Reason: ${muteInfo.reason}`}
               </p>
@@ -1755,65 +1826,64 @@ export default function MessagesPage() {
           </div>
         )}
 
-        {/* ── Top Bar ── */}
-        <div className="mb-6">
-          <h1 className="font-display font-black text-display-md text-navy">
-            Messages
-          </h1>
-          <p className="text-slate text-sm mt-1">
-            Connect and chat with fellow students
-            {totalUnread > 0 && (
-              <span className="ml-2 inline-flex items-center justify-center px-2 py-0.5 rounded-md bg-coral text-snow text-xs font-bold">
-                {totalUnread} unread
-              </span>
-            )}
-          </p>
-        </div>
-
         {/* ── Layout ── */}
-        <div className="flex gap-4 h-[calc(100vh-16rem)]">
+        <div className="flex gap-4 h-[calc(100svh-172px)] min-h-[500px]">
           {/* ═══ SIDEBAR ═══ */}
           <div
-            className={`w-full md:w-[22rem] md:shrink-0 flex flex-col bg-snow border-[3px] border-navy rounded-2xl overflow-hidden ${
+            className={`w-full md:w-[22rem] md:shrink-0 flex flex-col bg-white border-2 border-[#070707] overflow-hidden ${
               showThread ? "hidden md:flex" : "flex"
             }`}
           >
             {/* Sidebar Tabs */}
-            <div className="flex border-b-[2px] border-cloud">
+            <div className="grid grid-cols-3 border-b-2 border-[#070707] bg-white" role="tablist">
               {(
                 [
-                  { key: "chats", label: "Chats", badge: totalUnread },
-                  { key: "requests", label: "Requests", badge: totalRequests },
-                  { key: "connections", label: "People", badge: 0 },
+                  { key: "chats", label: "Chats", badge: totalUnread, activeBg: "#F02B42", activeInk: "#FFFFFF" },
+                  { key: "requests", label: "Requests", badge: totalRequests, activeBg: "#E0B434", activeInk: "#070707" },
+                  { key: "connections", label: "People", badge: 0, activeBg: "#3EA898", activeInk: "#070707" },
                 ] as const
-              ).map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => setSidebarTab(tab.key)}
-                  className={`flex-1 py-2.5 text-xs font-bold uppercase tracking-wider transition-colors relative ${
-                    sidebarTab === tab.key
-                      ? "text-navy border-b-[3px] border-lime -mb-[2px]"
-                      : "text-slate hover:text-navy"
-                  }`}
-                >
-                  {tab.label}
-                  {tab.badge > 0 && (
-                    <span className="ml-1 inline-flex items-center justify-center w-4 h-4 rounded-full bg-coral text-snow text-[9px] font-bold">
-                      {tab.badge > 9 ? "9+" : tab.badge}
-                    </span>
-                  )}
-                </button>
-              ))}
+              ).map((tab, idx) => {
+                const active = sidebarTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setSidebarTab(tab.key)}
+                    className={`py-2.5 font-mono text-[10px] font-bold uppercase tracking-wider transition-colors flex items-center justify-center gap-1.5 ${
+                      idx > 0 ? "border-l-2 border-[#070707]" : ""
+                    }`}
+                    style={{
+                      backgroundColor: active ? tab.activeBg : "#FFFFFF",
+                      color: active ? tab.activeInk : "rgba(7,7,7,0.6)",
+                    }}
+                  >
+                    <span>{tab.label}</span>
+                    {tab.badge > 0 && (
+                      <span
+                        className="px-1.5 py-0.5 font-mono text-[9px] font-bold leading-none"
+                        style={{
+                          backgroundColor: active ? "#070707" : "#F02B42",
+                          color: "#FFFFFF",
+                        }}
+                      >
+                        {tab.badge > 9 ? "9+" : tab.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </div>
 
             {/* ── Chats Tab ── */}
             {sidebarTab === "chats" && (
               <>
                 {/* Search bar */}
-                <div className="p-3 border-b-[2px] border-cloud flex items-center gap-2">
+                <div className="p-2.5 border-b border-black/15 flex items-center gap-2 bg-[#FAFAFA]">
                   <div className="relative flex-1">
                     <svg
-                      className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate"
+                      className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-black/45"
                       viewBox="0 0 24 24"
                       fill="none"
                       stroke="currentColor"
@@ -1824,22 +1894,50 @@ export default function MessagesPage() {
                     </svg>
                     <input
                       type="text"
-                      placeholder="Search students to chat..."
+                      placeholder="Search students or alumni…"
                       value={searchQuery}
                       onChange={(e) => setSearchQuery(e.target.value)}
-                      className="w-full pl-9 pr-3 py-2 bg-ghost border-[2px] border-cloud rounded-xl text-sm text-navy placeholder:text-slate focus:border-navy focus:outline-none transition-colors"
+                      className="w-full pl-8 pr-3 py-2 bg-white border border-black/25 text-xs text-[#070707] placeholder:text-black/40 focus:border-[#070707] focus:outline-none transition-colors"
                     />
                   </div>
                   <button
+                    type="button"
                     onClick={() => setMsgSearchOpen(true)}
-                    className="p-2 bg-ghost border-[2px] border-cloud rounded-xl text-slate hover:text-navy hover:bg-cloud transition-colors shrink-0"
+                    className="p-2 bg-white border border-black/25 text-black/60 hover:text-[#070707] hover:border-[#070707] transition-colors shrink-0"
                     title="Global Message Search"
                   >
-                    <svg aria-hidden="true" className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
+                    <svg aria-hidden="true" className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2}>
                       <circle cx="11" cy="11" r="8" />
                       <path d="M21 21l-4.35-4.35" />
                     </svg>
                   </button>
+                </div>
+
+                {/* Chats Quick Filter Chips */}
+                <div className="grid grid-cols-4 border-b border-black/15 bg-white">
+                  {(
+                    [
+                      { key: "all", label: "All" },
+                      { key: "unread", label: "Unread" },
+                      { key: "alumni", label: "Alumni" },
+                      { key: "students", label: "Peers" },
+                    ] as const
+                  ).map((f, idx) => (
+                    <button
+                      key={f.key}
+                      type="button"
+                      onClick={() => setChatFilter(f.key)}
+                      className={`py-1.5 font-mono text-[9px] font-bold uppercase tracking-wider transition-colors ${
+                        idx > 0 ? "border-l border-black/10" : ""
+                      } ${
+                        chatFilter === f.key
+                          ? "bg-[#0B0B0B] text-white"
+                          : "bg-white text-black/55 hover:bg-black/5"
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
                 </div>
 
                 {/* Search results */}
@@ -1904,39 +2002,38 @@ export default function MessagesPage() {
                     <div className="flex items-center justify-center py-12">
                       <div className="w-8 h-8 border-4 border-lime border-t-transparent rounded-full animate-spin" />
                     </div>
-                  ) : conversations.length === 0 ? (
+                  ) : filteredConversations.length === 0 ? (
                     <div className="flex flex-col items-center justify-center py-12 px-6 text-center">
-                      <div className="w-14 h-14 rounded-2xl bg-lavender-light flex items-center justify-center mb-3">
-                        <svg aria-hidden="true" className="w-7 h-7 text-lavender" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M4.913 2.658c2.075-.27 4.19-.408 6.337-.408 2.147 0 4.262.139 6.337.408 1.922.25 3.291 1.861 3.405 3.727a4.403 4.403 0 00-1.032-.211 50.89 50.89 0 00-8.42 0c-2.358.196-4.04 2.19-4.04 4.434v4.286a4.47 4.47 0 002.433 3.984L7.28 21.53A.75.75 0 016 21v-4.03a48.527 48.527 0 01-1.087-.128C2.905 16.58 1.5 14.833 1.5 12.862V6.638c0-1.97 1.405-3.718 3.413-3.979z" /><path d="M15.75 7.5c-1.376 0-2.739.057-4.086.169C10.124 7.797 9 9.103 9 10.609v4.285c0 1.507 1.128 2.814 2.67 2.94 1.243.102 2.5.157 3.768.165l2.782 2.781a.75.75 0 001.28-.53v-2.39l.33-.026c1.542-.125 2.67-1.433 2.67-2.94v-4.286c0-1.505-1.125-2.811-2.664-2.94A49.392 49.392 0 0015.75 7.5z" />
-                        </svg>
-                      </div>
-                      <p className="font-bold text-navy text-sm">No conversations yet</p>
-                      <p className="text-slate text-xs mt-1">
-                        Search for a student to start chatting
+                      <p className="font-display font-bold text-[#070707] text-sm">
+                        {chatFilter === "all" ? "No conversations yet" : `No ${chatFilter} chats`}
+                      </p>
+                      <p className="text-black/50 text-xs mt-1">
+                        {chatFilter === "all"
+                          ? "Search for a student or alumnus above to start chatting."
+                          : "Switch back to All to see every thread."}
                       </p>
                     </div>
                   ) : (
-                    conversations.map((conv) => (
+                    filteredConversations.map((conv) => (
                       <button
                         key={conv.conversationKey || conv.otherUserId}
                         onClick={() => selectConversation(conv)}
-                        className={`w-full text-left px-3 py-3 border-b border-cloud/80 hover:bg-ghost/60 transition-colors ${
+                        className={`w-full text-left px-3.5 py-3 border-b border-black/10 transition-colors ${
                           selectedConv?.otherUserId === conv.otherUserId
-                            ? "bg-lime-light/50"
-                            : ""
+                            ? "bg-[#0B0B0B]/5 border-l-4 border-l-[#F02B42]"
+                            : "hover:bg-[#FAFAFA]"
                         }`}
                       >
                         <div className="flex items-center gap-3">
-                          {/* Avatar */}
-                          <div className={`relative w-10 h-10 rounded-full border-[2px] border-navy flex items-center justify-center shrink-0 ${
-                            conv.isBlocked ? "bg-cloud" : "bg-lavender-light"
+                          {/* Sharp 0px Avatar */}
+                          <div className={`relative w-10 h-10 border-2 border-[#070707] flex items-center justify-center shrink-0 ${
+                            conv.isBlocked ? "bg-black/10" : isConvAlumni(conv) ? "bg-[#3EA898]" : "bg-[#8E74D1]"
                           }`}>
-                            <span className="font-display font-black text-xs text-navy">
+                            <span className={`font-display font-bold text-xs ${conv.isBlocked || isConvAlumni(conv) ? "text-[#070707]" : "text-white"}`}>
                               {initials(conv.otherUserName)}
                             </span>
                             {conv.isOnline && !conv.isBlocked && (
-                              <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-2.5 w-2.5 rounded-full bg-teal border border-snow" />
+                              <span className="absolute -bottom-0.5 -right-0.5 inline-flex h-2.5 w-2.5 bg-[#84CC3D] border border-[#070707]" />
                             )}
                           </div>
                           <div className="min-w-0 flex-1">
@@ -2139,7 +2236,7 @@ export default function MessagesPage() {
 
           {/* ═══ THREAD ═══ */}
           <div
-            className={`flex-1 flex flex-col bg-snow border-[3px] border-navy rounded-2xl overflow-hidden ${
+            className={`flex-1 flex flex-col bg-white border-2 border-[#070707] overflow-hidden ${
               showThread ? "flex" : "hidden md:flex"
             }`}
           >
@@ -2414,35 +2511,63 @@ export default function MessagesPage() {
                   )}
                   
 
+                  {/* Mentorship context strip (auto-hides for normal peer DMs) */}
+                  {selectedConv?.otherUserId && (
+                    <MentorshipContextStrip
+                      peerId={selectedConv.otherUserId}
+                      onUpdated={() => {
+                        if (selectedConv.otherUserId) {
+                          void fetchMessages(selectedConv.otherUserId);
+                        }
+                      }}
+                    />
+                  )}
+
                 {/* Messages area */}
-                <div className="flex-1 overflow-y-auto px-4 py-4">
+                <div className="relative flex-1 min-h-0 flex flex-col">
+                <div
+                  ref={messagesScrollRef}
+                  onScroll={(e) => {
+                    const el = e.currentTarget;
+                    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+                    setShowScrollDown(distFromBottom > 180);
+                  }}
+                  className="flex-1 overflow-y-auto px-4 py-4 bg-[#F7F7F7]"
+                >
                   {loadingMsgs ? (
                     <div className="flex items-center justify-center h-full">
-                      <div className="w-8 h-8 border-4 border-lime border-t-transparent rounded-full animate-spin" />
+                      <div className="w-7 h-7 border-2 border-[#070707] border-t-[#F02B42] animate-spin" />
                     </div>
                   ) : messages.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center h-full text-center">
-                      <div className="w-16 h-16 rounded-2xl bg-lime-light flex items-center justify-center mb-3">
-                        <svg aria-hidden="true" className="w-8 h-8 text-lime-dark" viewBox="0 0 24 24" fill="currentColor">
-                          <path d="M4.913 2.658c2.075-.27 4.19-.408 6.337-.408 2.147 0 4.262.139 6.337.408 1.922.25 3.291 1.861 3.405 3.727a4.403 4.403 0 00-1.032-.211 50.89 50.89 0 00-8.42 0c-2.358.196-4.04 2.19-4.04 4.434v4.286a4.47 4.47 0 002.433 3.984L7.28 21.53A.75.75 0 016 21v-4.03a48.527 48.527 0 01-1.087-.128C2.905 16.58 1.5 14.833 1.5 12.862V6.638c0-1.97 1.405-3.718 3.413-3.979z" /><path d="M15.75 7.5c-1.376 0-2.739.057-4.086.169C10.124 7.797 9 9.103 9 10.609v4.285c0 1.507 1.128 2.814 2.67 2.94 1.243.102 2.5.157 3.768.165l2.782 2.781a.75.75 0 001.28-.53v-2.39l.33-.026c1.542-.125 2.67-1.433 2.67-2.94v-4.286c0-1.505-1.125-2.811-2.664-2.94A49.392 49.392 0 0015.75 7.5z" />
-                        </svg>
-                      </div>
-                      <p className="font-bold text-navy text-sm">Start the conversation</p>
-                      <p className="text-slate text-xs mt-1">
+                    <div className="flex flex-col items-center justify-center h-full text-center px-4">
+                      <p className="font-display font-bold text-[#070707] text-base">Start the conversation</p>
+                      <p className="text-black/55 text-xs mt-1 max-w-sm">
                         {isConnected
-                          ? `Send a message to ${otherUser?.name || selectedConv.otherUserName}`
-                          : "You're not connected yet — your first message will be sent as a request"}
+                          ? `Say hello to ${otherUser?.name || selectedConv.otherUserName}`
+                          : "You're not connected yet — your first message sends as a request."}
                       </p>
+                      <div className="flex flex-wrap justify-center gap-2 mt-4 max-w-md">
+                        {(isConvAlumni(selectedConv) ? ALUMNI_CHAT_STARTERS : PEER_CHAT_STARTERS).map((starter) => (
+                          <button
+                            key={starter}
+                            type="button"
+                            onClick={() => setNewMessage(starter)}
+                            className="px-3 py-1.5 bg-white border border-black/25 text-xs text-[#070707] hover:border-[#070707] transition-colors"
+                          >
+                            {starter}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   ) : (
                     groupedMessages.map((group) => (
                       <div key={group.date}>
                         <div className="flex items-center gap-3 my-4">
-                          <div className="flex-1 h-px bg-cloud" />
-                          <span className="text-[10px] text-slate font-medium uppercase tracking-wider">
+                          <div className="flex-1 h-px bg-black/15" />
+                          <span className="font-mono text-[9px] text-black/50 font-bold uppercase tracking-wider">
                             {group.date}
                           </span>
-                          <div className="flex-1 h-px bg-cloud" />
+                          <div className="flex-1 h-px bg-black/15" />
                         </div>
 
                         {group.msgs.map((msg, msgIdx) => {
@@ -2471,8 +2596,8 @@ export default function MessagesPage() {
                           }
 
                           const bubbleShapeClass = isMine
-                            ? `rounded-2xl ${!nextSameSender ? "rounded-br-sm" : ""}`
-                            : `rounded-2xl ${!nextSameSender ? "rounded-bl-sm" : ""}`;
+                            ? `border border-[#070707] ${!nextSameSender ? "border-r-2" : ""}`
+                            : `border border-[#070707] ${!nextSameSender ? "border-l-2" : ""}`;
 
                           return (
                             <div
@@ -2480,7 +2605,7 @@ export default function MessagesPage() {
                               ref={(el) => {
                                 messageRefs.current[msg.id] = el;
                               }}
-                              className={`flex mb-2 group relative select-none ${isMine ? "justify-end" : "justify-start"}`}
+                              className={`flex ${prevSameSender ? "mb-1" : "mt-3 mb-1.5"} group relative select-none ${isMine ? "justify-end" : "justify-start"}`}
                               style={{
                                 transform: swipeOffsets[msg.id] ? `translateX(${swipeOffsets[msg.id]}px)` : undefined,
                                 transition: swipeOffsets[msg.id] ? "none" : "transform 0.2s ease-out",
@@ -2911,6 +3036,20 @@ export default function MessagesPage() {
                       </div>
                     );
                   })()}
+                </div>
+
+                {showScrollDown && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+                      setShowScrollDown(false);
+                    }}
+                    className="absolute bottom-3 right-4 z-10 px-3 py-1.5 bg-[#0B0B0B] text-white border-2 border-[#070707] font-mono text-[10px] font-bold uppercase tracking-wider hover:bg-[#F02B42] transition-colors"
+                  >
+                    ↓ Latest
+                  </button>
+                )}
                 </div>
 
                 {/* Message input */}

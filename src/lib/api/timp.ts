@@ -40,6 +40,7 @@ export interface MentorshipPair {
   createdAt: string;
   updatedAt?: string | null;
   lastActivityAt?: string | null;
+  lastFeedbackAt?: string | null;
   feedbackStreak?: number;
   mentor?: TimpPairPerson;
   mentee?: TimpPairPerson;
@@ -140,6 +141,14 @@ const BASE = "/api/v1/timp";
 // Mentor applications
 export async function applyAsMentor(data: ApplyAsMentorData): Promise<MentorApplication> {
   return api.post<MentorApplication>(`${BASE}/apply`, data);
+}
+
+export async function updateMyTimpApplication(data: ApplyAsMentorData): Promise<MentorApplication> {
+  return api.patch<MentorApplication>(`${BASE}/my-application`, data);
+}
+
+export async function withdrawMyTimpApplication(): Promise<{ message: string }> {
+  return api.delete<{ message: string }>(`${BASE}/my-application`);
 }
 
 export async function getMyApplication(): Promise<MentorApplication | null> {

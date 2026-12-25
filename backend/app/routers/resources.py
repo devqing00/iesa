@@ -215,6 +215,7 @@ async def add_resource(
     
     # Get current session
     session = await get_current_session(db)
+    resources = db["resources"]
     
     # Extract IDs
     drive_file_id = None
@@ -285,7 +286,23 @@ async def add_resource(
     }
     
     result = await resources.insert_one(resource_doc)
-    
+
+    if not resource_doc.get("isApproved", True):
+        try:
+            from app.core.error_handling import fire_and_forget
+            from app.routers.notifications import notify_admins_with_permission
+            fire_and_forget(notify_admins_with_permission(
+                permission="resource:approve",
+                type="admin_resource",
+                title="New Resource Pending Approval",
+                message=f'"{resource_data.title}" was uploaded and is waiting for review.',
+                link="/admin/resources",
+                related_id=str(result.inserted_id),
+                exclude_user_id=str(user_id),
+            ))
+        except Exception:
+            pass
+
     return {
         "message": "Resource added successfully",
         "resource": {
@@ -540,7 +557,7 @@ async def approve_resource(
                     type="resource_approved",
                     title="Resource Approved",
                     message=f'Your resource "{res_title}" has been approved and is now visible in the library.',
-                    link="/dashboard/library",
+                    link="/dashboard/resources",
                     related_id=resource_id,
                     category="academic",
                 )
@@ -551,7 +568,7 @@ async def approve_resource(
                     type="resource_rejected",
                     title="Resource Not Approved",
                     message=f'Your resource "{res_title}" was not approved.{feedback_msg}',
-                    link="/dashboard/library",
+                    link="/dashboard/resources",
                     related_id=resource_id,
                     category="academic",
                 )
@@ -560,15 +577,19 @@ async def approve_resource(
 
     # Audit log
     from app.core.audit import AuditLogger
-    await AuditLogger.log(
-        action="resource.approved" if approve_data.approved else "resource.rejected",
-        actor_id=user_id,
-        actor_email=user.get("email", "unknown"),
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.RESOURCE_APPROVED if approve_data.approved else AuditLogger.RESOURCE_REJECTED,
         resource_type="resource",
         resource_id=resource_id,
-        details={"approved": approve_data.approved, "feedback": approve_data.feedback},
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
+        resource_label=(resource_doc or {}).get("title"),
+        details={
+            "title": (resource_doc or {}).get("title"),
+            "courseCode": (resource_doc or {}).get("courseCode"),
+            "approved": approve_data.approved,
+            "feedback": approve_data.feedback,
+        },
     )
     
     return {
@@ -628,15 +649,18 @@ async def bulk_approve_resources(
 
     user_id = user.get("sub") or str(user.get("_id", ""))
     from app.core.audit import AuditLogger
-    await AuditLogger.log(
-        action="resource.bulk_approved" if body.approved else "resource.bulk_rejected",
-        actor_id=user_id,
-        actor_email=user.get("email", "unknown"),
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=user,
+        action=AuditLogger.RESOURCE_BULK_APPROVED if body.approved else AuditLogger.RESOURCE_BULK_REJECTED,
         resource_type="resource",
         resource_id=",".join(body.resource_ids[:10]),
-        details={"count": result.modified_count, "approved": body.approved},
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
+        details={
+            "count": result.modified_count,
+            "approved": body.approved,
+            "resourceIds": body.resource_ids[:25],
+            "feedback": body.feedback,
+        },
     )
 
     # Fire-and-forget notifications to uploaders
@@ -675,7 +699,7 @@ async def _notify_bulk_uploaders(
                     type="resource_approved",
                     title="Resources Approved",
                     message=f"Your resources {names} have been approved and are now visible in the library.",
-                    link="/dashboard/library",
+                    link="/dashboard/resources",
                     category="academic",
                 )
             else:
@@ -685,7 +709,7 @@ async def _notify_bulk_uploaders(
                     type="resource_rejected",
                     title="Resources Not Approved",
                     message=f"Your resources {names} were not approved.{fb}",
-                    link="/dashboard/library",
+                    link="/dashboard/resources",
                     category="academic",
                 )
     except Exception:

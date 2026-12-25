@@ -363,11 +363,23 @@ async def get_student_dashboard(
     else:
         # Fetch all in parallel for IPE students
         academic_context = await get_academic_context(db, session)
+        in_lecture_period = (
+            bool(academic_context.get("isLecturePeriod"))
+            and not academic_context.get("isHoliday")
+            and not academic_context.get("isExamPeriod")
+            and not (user_level == 400 and int(academic_context.get("currentSemester") or 1) == 2)
+        )
+
+        async def _empty_classes():
+            return []
+
         announcements, events, payments, today_classes, birthdays = await asyncio.gather(
             _fetch_announcements(db, session_id, user_id, user_level, is_admin, user_department),
             _fetch_upcoming_events(db, session_id, user_id),
             _fetch_payments(db, session_id, user_id),
-            _fetch_today_classes(db, session_id, user_level, academic_context["currentSemester"]),
+            _fetch_today_classes(db, session_id, user_level, academic_context["currentSemester"])
+            if in_lecture_period
+            else _empty_classes(),
             _fetch_todays_birthdays(db, user_id),
         )
         is_my_birthday = any(b["isCurrentUser"] for b in birthdays)
