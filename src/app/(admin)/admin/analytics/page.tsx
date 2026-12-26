@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import {
   Activity,
@@ -160,6 +160,18 @@ interface AtRiskStudent {
   lastLogin: string | null;
 }
 
+import {
+  CashflowComposedChart,
+  CohortBarChart,
+  DuesCollectionChart,
+  FunnelRadialChart,
+  InteractiveDonut,
+  MiniGauge,
+  RankedBarChart,
+  SIGNAL,
+  SignupsAreaChart,
+} from "./AnalyticsCharts";
+
 /* ── Helpers ────────────────────────────── */
 
 const RANGE_OPTIONS = [7, 30, 90, 365] as const;
@@ -182,216 +194,6 @@ function fmtNaira(amount: number): string {
   if (Math.abs(amount) >= 1_000_000) return `₦${(amount / 1_000_000).toFixed(2).replace(/\.00$/, "")}M`;
   if (Math.abs(amount) >= 1_000) return `₦${(amount / 1_000).toFixed(1).replace(/\.0$/, "")}K`;
   return `₦${Math.round(amount).toLocaleString("en-NG")}`;
-}
-
-function fmtMonthLabel(ym: string): string {
-  const [y, m] = ym.split("-");
-  if (!y || !m) return ym;
-  return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString("en-GB", { month: "short" });
-}
-
-/* ── Bespoke Sharp Dark SVG Charts ─────── */
-
-function AreaLineChart({ data }: { data: { date: string; count: number }[] }) {
-  const W = 680;
-  const H = 190;
-  const padX = 28;
-  const padY = 20;
-  const maxVal = Math.max(1, ...data.map((d) => d.count));
-
-  const points = data.map((d, i) => {
-    const x = data.length === 1 ? W / 2 : padX + (i / (data.length - 1)) * (W - padX * 2);
-    const y = H - padY - (d.count / maxVal) * (H - padY * 2);
-    return { x, y, ...d };
-  });
-
-  const linePath = points
-    .map((p, idx) => `${idx === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`)
-    .join(" ");
-  const areaPath =
-    points.length > 0
-      ? `${linePath} L${points[points.length - 1].x.toFixed(1)},${(H - padY).toFixed(1)} L${points[0].x.toFixed(1)},${(H - padY).toFixed(1)} Z`
-      : "";
-
-  const labelStep = Math.max(1, Math.floor(points.length / 6));
-
-  return (
-    <div className="w-full overflow-x-auto minimal-scroll">
-      <svg viewBox={`0 0 ${W} ${H}`} className="w-full min-w-[460px] h-[200px]" aria-label="Daily registrations trend">
-        <defs>
-          <linearGradient id="regArea" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#3EA898" stopOpacity="0.35" />
-            <stop offset="100%" stopColor="#3EA898" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        {[0, 0.5, 1].map((t) => {
-          const y = H - padY - t * (H - padY * 2);
-          const lbl = Math.round(t * maxVal);
-          return (
-            <g key={t}>
-              <line
-                x1={padX}
-                x2={W - padX}
-                y1={y}
-                y2={y}
-                stroke="rgba(255,255,255,0.08)"
-                strokeDasharray="3 4"
-              />
-              <text
-                x={padX - 6}
-                y={y + 3}
-                textAnchor="end"
-                fill="rgba(255,255,255,0.4)"
-                fontSize="9"
-                fontFamily="monospace"
-              >
-                {lbl}
-              </text>
-            </g>
-          );
-        })}
-        {areaPath && <path d={areaPath} fill="url(#regArea)" />}
-        {linePath && <path d={linePath} fill="none" stroke="#3EA898" strokeWidth="2.2" />}
-        {points.map((p, idx) =>
-          idx % labelStep === 0 || idx === points.length - 1 ? (
-            <text
-              key={p.date}
-              x={p.x}
-              y={H - 4}
-              textAnchor="middle"
-              fill="rgba(255,255,255,0.4)"
-              fontSize="9"
-              fontFamily="monospace"
-            >
-              {p.date.slice(5)}
-            </text>
-          ) : null,
-        )}
-        {points.map((p) =>
-          p.count > 0 ? (
-            <circle key={`dot-${p.date}`} cx={p.x} cy={p.y} r="2.6" fill="#84CC3D">
-              <title>{`${p.date}: ${p.count} signup(s)`}</title>
-            </circle>
-          ) : null,
-        )}
-      </svg>
-    </div>
-  );
-}
-
-function CashflowBarsChart({ data }: { data: { month: string; revenue: number; expenses: number }[] }) {
-  const maxVal = Math.max(1, ...data.flatMap((d) => [d.revenue, d.expenses]));
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center gap-4 font-mono text-[10px] uppercase tracking-[0.12em] text-white/55">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 bg-[#84CC3D]" /> Collected
-        </span>
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-2.5 w-2.5 bg-[#F02B42]" /> Expenses
-        </span>
-      </div>
-      <div className="grid grid-cols-6 gap-2 sm:gap-4 items-end h-[180px] border-b border-white/15 pb-1">
-        {data.map((d) => {
-          const revH = Math.max(2, Math.round((d.revenue / maxVal) * 150));
-          const expH = Math.max(2, Math.round((d.expenses / maxVal) * 150));
-          return (
-            <div key={d.month} className="flex flex-col items-center justify-end h-full gap-2">
-              <div className="flex items-end gap-1 h-[155px] w-full justify-center">
-                <div
-                  title={`Revenue (${d.month}): ${fmtNaira(d.revenue)}`}
-                  className="w-3 sm:w-5 bg-[#84CC3D] transition-all"
-                  style={{ height: `${revH}px` }}
-                />
-                <div
-                  title={`Expenses (${d.month}): ${fmtNaira(d.expenses)}`}
-                  className="w-3 sm:w-5 bg-[#F02B42] transition-all"
-                  style={{ height: `${expH}px` }}
-                />
-              </div>
-              <span className="font-mono text-[9.5px] uppercase text-white/55">
-                {fmtMonthLabel(d.month)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-function ProgressRow({
-  label,
-  value,
-  max,
-  sublabel,
-  color = "#3EA898",
-}: {
-  label: string;
-  value: number;
-  max: number;
-  sublabel?: string;
-  color?: string;
-}) {
-  const pct = max > 0 ? Math.min(100, Math.round((value / max) * 100)) : 0;
-  return (
-    <div className="space-y-1.5">
-      <div className="flex items-center justify-between gap-2 text-xs">
-        <span className="text-white/85 truncate">{label}</span>
-        <span className="font-mono text-[10.5px] text-white/60 tabular-nums shrink-0">
-          {sublabel ?? `${value.toLocaleString()} (${pct}%)`}
-        </span>
-      </div>
-      <div className="h-2 bg-white/[0.08] overflow-hidden">
-        <div
-          className="h-full transition-all duration-300"
-          style={{ width: `${Math.max(value > 0 ? 3 : 0, pct)}%`, backgroundColor: color }}
-        />
-      </div>
-    </div>
-  );
-}
-
-function ChannelSplitBar({
-  paystack,
-  bachs,
-  transfer,
-}: {
-  paystack: number;
-  bachs: number;
-  transfer: number;
-}) {
-  const total = Math.max(1, paystack + bachs + transfer);
-  const psPct = (paystack / total) * 100;
-  const bcPct = (bachs / total) * 100;
-  const btPct = (transfer / total) * 100;
-  return (
-    <div className="space-y-3">
-      <div className="flex h-4 w-full bg-white/[0.06] overflow-hidden">
-        {psPct > 0 && <div style={{ width: `${psPct}%` }} className="bg-[#3EA898]" title={`Paystack ${psPct.toFixed(1)}%`} />}
-        {bcPct > 0 && <div style={{ width: `${bcPct}%` }} className="bg-[#8E74D1]" title={`Bachs ${bcPct.toFixed(1)}%`} />}
-        {btPct > 0 && <div style={{ width: `${btPct}%` }} className="bg-[#E0B434]" title={`Bank Transfer ${btPct.toFixed(1)}%`} />}
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-        {[
-          { label: "Paystack", val: paystack, pct: psPct, color: "#3EA898" },
-          { label: "Bachs", val: bachs, pct: bcPct, color: "#8E74D1" },
-          { label: "Bank Transfer", val: transfer, pct: btPct, color: "#E0B434" },
-        ].map((ch) => (
-          <div key={ch.label} className="bg-[#0B0B0E] border border-white/10 p-3">
-            <div className="flex items-center gap-1.5 font-mono text-[9.5px] uppercase text-white/50">
-              <span className="h-2 w-2" style={{ backgroundColor: ch.color }} />
-              <span>{ch.label}</span>
-            </div>
-            <p className="font-display font-medium text-lg text-white mt-1 tabular-nums">
-              {fmtNaira(ch.val)}
-            </p>
-            <p className="font-mono text-[9.5px] text-white/45 tabular-nums">{ch.pct.toFixed(1)}% share</p>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
 }
 
 const LIMIT = 20;
@@ -506,18 +308,6 @@ function AnalyticsIntelligencePage() {
   };
 
   const totalRiskPages = Math.max(1, Math.ceil(riskTotal / LIMIT));
-  const maxCohort = useMemo(
-    () => Math.max(1, ...(overview?.growth.cohortDistribution.map((c) => c.count) || [1])),
-    [overview],
-  );
-  const maxToolUsers = useMemo(
-    () => Math.max(1, ...(overview?.engagement.growthToolUsage.map((t) => t.users) || [1])),
-    [overview],
-  );
-  const maxIepodPhase = useMemo(
-    () => Math.max(1, ...(overview?.programs.iepodByPhase.map((p) => p.count) || [1])),
-    [overview],
-  );
 
   return (
     <div className="space-y-6">
@@ -657,68 +447,73 @@ function AnalyticsIntelligencePage() {
                   <div>
                     <h2 className="font-display font-medium text-xl text-white">Signups Over Time</h2>
                     <p className="text-xs text-white/50">
-                      Daily new accounts across the last {Math.min(rangeDays, 60)} days ({overview.growth.newAccountsInRange} in selected window)
+                      Daily vs cumulative registrations over the last {Math.min(rangeDays, 60)} days ({overview.growth.newAccountsInRange} in selected window)
                     </p>
                   </div>
                 </div>
-                <AreaLineChart data={overview.growth.dailyRegistrations} />
+                <SignupsAreaChart data={overview.growth.dailyRegistrations} />
               </div>
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <div className={`${ADMIN_PANEL} space-y-4`}>
-                  <h3 className="font-display font-medium text-lg text-white">Cohort Distribution</h3>
-                  <div className="space-y-3">
-                    {overview.growth.cohortDistribution.map((c) => (
-                      <ProgressRow
-                        key={c.level}
-                        label={c.level}
-                        value={c.count}
-                        max={maxCohort}
-                        color={c.level === "Alumni" ? "#8E74D1" : c.level === "500L" ? "#84CC3D" : "#3EA898"}
-                      />
-                    ))}
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                    <h3 className="font-display font-medium text-lg text-white">Cohort Distribution</h3>
+                    <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/45">
+                      Hover for share
+                    </span>
                   </div>
+                  <CohortBarChart data={overview.growth.cohortDistribution} />
                 </div>
 
-                <div className={`${ADMIN_PANEL} space-y-5`}>
-                  <h3 className="font-display font-medium text-lg text-white">Funnel &amp; Composition</h3>
-                  <div className="space-y-3">
-                    <ProgressRow
-                      label="Session Enrollment Coverage"
-                      value={overview.growth.enrolledActiveSession}
-                      max={Math.max(1, overview.growth.studentsCount)}
-                      sublabel={`${overview.growth.enrolledActiveSession}/${overview.growth.studentsCount} (${overview.growth.enrollmentRate}%)`}
-                      color="#3EA898"
-                    />
-                    <ProgressRow
-                      label="Onboarding Completion"
-                      value={overview.growth.onboardedCount}
-                      max={Math.max(1, overview.growth.totalAccounts)}
-                      sublabel={`${overview.growth.onboardedCount}/${overview.growth.totalAccounts} (${overview.growth.onboardingRate}%)`}
-                      color="#84CC3D"
-                    />
-                    <ProgressRow
-                      label="Email Verification"
-                      value={overview.growth.emailVerifiedCount}
-                      max={Math.max(1, overview.growth.totalAccounts)}
-                      sublabel={`${overview.growth.emailVerifiedCount}/${overview.growth.totalAccounts} (${overview.growth.emailVerifiedRate}%)`}
-                      color="#E0B434"
-                    />
+                <div className={`${ADMIN_PANEL} space-y-4`}>
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                    <h3 className="font-display font-medium text-lg text-white">Onboarding &amp; Roster Readiness</h3>
+                    <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/45">
+                      Concentric Rings
+                    </span>
                   </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-2 border-t border-dashed border-white/15">
-                    {[
-                      { label: "IPE Students", value: overview.growth.ipeStudents },
-                      { label: "External", value: overview.growth.externalStudents },
-                      { label: "Alumni", value: overview.growth.alumniCount },
-                      { label: "Staff/Exco", value: overview.growth.staffCount },
-                    ].map((item) => (
-                      <div key={item.label} className="bg-[#0B0B0E] border border-white/10 p-3">
-                        <p className="font-mono text-[9px] uppercase tracking-[0.12em] text-white/45">{item.label}</p>
-                        <p className="font-display font-medium text-xl text-white mt-0.5 tabular-nums">{item.value}</p>
-                      </div>
-                    ))}
-                  </div>
+                  <FunnelRadialChart
+                    items={[
+                      {
+                        name: "Session Enrolled",
+                        value: Math.round(overview.growth.enrollmentRate),
+                        detail: `${overview.growth.enrolledActiveSession}/${overview.growth.studentsCount} students`,
+                        fill: SIGNAL.teal,
+                      },
+                      {
+                        name: "Onboarded",
+                        value: Math.round(overview.growth.onboardingRate),
+                        detail: `${overview.growth.onboardedCount}/${overview.growth.totalAccounts} accounts`,
+                        fill: SIGNAL.lime,
+                      },
+                      {
+                        name: "Email Verified",
+                        value: Math.round(overview.growth.emailVerifiedRate),
+                        detail: `${overview.growth.emailVerifiedCount}/${overview.growth.totalAccounts} accounts`,
+                        fill: SIGNAL.gold,
+                      },
+                    ]}
+                  />
                 </div>
+              </div>
+
+              <div className={`${ADMIN_PANEL} space-y-4`}>
+                <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                  <h3 className="font-display font-medium text-lg text-white">Account Composition</h3>
+                  <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/45">
+                    {overview.growth.totalAccounts} total
+                  </span>
+                </div>
+                <InteractiveDonut
+                  centerLabel="Accounts"
+                  centerValue={overview.growth.totalAccounts.toLocaleString()}
+                  data={[
+                    { name: "IPE Students", value: overview.growth.ipeStudents, color: SIGNAL.teal },
+                    { name: "External", value: overview.growth.externalStudents, color: SIGNAL.gold },
+                    { name: "Alumni", value: overview.growth.alumniCount, color: SIGNAL.violet },
+                    { name: "Staff / EXCO", value: overview.growth.staffCount, color: SIGNAL.crimson },
+                  ]}
+                />
               </div>
             </div>
           )}
@@ -728,10 +523,10 @@ function AnalyticsIntelligencePage() {
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
-                  { label: "Collected", value: fmtNaira(overview.finance.totalCollected), sub: "All verified channels", color: "#84CC3D" },
-                  { label: "Expenses", value: fmtNaira(overview.finance.totalExpenses), sub: "Recorded outflows", color: "#F02B42" },
-                  { label: "Net Balance", value: fmtNaira(overview.finance.netBalance), sub: "Collected minus spend", color: "#3EA898" },
-                  { label: "Pending Transfers", value: String(overview.finance.pendingTransfersCount), sub: fmtNaira(overview.finance.pendingTransfersAmount), color: "#E0B434" },
+                  { label: "Collected", value: fmtNaira(overview.finance.totalCollected), sub: "All verified channels", color: SIGNAL.lime },
+                  { label: "Expenses", value: fmtNaira(overview.finance.totalExpenses), sub: "Recorded outflows", color: SIGNAL.crimson },
+                  { label: "Net Balance", value: fmtNaira(overview.finance.netBalance), sub: "Collected minus spend", color: SIGNAL.teal },
+                  { label: "Pending Transfers", value: String(overview.finance.pendingTransfersCount), sub: fmtNaira(overview.finance.pendingTransfersAmount), color: SIGNAL.gold },
                 ].map((card) => (
                   <div key={card.label} className={`${ADMIN_PANEL} space-y-1.5`}>
                     <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/50 flex items-center gap-1.5">
@@ -746,26 +541,32 @@ function AnalyticsIntelligencePage() {
 
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                 <div className={`lg:col-span-7 ${ADMIN_PANEL} space-y-4`}>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
                     <h3 className="font-display font-medium text-lg text-white">6-Month Cashflow</h3>
                     <Link href="/admin/treasury" className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[#3EA898] hover:text-white">
                       Treasury <ArrowUpRight className="h-3 w-3" />
                     </Link>
                   </div>
-                  <CashflowBarsChart data={overview.finance.monthlyCashflow} />
+                  <CashflowComposedChart data={overview.finance.monthlyCashflow} />
                 </div>
 
                 <div className={`lg:col-span-5 ${ADMIN_PANEL} space-y-4`}>
-                  <div className="flex items-center justify-between">
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
                     <h3 className="font-display font-medium text-lg text-white">Channel Split</h3>
                     <Link href="/admin/payments" className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.12em] text-[#84CC3D] hover:text-white">
                       Payments <ArrowUpRight className="h-3 w-3" />
                     </Link>
                   </div>
-                  <ChannelSplitBar
-                    paystack={overview.finance.onlinePaystack}
-                    bachs={overview.finance.onlineBachs}
-                    transfer={overview.finance.bankTransferApproved}
+                  <InteractiveDonut
+                    centerLabel="Collected"
+                    centerValue={fmtNaira(overview.finance.totalCollected)}
+                    valueFormatter={fmtNaira}
+                    height={200}
+                    data={[
+                      { name: "Paystack", value: overview.finance.onlinePaystack, color: SIGNAL.teal },
+                      { name: "Bachs", value: overview.finance.onlineBachs, color: SIGNAL.violet },
+                      { name: "Bank Transfer", value: overview.finance.bankTransferApproved, color: SIGNAL.gold },
+                    ]}
                   />
                   <div className="bg-[#0B0B0E] border border-white/10 p-3.5 text-xs text-white/65 flex items-center justify-between">
                     <span>Expected Mandatory Dues</span>
@@ -777,23 +578,15 @@ function AnalyticsIntelligencePage() {
               </div>
 
               <div className={`${ADMIN_PANEL} space-y-4`}>
-                <h3 className="font-display font-medium text-lg text-white">Due-by-Due Collection Progress</h3>
-                {overview.finance.duesBreakdown.length === 0 ? (
-                  <p className="text-xs text-white/45">No payment dues configured for the active session.</p>
-                ) : (
-                  <div className="space-y-3.5">
-                    {overview.finance.duesBreakdown.map((due) => (
-                      <ProgressRow
-                        key={due.id}
-                        label={`${due.title} · ${fmtNaira(due.amount)}${due.mandatory ? " (Mandatory)" : ""}`}
-                        value={due.paidCount}
-                        max={Math.max(1, due.targetCount)}
-                        sublabel={`${due.paidCount}/${due.targetCount} paid (${due.rate}%)`}
-                        color={due.mandatory ? "#84CC3D" : "#8E74D1"}
-                      />
-                    ))}
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-white/15 pb-3">
+                  <h3 className="font-display font-medium text-lg text-white">Due-by-Due Collection</h3>
+                  <div className="flex items-center gap-3 font-mono text-[9.5px] uppercase text-white/50">
+                    <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 bg-[#84CC3D]" /> Mandatory</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 bg-[#8E74D1]" /> Optional</span>
+                    <span className="inline-flex items-center gap-1.5"><span className="h-2 w-2 bg-white/15" /> Remaining</span>
                   </div>
-                )}
+                </div>
+                <DuesCollectionChart data={overview.finance.duesBreakdown} />
               </div>
             </div>
           )}
@@ -803,10 +596,10 @@ function AnalyticsIntelligencePage() {
             <div className="space-y-5">
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
                 {[
-                  { label: "Active Today (24h)", value: overview.engagement.dau.toLocaleString(), sub: "Active last day", color: "#84CC3D" },
-                  { label: "Active This Week (7d)", value: overview.engagement.wau.toLocaleString(), sub: "Active last 7 days", color: "#3EA898" },
-                  { label: "Active This Month (30d)", value: overview.engagement.mau.toLocaleString(), sub: `Daily return rate ${overview.engagement.stickinessPct}%`, color: "#8E74D1" },
-                  { label: "Inactive 30d+", value: overview.engagement.inactive30dCount.toLocaleString(), sub: "Candidate for re-engagement", color: "#F02B42" },
+                  { label: "Active Today (24h)", value: overview.engagement.dau.toLocaleString(), sub: "Active last day", color: SIGNAL.lime },
+                  { label: "Active This Week (7d)", value: overview.engagement.wau.toLocaleString(), sub: "Active last 7 days", color: SIGNAL.teal },
+                  { label: "Active This Month (30d)", value: overview.engagement.mau.toLocaleString(), sub: `Daily return rate ${overview.engagement.stickinessPct}%`, color: SIGNAL.violet },
+                  { label: "Inactive 30d+", value: overview.engagement.inactive30dCount.toLocaleString(), sub: "Candidate for re-engagement", color: SIGNAL.crimson },
                 ].map((m) => (
                   <div key={m.label} className={`${ADMIN_PANEL} space-y-1.5`}>
                     <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/50 flex items-center gap-1.5">
@@ -821,45 +614,62 @@ function AnalyticsIntelligencePage() {
 
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
                 <div className={`${ADMIN_PANEL} space-y-4`}>
-                  <h3 className="font-display font-medium text-lg text-white">Growth Hub Tool Adoption</h3>
-                  {overview.engagement.growthToolUsage.length === 0 ? (
-                    <p className="text-xs text-white/45">No Growth Hub activity logged yet.</p>
-                  ) : (
-                    <div className="space-y-3">
-                      {overview.engagement.growthToolUsage.map((t) => (
-                        <ProgressRow
-                          key={t.tool}
-                          label={t.tool.replace(/[-_]/g, " ").toUpperCase()}
-                          value={t.users}
-                          max={maxToolUsers}
-                          sublabel={`${t.users} student(s)`}
-                          color="#8E74D1"
-                        />
-                      ))}
-                    </div>
-                  )}
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                    <h3 className="font-display font-medium text-lg text-white">Active User Windows</h3>
+                    <span className="font-mono text-[9.5px] uppercase text-white/45">Retention Pulse</span>
+                  </div>
+                  <RankedBarChart
+                    valueLabel="Students"
+                    height={210}
+                    data={[
+                      { label: "Active 24h", value: overview.engagement.dau, color: SIGNAL.lime },
+                      { label: "Active 7d", value: overview.engagement.wau, color: SIGNAL.teal },
+                      { label: "Active 30d", value: overview.engagement.mau, color: SIGNAL.violet },
+                      { label: "Inactive 30d+", value: overview.engagement.inactive30dCount, color: SIGNAL.crimson },
+                    ]}
+                  />
                 </div>
 
-                <div className={`${ADMIN_PANEL} grid grid-cols-2 gap-3 content-start`}>
-                  <div className="col-span-2">
-                    <h3 className="font-display font-medium text-lg text-white">Portal Activity</h3>
+                <div className={`${ADMIN_PANEL} space-y-4`}>
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                    <h3 className="font-display font-medium text-lg text-white">Growth Hub Tool Adoption</h3>
+                    <span className="font-mono text-[9.5px] uppercase text-white/45">Ranked</span>
                   </div>
-                  {[
-                    { label: "Vault Resources", val: overview.engagement.resourcesTotal, sub: `${overview.engagement.resourcesPending} pending review` },
-                    { label: "Resource Views", val: overview.engagement.resourcesViewsTotal.toLocaleString(), sub: `+${overview.engagement.resourcesUploadedInRange} uploaded (${rangeDays}d)` },
-                    { label: "Announcements", val: overview.engagement.announcementsTotal, sub: `${overview.engagement.announcementsAvgReadRate}% avg read rate` },
-                    { label: "Study Groups", val: overview.engagement.studyGroupsTotal, sub: `${overview.engagement.studyGroupsMembersUnique} unique members` },
-                    { label: `DMs (${rangeDays}d)`, val: overview.engagement.directMessagesInRange.toLocaleString(), sub: "Portal conversations" },
-                    { label: "IESA AI Users", val: overview.engagement.aiActiveUsersInRange, sub: `Active in ${rangeDays}d` },
-                    { label: "Published Press", val: overview.engagement.pressPublished, sub: `${overview.engagement.pressTotalViews.toLocaleString()} article views` },
-                  ].map((s) => (
-                    <div key={s.label} className="bg-[#0B0B0E] border border-white/10 p-3.5">
-                      <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/45">{s.label}</p>
-                      <p className="font-display font-medium text-2xl text-white mt-1 tabular-nums">{s.val}</p>
-                      <p className="font-mono text-[9.5px] text-white/40 mt-0.5">{s.sub}</p>
-                    </div>
-                  ))}
+                  <RankedBarChart
+                    color={SIGNAL.violet}
+                    valueLabel="Students"
+                    data={overview.engagement.growthToolUsage.map((t) => ({
+                      label: t.tool.replace(/[-_]/g, " ").toUpperCase(),
+                      value: t.users,
+                    }))}
+                  />
                 </div>
+              </div>
+
+              <div className={`${ADMIN_PANEL} grid grid-cols-2 lg:grid-cols-4 gap-3`}>
+                <div className="col-span-2 lg:col-span-4 border-b border-dashed border-white/15 pb-3 flex items-center justify-between">
+                  <h3 className="font-display font-medium text-lg text-white">Portal Activity</h3>
+                </div>
+                <MiniGauge
+                  label="Notice Read Rate"
+                  value={overview.engagement.announcementsAvgReadRate}
+                  sublabel={`${overview.engagement.announcementsTotal} announcements`}
+                  color={SIGNAL.teal}
+                />
+                {[
+                  { label: "Vault Resources", val: overview.engagement.resourcesTotal, sub: `${overview.engagement.resourcesPending} pending review` },
+                  { label: "Resource Views", val: overview.engagement.resourcesViewsTotal.toLocaleString(), sub: `+${overview.engagement.resourcesUploadedInRange} uploaded (${rangeDays}d)` },
+                  { label: "Study Groups", val: overview.engagement.studyGroupsTotal, sub: `${overview.engagement.studyGroupsMembersUnique} unique members` },
+                  { label: `DMs (${rangeDays}d)`, val: overview.engagement.directMessagesInRange.toLocaleString(), sub: "Portal conversations" },
+                  { label: "IESA AI Users", val: overview.engagement.aiActiveUsersInRange, sub: `Active in ${rangeDays}d` },
+                  { label: "Published Press", val: overview.engagement.pressPublished, sub: `${overview.engagement.pressTotalViews.toLocaleString()} article views` },
+                ].map((s) => (
+                  <div key={s.label} className="bg-[#0B0B0E] border border-white/10 p-3.5">
+                    <p className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/45">{s.label}</p>
+                    <p className="font-display font-medium text-2xl text-white mt-1 tabular-nums">{s.val}</p>
+                    <p className="font-mono text-[9.5px] text-white/40 mt-0.5">{s.sub}</p>
+                  </div>
+                ))}
               </div>
             </div>
           )}
@@ -868,7 +678,7 @@ function AnalyticsIntelligencePage() {
           {tab === "programs" && (
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className={`${ADMIN_PANEL} space-y-4`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
                   <h3 className="font-display font-medium text-lg text-white">IEPOD Progression</h3>
                   <Link href="/dashboard/iepod/manage" className="font-mono text-[10px] uppercase text-[#3EA898] hover:text-white inline-flex items-center gap-1">
                     Manage <ArrowUpRight className="h-3 w-3" />
@@ -888,66 +698,52 @@ function AnalyticsIntelligencePage() {
                     <p className="font-display text-xl text-[#84CC3D] tabular-nums">{overview.programs.iepodQuizAvgPct}%</p>
                   </div>
                 </div>
-                <div className="space-y-2.5">
-                  {overview.programs.iepodByPhase.map((p) => (
-                    <ProgressRow key={p.phase} label={p.phase.replace(/[-_]/g, " ").toUpperCase()} value={p.count} max={maxIepodPhase} color="#3EA898" />
-                  ))}
-                </div>
+                <RankedBarChart
+                  color={SIGNAL.teal}
+                  valueLabel="Participants"
+                  height={190}
+                  data={overview.programs.iepodByPhase.map((p) => ({
+                    label: p.phase.replace(/[-_]/g, " ").toUpperCase(),
+                    value: p.count,
+                  }))}
+                />
               </div>
 
               <div className={`${ADMIN_PANEL} space-y-4`}>
-                <div className="flex items-center justify-between">
-                  <h3 className="font-display font-medium text-lg text-white">Events &amp; Attendance</h3>
+                <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
+                  <h3 className="font-display font-medium text-lg text-white">Events &amp; TIMP</h3>
                   <Link href="/admin/events" className="font-mono text-[10px] uppercase text-[#84CC3D] hover:text-white inline-flex items-center gap-1">
                     Manage <ArrowUpRight className="h-3 w-3" />
                   </Link>
                 </div>
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className="bg-[#0B0B0E] border border-white/10 p-3">
-                    <p className="font-mono text-[9px] uppercase text-white/45">Events</p>
-                    <p className="font-display text-xl text-white tabular-nums">{overview.programs.eventsTotal}</p>
-                  </div>
-                  <div className="bg-[#0B0B0E] border border-white/10 p-3">
-                    <p className="font-mono text-[9px] uppercase text-white/45">RSVPs</p>
-                    <p className="font-display text-xl text-white tabular-nums">{overview.programs.eventsRsvpsTotal}</p>
-                  </div>
-                  <div className="bg-[#0B0B0E] border border-white/10 p-3">
-                    <p className="font-mono text-[9px] uppercase text-white/45">Checked In</p>
-                    <p className="font-display text-xl text-[#3EA898] tabular-nums">{overview.programs.eventsCheckedInTotal}</p>
-                  </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <MiniGauge
+                    label="Event Check-in"
+                    value={overview.programs.eventsAttendanceRate}
+                    sublabel={`${overview.programs.eventsCheckedInTotal}/${overview.programs.eventsRsvpsTotal} RSVPs`}
+                    color={SIGNAL.lime}
+                  />
+                  <MiniGauge
+                    label="TIMP Avg Rating"
+                    value={(overview.programs.timpAvgRating / 5) * 100}
+                    sublabel={`${overview.programs.timpAvgRating || "—"} / 5 · ${overview.programs.timpActivePairs} pairs`}
+                    color={SIGNAL.gold}
+                  />
                 </div>
-                <ProgressRow
-                  label="RSVP → Check-in Conversion"
-                  value={overview.programs.eventsCheckedInTotal}
-                  max={Math.max(1, overview.programs.eventsRsvpsTotal)}
-                  sublabel={`${overview.programs.eventsAttendanceRate}% attendance`}
-                  color="#84CC3D"
+                <RankedBarChart
+                  valueLabel="Count"
+                  height={160}
+                  data={[
+                    { label: "Total Events", value: overview.programs.eventsTotal, color: SIGNAL.teal },
+                    { label: "Event RSVPs", value: overview.programs.eventsRsvpsTotal, color: SIGNAL.violet },
+                    { label: "Checked In", value: overview.programs.eventsCheckedInTotal, color: SIGNAL.lime },
+                    { label: "TIMP Mentors", value: overview.programs.timpApplications, color: SIGNAL.gold },
+                  ]}
                 />
-
-                <div className="pt-3 border-t border-dashed border-white/15 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-white/80">TIMP Mentorship</h4>
-                    <Link href="/dashboard/timp/manage" className="font-mono text-[10px] uppercase text-[#8E74D1] hover:text-white">Open →</Link>
-                  </div>
-                  <div className="grid grid-cols-3 gap-2.5 text-center">
-                    <div className="bg-[#0B0B0E] border border-white/10 p-2.5">
-                      <p className="font-display text-lg text-white tabular-nums">{overview.programs.timpApplications}</p>
-                      <p className="font-mono text-[9px] uppercase text-white/45">Mentors</p>
-                    </div>
-                    <div className="bg-[#0B0B0E] border border-white/10 p-2.5">
-                      <p className="font-display text-lg text-white tabular-nums">{overview.programs.timpActivePairs}</p>
-                      <p className="font-mono text-[9px] uppercase text-white/45">Active Pairs</p>
-                    </div>
-                    <div className="bg-[#0B0B0E] border border-white/10 p-2.5">
-                      <p className="font-display text-lg text-[#E0B434] tabular-nums">{overview.programs.timpAvgRating || "—"}</p>
-                      <p className="font-mono text-[9px] uppercase text-white/45">Avg Rating</p>
-                    </div>
-                  </div>
-                </div>
               </div>
 
               <div className={`${ADMIN_PANEL} space-y-4`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
                   <h3 className="font-display font-medium text-lg text-white">Alumni Network &amp; Giving</h3>
                   <Link href="/admin/alumni" className="font-mono text-[10px] uppercase text-[#E0B434] hover:text-white inline-flex items-center gap-1">
                     Alumni Desk <ArrowUpRight className="h-3 w-3" />
@@ -964,39 +760,40 @@ function AnalyticsIntelligencePage() {
                     <p className="font-display text-2xl text-[#84CC3D] tabular-nums">{fmtNaira(overview.programs.alumniDonationsVerifiedTotal)}</p>
                     <p className="font-mono text-[9.5px] text-white/45">{overview.programs.alumniDonationsCount} gift(s)</p>
                   </div>
-                  <div className="bg-[#0B0B0E] border border-white/10 p-3.5">
-                    <p className="font-mono text-[9.5px] uppercase text-white/45">Open Opportunities</p>
-                    <p className="font-display text-2xl text-white tabular-nums">{overview.programs.alumniOpportunitiesOpen}</p>
-                  </div>
-                  <div className="bg-[#0B0B0E] border border-white/10 p-3.5">
-                    <p className="font-mono text-[9.5px] uppercase text-white/45">Mentorship Acceptance</p>
-                    <p className="font-display text-2xl text-[#3EA898] tabular-nums">{overview.programs.alumniMentorshipAcceptedRate}%</p>
-                    <p className="font-mono text-[9.5px] text-white/45">{overview.programs.alumniMentorshipTotal} total requests</p>
+                  <div className="col-span-2">
+                    <MiniGauge
+                      label="Mentorship Acceptance"
+                      value={overview.programs.alumniMentorshipAcceptedRate}
+                      sublabel={`${overview.programs.alumniMentorshipTotal} total requests · ${overview.programs.alumniOpportunitiesOpen} open roles`}
+                      color={SIGNAL.teal}
+                    />
                   </div>
                 </div>
               </div>
 
               <div className={`${ADMIN_PANEL} space-y-4`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-3">
                   <h3 className="font-display font-medium text-lg text-white">Teams, Support &amp; Safety</h3>
                   <Link href="/admin/moderation" className="font-mono text-[10px] uppercase text-[#F02B42] hover:text-white inline-flex items-center gap-1">
                     Moderation <ArrowUpRight className="h-3 w-3" />
                   </Link>
                 </div>
-                <div className="space-y-3">
-                  <ProgressRow
-                    label="Team Tasks Completed"
-                    value={overview.programs.teamTasksCompleted}
-                    max={Math.max(1, overview.programs.teamTasksTotal)}
-                    sublabel={`${overview.programs.teamTasksCompleted}/${overview.programs.teamTasksTotal}`}
-                    color="#8E74D1"
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <MiniGauge
+                    label="Team Tasks Done"
+                    value={
+                      overview.programs.teamTasksTotal > 0
+                        ? (overview.programs.teamTasksCompleted / overview.programs.teamTasksTotal) * 100
+                        : 0
+                    }
+                    sublabel={`${overview.programs.teamTasksCompleted}/${overview.programs.teamTasksTotal} tasks`}
+                    color={SIGNAL.violet}
                   />
-                  <ProgressRow
-                    label="Contact Inbox Reply Rate"
-                    value={Math.round(overview.programs.contactReplyRate)}
-                    max={100}
-                    sublabel={`${overview.programs.contactReplyRate}% (${overview.programs.contactUnread} unread)`}
-                    color="#3EA898"
+                  <MiniGauge
+                    label="Inbox Reply Rate"
+                    value={overview.programs.contactReplyRate}
+                    sublabel={`${overview.programs.contactUnread} unread`}
+                    color={SIGNAL.teal}
                   />
                 </div>
                 <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-dashed border-white/15">
@@ -1020,33 +817,44 @@ function AnalyticsIntelligencePage() {
           {/* TAB 5: EARLY WARNING */}
           {tab === "risk" && (
             <div className="space-y-4">
-              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-                {[
-                  { label: "High Risk", value: overview.riskSummary.highRisk, color: "#F02B42", filter: "High" },
-                  { label: "Medium Risk", value: overview.riskSummary.mediumRisk, color: "#E0B434", filter: "Medium" },
-                  { label: "Unpaid Mandatory", value: overview.riskSummary.unpaidDuesCount, color: "#8E74D1", filter: "" },
-                  { label: "Inactive 14d+", value: overview.riskSummary.inactive14dCount, color: "#3EA898", filter: "" },
-                ].map((card) => (
-                  <button
-                    key={card.label}
-                    type="button"
-                    onClick={() => {
-                      if (card.filter) {
-                        setRiskLevelFilter(riskLevelFilter === card.filter ? "" : card.filter);
-                        setPage(1);
-                      }
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className={`${ADMIN_PANEL} space-y-3`}>
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-2.5">
+                    <h3 className="font-display font-medium text-lg text-white">Risk Distribution</h3>
+                    <span className="font-mono text-[9.5px] uppercase text-white/45">Click slice to filter</span>
+                  </div>
+                  <InteractiveDonut
+                    centerLabel="Flagged"
+                    centerValue={String(overview.riskSummary.totalFlagged)}
+                    height={190}
+                    data={[
+                      { name: "High Risk", key: "High", value: overview.riskSummary.highRisk, color: SIGNAL.crimson },
+                      { name: "Medium Risk", key: "Medium", value: overview.riskSummary.mediumRisk, color: SIGNAL.gold },
+                      { name: "Low Risk", key: "Low", value: overview.riskSummary.lowRisk, color: SIGNAL.teal },
+                    ]}
+                    onSliceClick={(item) => {
+                      const k = item.key || "";
+                      setRiskLevelFilter((prev) => (prev === k ? "" : k));
+                      setPage(1);
                     }}
-                    className={`${ADMIN_PANEL} text-left space-y-1 transition-colors hover:bg-[#191920] ${
-                      card.filter && riskLevelFilter === card.filter ? "border-white" : ""
-                    } cursor-pointer`}
-                  >
-                    <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/50 flex items-center gap-1.5">
-                      <span className="h-1.5 w-1.5" style={{ backgroundColor: card.color }} />
-                      {card.label}
-                    </p>
-                    <p className="font-display font-medium text-2xl text-white tabular-nums">{card.value}</p>
-                  </button>
-                ))}
+                  />
+                </div>
+
+                <div className={`${ADMIN_PANEL} space-y-3`}>
+                  <div className="flex items-center justify-between border-b border-dashed border-white/15 pb-2.5">
+                    <h3 className="font-display font-medium text-lg text-white">Primary Risk Drivers</h3>
+                    <span className="font-mono text-[9.5px] uppercase text-white/45">Students impacted</span>
+                  </div>
+                  <RankedBarChart
+                    valueLabel="Students"
+                    height={190}
+                    data={[
+                      { label: "Unpaid Mandatory", value: overview.riskSummary.unpaidDuesCount, color: SIGNAL.violet },
+                      { label: "Inactive 14d+", value: overview.riskSummary.inactive14dCount, color: SIGNAL.crimson },
+                      { label: "No Study Group", value: overview.riskSummary.noStudyGroupCount, color: SIGNAL.gold },
+                    ]}
+                  />
+                </div>
               </div>
 
               <div className={`${ADMIN_PANEL} flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between`}>
