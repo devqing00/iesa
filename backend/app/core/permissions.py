@@ -624,16 +624,6 @@ DEFAULT_PERMISSIONS = {
     "press_member": [
         "press:access", "press:create", "press:edit",
     ],
-    "ics_head": [
-        "announcement:create", "announcement:view",
-        "event:view",
-        "team_head:view_members", "team_head:manage_noticeboard",
-        "team_head:manage_tasks", "team_head:announce",
-    ],
-    "ics_member": [
-        "announcement:view",
-        "event:view",
-    ],
 
     # ── Alumni & Relations ───────────────────────────────────────────
     "alumni": [

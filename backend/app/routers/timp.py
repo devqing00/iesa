@@ -518,7 +518,7 @@ async def update_my_application(
     })
     if not doc:
         raise HTTPException(status_code=404, detail="No mentor application found")
-    if doc.get("status") != ApplicationStatus.pending.value:
+    if doc.get("status") != MentorApplicationStatus.pending.value:
         raise HTTPException(status_code=400, detail="Only pending applications can be edited")
 
     updates = {
@@ -551,7 +551,7 @@ async def withdraw_my_application(
     })
     if not doc:
         raise HTTPException(status_code=404, detail="No mentor application found")
-    if doc.get("status") != ApplicationStatus.pending.value:
+    if doc.get("status") != MentorApplicationStatus.pending.value:
         raise HTTPException(status_code=400, detail="Only pending applications can be withdrawn")
 
     await db.timpApplications.delete_one({"_id": doc["_id"]})

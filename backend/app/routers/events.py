@@ -718,6 +718,7 @@ async def check_in_event(
 @router.post("/{event_id}/pay")
 async def pay_for_event(
     event_id: str,
+    request: Request,
     user: dict = Depends(require_ipe_student)
 ):
     """

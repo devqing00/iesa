@@ -1003,6 +1003,7 @@ async def session_rollover_check() -> None:
       prompting review inside /admin/sessions.
     """
     try:
+        from app.db import get_database
         db = get_database()
         now = datetime.now(timezone.utc)
         active = await db["sessions"].find_one({"isActive": True})

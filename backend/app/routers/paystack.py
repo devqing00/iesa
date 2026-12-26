@@ -22,6 +22,7 @@ from bson import ObjectId
 from slowapi import Limiter
 from slowapi.util import get_remote_address
 from ..core.security import get_current_user
+from ..core.error_handling import safe_detail
 # receipt_generator is lazy-imported where used to save ~30MB startup memory
 from ..core.email import send_payment_receipt
 
