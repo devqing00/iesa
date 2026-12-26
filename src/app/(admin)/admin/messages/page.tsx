@@ -1,17 +1,25 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, Suspense } from "react";
+import { useSearchParams, useRouter } from "next/navigation";
 import {
+  Activity,
   Archive,
   CheckCircle2,
   ExternalLink,
   HelpCircle,
+  Inbox,
   Mail,
   Save,
   Send,
   Trash2,
   X,
 } from "lucide-react";
+import {
+  AdminDomainInbox,
+  AdminEmailEventsPanel,
+  type InboxStats,
+} from "@/components/admin/AdminDomainInbox";
 import { toast } from "sonner";
 import { getApiUrl } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
@@ -85,6 +93,29 @@ const PAGE_SIZE = 20;
 function AdminMessagesPage() {
   const { getAccessToken } = useAuth();
   const { showHelp, openHelp, closeHelp } = useToolHelp("admin-messages");
+  const searchParams = useSearchParams();
+  const router = useRouter();
+  const initialTab = searchParams.get("tab");
+  const [activeTab, setActiveTab] = useState<"contact" | "inbox" | "events">(
+    initialTab === "inbox" || initialTab === "events" ? initialTab : "contact"
+  );
+  const [inboxStats, setInboxStats] = useState<InboxStats | null>(null);
+
+  useEffect(() => {
+    const t = searchParams.get("tab");
+    if (t === "inbox" || t === "events" || t === "contact") {
+      setActiveTab(t);
+    }
+  }, [searchParams]);
+
+  const switchTab = (next: "contact" | "inbox" | "events") => {
+    setActiveTab(next);
+    const params = new URLSearchParams(searchParams.toString());
+    if (next === "contact") params.delete("tab");
+    else params.set("tab", next);
+    const qs = params.toString();
+    router.replace(qs ? `/admin/messages?${qs}` : "/admin/messages", { scroll: false });
+  };
 
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [stats, setStats] = useState<Stats | null>(null);
@@ -148,13 +179,26 @@ function AdminMessagesPage() {
     }
   }, [getAccessToken]);
 
+  const fetchInboxStats = useCallback(async () => {
+    try {
+      const token = await getAccessToken();
+      const res = await fetch(getApiUrl("/api/v1/admin/inbox/stats"), {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) setInboxStats((await res.json()) as InboxStats);
+    } catch {
+      // silent
+    }
+  }, [getAccessToken]);
+
   useEffect(() => {
     void fetchMessages();
   }, [fetchMessages]);
 
   useEffect(() => {
     void fetchStats();
-  }, [fetchStats]);
+    void fetchInboxStats();
+  }, [fetchStats, fetchInboxStats]);
 
   const handleFilterChange = (nextStatus: string) => {
     setStatusFilter(nextStatus);
@@ -341,8 +385,8 @@ function AdminMessagesPage() {
 
       <AdminPageHeader
         kicker="IESAUI® · COMMUNICATIONS"
-        title="Contact Messages."
-        subtitle="Triage public inquiries, record internal notes, and send direct email replies."
+        title="Communications."
+        subtitle="Manage public contact inquiries, live @iesaui.org domain inboxes, and outbound mail delivery events."
         action={
           <button
             type="button"
@@ -355,32 +399,88 @@ function AdminMessagesPage() {
         }
         metrics={[
           {
-            label: "Total Inquiries",
-            value: String(stats?.total ?? total),
-            sublabel: "Public contact submissions",
-            accentColor: "#84CC3D",
-          },
-          {
-            label: "Unread",
+            label: "Contact Unread",
             value: String(stats?.unread ?? 0),
-            sublabel: "Awaiting first review",
+            sublabel: `${stats?.total ?? total} total form inquiries`,
             accentColor: "#F02B42",
           },
           {
+            label: "Inbox Unread",
+            value: String(inboxStats?.unread ?? 0),
+            sublabel: `${inboxStats?.total ?? 0} received @iesaui.org`,
+            accentColor: "#84CC3D",
+          },
+          {
             label: "Replied",
-            value: String(stats?.replied ?? 0),
-            sublabel: "Marked resolved",
+            value: String((stats?.replied ?? 0) + (inboxStats?.replied ?? 0)),
+            sublabel: "Form + domain replies",
             accentColor: "#3EA898",
           },
           {
-            label: "Archived",
-            value: String(stats?.archived ?? 0),
-            sublabel: "Stored for reference",
+            label: "Suppressed",
+            value: String(inboxStats?.suppressionsCount ?? 0),
+            sublabel: "Hard bounces & complaints",
             accentColor: "#8E74D1",
           },
         ]}
       />
 
+      {/* Primary Section Tabs */}
+      <div className="flex flex-wrap gap-2 border-b border-white/15 pb-3">
+        {[
+          {
+            key: "contact" as const,
+            label: "Contact Messages",
+            icon: Mail,
+            badge: stats?.unread ?? 0,
+            badgeColor: "bg-[#F02B42] text-white",
+          },
+          {
+            key: "inbox" as const,
+            label: "Domain Inbox",
+            icon: Inbox,
+            badge: inboxStats?.unread ?? 0,
+            badgeColor: "bg-[#84CC3D] text-[#070707]",
+          },
+          {
+            key: "events" as const,
+            label: "Mail Events",
+            icon: Activity,
+            badge: inboxStats?.suppressionsCount ?? 0,
+            badgeColor: "bg-white/15 text-white",
+          },
+        ].map((tab) => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.key;
+          return (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => switchTab(tab.key)}
+              className={`inline-flex items-center gap-2 px-4 py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] border transition-colors cursor-pointer ${
+                active
+                  ? "bg-white text-[#070707] border-white"
+                  : "bg-[#121215] text-white/65 border-white/15 hover:text-white hover:border-white/35"
+              }`}
+            >
+              <Icon className="h-3.5 w-3.5" />
+              <span>{tab.label}</span>
+              {tab.badge > 0 && (
+                <span className={`px-1.5 py-0.5 text-[9px] tabular-nums ${tab.badgeColor}`}>
+                  {tab.badge}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+
+      {activeTab === "inbox" ? (
+        <AdminDomainInbox stats={inboxStats} onStatsRefresh={() => void fetchInboxStats()} />
+      ) : activeTab === "events" ? (
+        <AdminEmailEventsPanel />
+      ) : (
+        <>
       {/* Unified Status Filter Bar */}
       <div className="flex flex-wrap gap-1.5 border border-white/15 bg-[#121215] p-1.5">
         {filterItems.map((item) => {
@@ -642,6 +742,8 @@ function AdminMessagesPage() {
           )}
         </div>
       </div>
+        </>
+      )}
 
       {/* Real Email Reply Modal */}
       <AdminModal
@@ -745,6 +847,14 @@ function AdminMessagesPage() {
   );
 }
 
-export default withAuth(AdminMessagesPage, {
+function AdminMessagesPageWithSuspense() {
+  return (
+    <Suspense fallback={null}>
+      <AdminMessagesPage />
+    </Suspense>
+  );
+}
+
+export default withAuth(AdminMessagesPageWithSuspense, {
   anyPermission: ["contact:view", "contact:manage", "messages:manage"],
 });

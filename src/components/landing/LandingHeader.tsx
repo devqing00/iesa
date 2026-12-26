@@ -149,10 +149,10 @@ export function LandingHeader() {
     <>
       {/* Top 44px architectural bar */}
       <header
-        className={`fixed top-0 left-0 right-0 z-40 h-11 backdrop-blur-md border-b transition-colors duration-300 ${
+        className={`fixed top-0 left-0 right-0 z-40 h-11 lg:backdrop-blur-md border-b transition-colors duration-300 ${
           scrolled
-            ? "bg-white/[0.97] border-black/[0.14]"
-            : "bg-white/90 border-black/[0.08]"
+            ? "bg-white/[0.98] border-black/[0.14]"
+            : "bg-white/[0.95] lg:bg-white/90 border-black/[0.08]"
         }`}
       >
         <div className="mx-auto flex h-full max-w-[1440px] items-center justify-between px-4 sm:px-10 pr-14 sm:pr-16">
@@ -278,18 +278,18 @@ export function LandingHeader() {
         aria-hidden={!menuOpen}
         aria-label="Site navigation"
         onClick={() => setMenuOpen(false)}
-        className={`fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 lg:p-8 transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`fixed inset-0 z-[45] flex items-center justify-center p-3 sm:p-6 lg:p-8 transition-opacity duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
           menuOpen
-            ? "pointer-events-auto opacity-100 bg-black/55 backdrop-blur-xl"
-            : "pointer-events-none opacity-0 bg-black/0 backdrop-blur-none"
+            ? "pointer-events-auto opacity-100 bg-black/82 lg:bg-black/55 lg:backdrop-blur-xl"
+            : "pointer-events-none opacity-0 bg-black/0"
         }`}
       >
         <div
           onClick={(e) => e.stopPropagation()}
-          className={`relative w-full max-w-[1140px] max-h-[92svh] overflow-y-auto bg-[#090909] text-white border border-white/[0.12] shadow-[0_32px_100px_rgba(0,0,0,0.75)] transition-all duration-500 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+          className={`relative w-full max-w-[1140px] max-h-[92svh] overflow-y-auto bg-[#090909] text-white border border-white/[0.12] shadow-[0_32px_100px_rgba(0,0,0,0.75)] will-change-transform transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
             menuOpen
-              ? "translate-y-0 scale-100 opacity-100 blur-0"
-              : "translate-y-5 scale-[0.97] opacity-0 blur-[4px]"
+              ? "translate-y-0 scale-100 opacity-100"
+              : "translate-y-4 scale-[0.98] opacity-0"
           }`}
         >
           <FilmGrainOverlay opacity={0.55} />
@@ -315,7 +315,7 @@ export function LandingHeader() {
                   Built Around Systems
                 </span>
               </div>
-              <span className="nd-label text-[10px] text-white/40">
+              <span className="hidden lg:inline-block nd-label text-[10px] text-white/40">
                 ESC TO CLOSE
               </span>
             </div>
@@ -444,7 +444,7 @@ export function LandingHeader() {
                       CHAPTER DESK
                     </p>
                     <p className="text-sm font-medium text-white">
-                      hello@iesa.ui.edu.ng
+                      info@iesaui.org
                     </p>
                     <p className="text-[11px] text-white/45 mt-1 leading-relaxed">
                       Dept. of IPE, Faculty of Technology, UI Ibadan

@@ -441,6 +441,65 @@ class EmailService:
                     headers[clean_k] = str(v).replace("\r", " ").replace("\n", " ")[:180]
         return headers
 
+    async def send_email_detailed(
+        self,
+        to: str,
+        subject: str,
+        html_content: str,
+        text_content: Optional[str] = None,
+        attachments: Optional[List[Dict[str, Any]]] = None,
+        metadata: Optional[Dict[str, str]] = None,
+        template_key: Optional[str] = None,
+        from_email: Optional[str] = None,
+        from_name: Optional[str] = None,
+        reply_to: Optional[str] = None,
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Send an email and return (success, provider_message_id).
+        Supports per-message From / Reply-To overrides (used by Admin Domain Inbox replies).
+        """
+        extra_headers = self._build_metadata_headers(template_key=template_key, metadata=metadata)
+        try:
+            if self.provider == EmailProvider.SENDGRID:
+                success = await self._send_sendgrid(
+                    to, subject, html_content, text_content, attachments, extra_headers,
+                    from_email=from_email, from_name=from_name, reply_to=reply_to,
+                )
+                if not success and self.smtp_fallback_enabled:
+                    logger.warning("⚠️ SendGrid failed — retrying with SMTP fallback")
+                    ok = await self._send_smtp(
+                        to, subject, html_content, text_content, attachments, extra_headers,
+                        from_email=from_email, from_name=from_name, reply_to=reply_to,
+                    )
+                    return ok, None
+                return success, None
+            elif self.provider == EmailProvider.RESEND:
+                success, msg_id = await self._send_resend(
+                    to, subject, html_content, text_content, attachments, extra_headers,
+                    from_email=from_email, from_name=from_name, reply_to=reply_to,
+                )
+                if not success and self.smtp_fallback_enabled:
+                    logger.warning("⚠️ Resend failed — retrying with SMTP fallback")
+                    ok = await self._send_smtp(
+                        to, subject, html_content, text_content, attachments, extra_headers,
+                        from_email=from_email, from_name=from_name, reply_to=reply_to,
+                    )
+                    return ok, None
+                return success, msg_id
+            elif self.provider == EmailProvider.SMTP:
+                ok = await self._send_smtp(
+                    to, subject, html_content, text_content, attachments, extra_headers,
+                    from_email=from_email, from_name=from_name, reply_to=reply_to,
+                )
+                return ok, None
+            elif self.provider == EmailProvider.CONSOLE:
+                ok = await self._send_console(to, subject, html_content)
+                return ok, f"console-{datetime.now(timezone.utc).timestamp()}" if ok else None
+            return False, None
+        except Exception as e:
+            logger.error(f"Failed to send email to {to}: {str(e)}")
+            return False, None
+
     async def send_email(
         self,
         to: str,
@@ -450,52 +509,42 @@ class EmailService:
         attachments: Optional[List[Dict[str, Any]]] = None,
         metadata: Optional[Dict[str, str]] = None,
         template_key: Optional[str] = None,
+        from_email: Optional[str] = None,
+        from_name: Optional[str] = None,
+        reply_to: Optional[str] = None,
     ) -> bool:
         """
         Send an email using the configured provider.
-        
-        Args:
-            to: Recipient email address
-            subject: Email subject
-            html_content: HTML email body
-            text_content: Plain text fallback
-            attachments: List of attachments (for receipts, etc.)
-            metadata: Optional extra X-* metadata headers
-            template_key: Optional template name stamped in X-IESAUI-Template
-            
-        Returns:
-            True if sent successfully, False otherwise
+        Returns True if sent successfully, False otherwise.
         """
-        extra_headers = self._build_metadata_headers(template_key=template_key, metadata=metadata)
-        try:
-            if self.provider == EmailProvider.SENDGRID:
-                success = await self._send_sendgrid(to, subject, html_content, text_content, attachments, extra_headers)
-                if not success and self.smtp_fallback_enabled:
-                    logger.warning("⚠️ SendGrid failed — retrying with SMTP fallback")
-                    return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
-                return success
-            elif self.provider == EmailProvider.RESEND:
-                # Resend is primary, supports attachments.
-                success = await self._send_resend(to, subject, html_content, text_content, attachments, extra_headers)
-
-                if not success and self.smtp_fallback_enabled:
-                    logger.warning("⚠️ Resend failed — retrying with SMTP fallback")
-                    return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
-
-                return success
-            elif self.provider == EmailProvider.SMTP:
-                return await self._send_smtp(to, subject, html_content, text_content, attachments, extra_headers)
-            elif self.provider == EmailProvider.CONSOLE:
-                return await self._send_console(to, subject, html_content)
-            return False
-            
-        except Exception as e:
-            logger.error(f"Failed to send email to {to}: {str(e)}")
-            return False
+        success, _ = await self.send_email_detailed(
+            to=to,
+            subject=subject,
+            html_content=html_content,
+            text_content=text_content,
+            attachments=attachments,
+            metadata=metadata,
+            template_key=template_key,
+            from_email=from_email,
+            from_name=from_name,
+            reply_to=reply_to,
+        )
+        return success
     
-    async def _send_sendgrid(self, to, subject, html_content, text_content, attachments, extra_headers=None):
+    async def _send_sendgrid(
+        self,
+        to,
+        subject,
+        html_content,
+        text_content,
+        attachments,
+        extra_headers=None,
+        from_email=None,
+        from_name=None,
+        reply_to=None,
+    ):
         """Send email via SendGrid"""
-        from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition, Header
+        from sendgrid.helpers.mail import Mail, Attachment, FileContent, FileName, FileType, Disposition, Header, Email
         import base64
 
         allowed, quota = await self._reserve_send_slot("sendgrid")
@@ -506,12 +555,14 @@ class EmailService:
             return False
         
         message = Mail(
-            from_email=(self.from_email, self.from_name),
+            from_email=(from_email or self.from_email, from_name or self.from_name),
             to_emails=to,
             subject=subject,
             html_content=html_content,
             plain_text_content=text_content
         )
+        if reply_to:
+            message.reply_to = Email(reply_to)
         if extra_headers:
             for hk, hv in extra_headers.items():
                 message.add_header(Header(hk, hv))
@@ -539,21 +590,36 @@ class EmailService:
         
         return success
     
-    async def _send_resend(self, to, subject, html_content, text_content, attachments=None, extra_headers=None):
+    async def _send_resend(
+        self,
+        to,
+        subject,
+        html_content,
+        text_content,
+        attachments=None,
+        extra_headers=None,
+        from_email=None,
+        from_name=None,
+        reply_to=None,
+    ) -> tuple[bool, Optional[str]]:
         """Send email via Resend"""
         allowed, quota = await self._reserve_send_slot("resend")
         if not allowed:
             logger.warning(
                 f"🚫 Resend daily email soft limit reached ({quota.get('sent')}/{quota.get('softStopAt')}) — email send skipped"
             )
-            return False
+            return False, None
 
-        params = {
-            "from": f"{self.from_name} <{self.from_email}>",
+        sender_email = from_email or self.from_email
+        sender_name = from_name or self.from_name
+        params: dict[str, Any] = {
+            "from": f"{sender_name} <{sender_email}>",
             "to": [to],
             "subject": subject,
             "html": html_content,
         }
+        if reply_to:
+            params["reply_to"] = reply_to
         if extra_headers:
             params["headers"] = dict(extra_headers)
         
@@ -569,18 +635,30 @@ class EmailService:
             ]
         
         response = self.client.Emails.send(params)
-        success = response.get("id") is not None
+        msg_id = response.get("id") if isinstance(response, dict) else None
+        success = msg_id is not None
         
         if success:
-            logger.info(f"✅ Email sent to {to} via Resend")
+            logger.info(f"✅ Email sent to {to} via Resend (id={msg_id})")
         else:
             logger.error(f"❌ Resend error: {response}")
 
         await self._record_send_result("resend", success)
         
-        return success
+        return success, str(msg_id) if msg_id else None
     
-    async def _send_smtp(self, to, subject, html_content, text_content, attachments=None, extra_headers=None):
+    async def _send_smtp(
+        self,
+        to,
+        subject,
+        html_content,
+        text_content,
+        attachments=None,
+        extra_headers=None,
+        from_email=None,
+        from_name=None,
+        reply_to=None,
+    ):
         """Send email via SMTP (Gmail or other providers).
 
         smtplib is synchronous, so we build the message on the current thread
@@ -605,8 +683,10 @@ class EmailService:
         # Build the MIME message (CPU-only, non-blocking)
         msg = MIMEMultipart("mixed")
         msg["Subject"] = subject
-        msg["From"] = f"{self.from_name} <{self.smtp_user}>"
+        msg["From"] = f"{from_name or self.from_name} <{self.smtp_user or from_email or self.from_email}>"
         msg["To"] = to
+        if reply_to:
+            msg["Reply-To"] = reply_to
         if extra_headers:
             for hk, hv in extra_headers.items():
                 msg[hk] = hv

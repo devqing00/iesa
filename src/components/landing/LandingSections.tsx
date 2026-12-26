@@ -167,10 +167,6 @@ export function InitiativesShowcase() {
                   </span>
                 ))}
               </div>
-              <div className="mt-5 grid grid-cols-2 nd-label text-white/50">
-                <span>© 2018–26</span>
-                <span className="text-right">UI · IPE CHAPTER</span>
-              </div>
             </div>
           </div>
         </div>
@@ -589,10 +585,6 @@ export function HighlightsBento() {
               afterColor="#FFFFFF"
               className="nd-font-sans font-semibold tracking-[-0.075em] text-[clamp(2.9rem,10.5vw,8.2rem)] leading-[0.78] text-white"
             />
-            <div className="mt-4 flex items-center justify-between nd-label text-white/50">
-              <span>© 2018–26</span>
-              <span>HIGHLIGHTS REEL · UI IPE</span>
-            </div>
           </div>
         </div>
       </div>
@@ -1538,11 +1530,6 @@ export function FeaturesBento() {
                   "linear-gradient(155deg, #F02B42 0%, #ef223b 62%, #d1172f 100%)",
               }}
             >
-              <div className="flex items-center justify-between nd-label text-white/90">
-                <span>[ UI · IPE CHAPTER ]</span>
-                <span>EST. 2018</span>
-              </div>
-
               <div className="pt-8">
                 <div className="nd-font-sans font-semibold text-7xl sm:text-8xl xl:text-[116px] tracking-[-0.07em] leading-none text-white/90">
                   <OdometerNumber value="8+" />
@@ -2248,8 +2235,7 @@ export function TeamAndBelief({ showBelief = true }: { showBelief?: boolean }) {
           </div>
           )}
 
-          <div className="mt-6 flex items-center justify-between">
-            <span className="nd-label text-black/45">EST. 2018</span>
+          <div className="mt-6 flex items-center justify-end">
             <Link
               href="/team"
               className="nd-roll-trigger nd-label text-black hover:text-[#F02B42] transition-colors"

@@ -3,7 +3,9 @@
 import React, { useState } from "react";
 import { toast } from "sonner";
 
-export const PUBLIC_CONTACT_EMAIL = "hello@iesa.ui.edu.ng";
+export const PUBLIC_CONTACT_EMAIL = "info@iesaui.org";
+export const PUBLIC_SUPPORT_EMAIL = "support@iesaui.org";
+export const PUBLIC_NOREPLY_EMAIL = "noreply@iesaui.org";
 export const PUBLIC_CONTACT_PHONE = "+234 810 866 5787";
 export const PUBLIC_CONTACT_PHONE_HREF = "tel:+2348108665787";
 

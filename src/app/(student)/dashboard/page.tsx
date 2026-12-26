@@ -484,6 +484,7 @@ export default function StudentDashboardPage() {
 
             <TextReveal
               as="h1"
+              align="center"
               trigger="onAppear"
               duration={140}
               pause={0}

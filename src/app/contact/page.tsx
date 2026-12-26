@@ -24,6 +24,8 @@ import { Alumni3DIcon } from "@/components/alumni/AlumniPrimitives";
 import { QuickFaqSection } from "@/components/landing/SharedSections";
 import {
   CopyEmailLink,
+  PUBLIC_CONTACT_EMAIL,
+  PUBLIC_SUPPORT_EMAIL,
   PUBLIC_CONTACT_PHONE,
   PUBLIC_CONTACT_PHONE_HREF,
 } from "@/components/landing/CopyEmailLink";
@@ -397,8 +399,19 @@ export default function ContactPage() {
               <div className="lg:pr-10 flex flex-col justify-between gap-10">
                 <div>
                   <p className="nd-label text-black/45 mb-5">CONTACTS</p>
-                  <div className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-black leading-tight">
-                    <CopyEmailLink />
+                  <div className="space-y-3">
+                    <div>
+                      <p className="nd-label text-[9.5px] text-black/40 mb-1">GENERAL &amp; PARTNERSHIPS</p>
+                      <div className="text-xl sm:text-2xl font-semibold tracking-[-0.03em] text-black leading-tight">
+                        <CopyEmailLink email={PUBLIC_CONTACT_EMAIL} />
+                      </div>
+                    </div>
+                    <div>
+                      <p className="nd-label text-[9.5px] text-black/40 mb-1">PORTAL &amp; TECHNICAL HELP</p>
+                      <div className="text-base sm:text-lg font-medium tracking-[-0.02em] text-black/80 leading-tight">
+                        <CopyEmailLink email={PUBLIC_SUPPORT_EMAIL} />
+                      </div>
+                    </div>
                   </div>
                   <a
                     href={PUBLIC_CONTACT_PHONE_HREF}

@@ -166,7 +166,6 @@ export default function PublicAlumniNetworkPage() {
         <div className="relative z-10 mx-auto w-full max-w-[1440px] px-5 sm:px-10 pb-14">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-4 mb-10">
             <ChevronEyebrow tag="ALUMNI NETWORK" sub="PUBLIC" dark />
-            <span className="nd-label text-[10px] text-white/40">UI IBADAN · EST. 2018</span>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 items-end">

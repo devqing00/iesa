@@ -16,7 +16,7 @@ from app.core.rate_limiting import setup_rate_limiting
 from app.core.error_handling import setup_exception_handlers, setup_logging
 from app.core.monitoring import init_sentry
 from app.core.scheduler import start_scheduler, stop_scheduler, get_scheduler_health
-from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, bachs, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth, placements
+from app.routers import sessions, users, payments, events, announcements, enrollments, roles, students, iesa_ai, resources, timetable, paystack, bachs, audit_logs, auth, study_groups, press, team_applications, teams, academic_calendar, timp, bank_transfers, settings, contact_messages, iepod, admin_stats, student_dashboard, sse, notifications, search, messages, class_rep, team_head, push_notifications, drive, alumni, analytics, campaigns, treasury, growth, placements, resend_inbox
 from app.db import connect_to_mongo, close_mongo_connection, get_database
 
 # Setup logging first
@@ -189,6 +189,22 @@ async def lifespan(app: FastAPI):
     await db["drive_cache"].create_index(
         "expiresAt", expireAfterSeconds=0, background=True
     )
+
+    # Resend inbound emails, webhook dedup, event stream & suppressions
+    await db["inbound_emails"].create_index("emailId", unique=True, sparse=True, background=True)
+    await db["inbound_emails"].create_index([("receivedAt", -1)], background=True)
+    await db["inbound_emails"].create_index([("status", 1), ("receivedAt", -1)], background=True)
+    await db["inbound_emails"].create_index([("to", 1), ("receivedAt", -1)], background=True)
+    await db["inbound_emails"].create_index([("threadId", 1)], background=True)
+    await db["resend_webhook_events"].create_index("svixId", unique=True, sparse=True, background=True)
+    await db["resend_webhook_events"].create_index(
+        "createdAt", expireAfterSeconds=90 * 86400, background=True
+    )
+    await db["email_events"].create_index(
+        "createdAt", expireAfterSeconds=180 * 86400, background=True
+    )
+    await db["email_events"].create_index([("type", 1), ("createdAt", -1)], background=True)
+    await db["email_suppressions"].create_index("email", unique=True, background=True)
     await db["drive_cache"].create_index("folderId", background=True)
     await db["drive_cache"].create_index("coverFolderId", background=True)
 
@@ -918,6 +934,8 @@ app.include_router(push_notifications.router)        # Web Push Notifications
 app.include_router(drive.router)                       # Google Drive Resource Browser
 app.include_router(alumni.router, prefix="/api/v1/alumni", tags=["alumni"])
 app.include_router(placements.router)                # IT & SIWES Placement Directory
+app.include_router(resend_inbox.webhook_router)      # Resend Inbound & All-Events Webhook
+app.include_router(resend_inbox.admin_router)        # Admin Domain Inbox & Events API
 
 @app.get("/api/protected")
 async def protected_route(user_data: dict = Depends(verify_token)):

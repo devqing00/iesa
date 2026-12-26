@@ -85,21 +85,9 @@ export function LandingFooter() {
             </div>
           </div>
 
-          {/* Right 2 columns: Edge-to-edge giant watermark + shoulder metadata + Patung script */}
+          {/* Right 2 columns: Edge-to-edge giant watermark + Patung script */}
           <div className="md:col-span-2 flex flex-col justify-between">
             <div className="relative my-auto pt-4 sm:pt-8 pb-6 select-none">
-              <div className="flex items-center justify-end gap-5 text-[11px] uppercase tracking-[-0.02em] mb-2 md:mb-0 md:absolute md:top-4 md:right-1 z-20">
-                <span className="text-white/40">
-                  EST. <strong className="text-white font-semibold">2018</strong>
-                </span>
-                <span className="text-white/40">
-                  CHAPTER{" "}
-                  <strong className="text-white font-semibold">
-                    UI IBADAN
-                  </strong>
-                </span>
-              </div>
-
               <FooterParticleWordmark text="iesaui" />
               <ScriptTagline
                 text="built around systems."
@@ -116,7 +104,7 @@ export function LandingFooter() {
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/[0.08] pt-5 text-[11px] uppercase tracking-[-0.01em] text-white/45 pr-0 sm:pr-14">
               <span>
-                2018–{String(year).slice(-2)} © IESA UI · Industrial &amp; Production Engineering
+                © {year} IESA UI
               </span>
               <div className="flex items-center gap-6">
                 {portal ? (

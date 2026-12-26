@@ -179,9 +179,6 @@ export function LandingPage() {
   const [homeArticles, setHomeArticles] = useState<ArticlePublic[]>(() =>
     CURATED_PRESS_ARTICLES.slice(0, 3),
   );
-  const [subscribeEmail, setSubscribeEmail] = useState<string>("");
-  const [subscribeSent, setSubscribeSent] = useState<boolean>(false);
-  const [subscribing, setSubscribing] = useState<boolean>(false);
   const [contactName, setContactName] = useState<string>("");
   const [contactPhone, setContactPhone] = useState<string>("");
   const [contactEmail, setContactEmail] = useState<string>("");
@@ -189,36 +186,6 @@ export function LandingPage() {
   const [contactSent, setContactSent] = useState<boolean>(false);
   const [contactSubmitting, setContactSubmitting] = useState<boolean>(false);
   const [ibadanTime, setIbadanTime] = useState<string>("—");
-
-  const handleSubscribe = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const email = subscribeEmail.trim();
-    if (!email) return;
-    setSubscribing(true);
-    try {
-      const res = await fetch(getApiUrl("/api/v1/contact"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: "Newsletter Subscriber",
-          email,
-          subject: "Newsletter Signup",
-          message: `Please add ${email} to the IESA UI weekly updates and event notices list.`,
-        }),
-      });
-      if (!res.ok) {
-        const err = await res.json().catch(() => null);
-        throw new Error(err?.detail || "Could not subscribe right now.");
-      }
-      setSubscribeSent(true);
-      setSubscribeEmail("");
-      toast.success("You're on the list.");
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : "Subscription failed.");
-    } finally {
-      setSubscribing(false);
-    }
-  };
 
   const handleHomeContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -322,7 +289,7 @@ export function LandingPage() {
             {/* Top Metadata Bar */}
             <div>
               <div className="flex items-center justify-between gap-2 lg:grid lg:grid-cols-3 pb-3 border-b border-white/[0.08]">
-                <span className="nd-label text-[10px] sm:text-xs text-white/85 whitespace-nowrap">2018–26©</span>
+                <span className="nd-label text-[10px] sm:text-xs text-white/60 whitespace-nowrap">UI · IPE</span>
                 <span className="hidden lg:block" />
                 <div className="flex items-center justify-end gap-2.5 sm:gap-3 whitespace-nowrap">
                   <span className="nd-label text-[10px] sm:text-xs text-white/90">
@@ -379,6 +346,7 @@ export function LandingPage() {
                 <div className="lg:col-start-2 lg:pr-6">
                   <TextReveal
                     as="h1"
+                    align="center-mobile"
                     text={[
                       "The student home for Industrial & Production Engineering at UI. Study together, visit real plants, and grow fast.",
                     ]}
@@ -390,7 +358,7 @@ export function LandingPage() {
                     revealColor2="#1A1A1A"
                     beforeColor="rgba(255,255,255,0.16)"
                     afterColor="#FFFFFF"
-                    className="nd-font-sans text-[17px] sm:text-[18px] font-medium tracking-[-0.04em] leading-[1.35] text-white"
+                    className="nd-font-sans text-[17px] sm:text-[18px] font-medium tracking-[-0.04em] leading-[1.35] text-white text-center lg:text-left"
                   />
                 </div>
                 <div className="hidden lg:block" />
@@ -450,9 +418,6 @@ export function LandingPage() {
                       </span>
                       <span className="nd-label text-white ml-1">UI · IPE</span>
                     </div>
-                    <p className="nd-label text-white/50">
-                      EST. <span className="text-white">2018 CHAPTER</span>
-                    </p>
                   </div>
                 </div>
               </div>
@@ -635,8 +600,7 @@ export function LandingPage() {
               <div className="hidden lg:block" />
             </div>
 
-            <div className="mt-16 pt-6 border-t border-black/[0.08] flex items-center justify-between">
-              <span className="nd-label text-black">EST. 2018</span>
+            <div className="mt-16 pt-6 border-t border-black/[0.08] flex items-center justify-end">
               <Link
                 href="/about"
                 className="nd-roll-trigger inline-flex items-center gap-1.5 nd-label text-black hover:text-[#F02B42] transition-colors"
@@ -1123,70 +1087,6 @@ export function LandingPage() {
                 </span>
               </div>
               <div className="hidden sm:block" />
-            </div>
-          </div>
-        </section>
-
-        {/* ═══════════════════════════════════════════════════
-            10B. SUBSCRIBE — White Full-Width Newsletter Bar (Neiden Audit s11)
-        ═══════════════════════════════════════════════════ */}
-        <section className="relative bg-white text-black py-14 sm:py-18 border-t border-black/[0.08]">
-          <LinedGrid />
-          <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10">
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-y-8 lg:gap-0 items-center">
-              <div className="lg:pr-8">
-                <ChevronEyebrow tag="NEWSLETTER" sub="CHAPTER NOTES" />
-                <h2 className="nd-display-lg text-black mt-3">Subscribe</h2>
-              </div>
-
-              <div className="lg:col-span-2">
-                <form
-                  onSubmit={handleSubscribe}
-                  className="flex flex-col sm:flex-row gap-3 items-stretch"
-                >
-                  <div className="nd-corner-tri flex-1 bg-[#F2F2F2] border border-black/[0.12] focus-within:border-[#F02B42] transition-colors">
-                    <label htmlFor="iesa-subscribe-email" className="sr-only">
-                      Student or alumnus email
-                    </label>
-                    <input
-                      id="iesa-subscribe-email"
-                      type="email"
-                      required
-                      value={subscribeEmail}
-                      onChange={(e) => {
-                        setSubscribeEmail(e.target.value);
-                        if (subscribeSent) setSubscribeSent(false);
-                      }}
-                      placeholder="YOUR UNIVERSITY OR PERSONAL EMAIL"
-                      className="w-full h-full min-h-[56px] bg-transparent px-6 py-4 text-xs font-semibold uppercase tracking-[0.06em] text-black placeholder:text-black/40 focus:outline-none"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={subscribing || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(subscribeEmail.trim())}
-                    data-cursor="button"
-                    className={`nd-tactile ${
-                      subscribeSent ? "nd-tactile-lime" : "nd-tactile-dark"
-                    } inline-flex items-center justify-between gap-4 px-7 py-4 min-h-[56px] sm:min-w-[210px]`}
-                  >
-                    <span className="nd-label">
-                      {subscribing
-                        ? "SAVING..."
-                        : subscribeSent
-                          ? "SUBSCRIBED"
-                          : "SUBSCRIBE"}
-                    </span>
-                    <span aria-hidden="true" className="text-sm leading-none">
-                      {subscribeSent ? "✓" : "→"}
-                    </span>
-                  </button>
-                </form>
-                <p className="nd-label text-black/45 mt-3">
-                  {subscribeSent
-                    ? "YOU ARE ON THE LIST · WEEKLY UPDATES & IEPOD DATES"
-                    : "NO SPAM · JUST EVENT DATES, BLOG NOTES & PAST QUESTIONS"}
-                </p>
-              </div>
             </div>
           </div>
         </section>

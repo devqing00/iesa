@@ -8,7 +8,7 @@ system.
 Env vars:
     VAPID_PUBLIC_KEY   – Base64url-encoded VAPID public key
     VAPID_PRIVATE_KEY  – Base64url-encoded VAPID private key
-    VAPID_CLAIMS_EMAIL – mailto: contact for the push service (e.g. mailto:admin@iesa.org)
+    VAPID_CLAIMS_EMAIL – mailto: contact for the push service (e.g. mailto:support@iesaui.org)
 
 If VAPID keys are not set, push is gracefully disabled — no errors.
 """
@@ -172,7 +172,7 @@ def _load_vapid():
     _VAPID_PUBLIC_KEY = (os.getenv("VAPID_PUBLIC_KEY") or "").strip().replace("\n", "").replace("\r", "") or None
     _VAPID_PUBLIC_KEY = _strip_wrapping_quotes(_VAPID_PUBLIC_KEY) if _VAPID_PUBLIC_KEY else None
     raw_private = os.getenv("VAPID_PRIVATE_KEY")
-    claims_email = os.getenv("VAPID_CLAIMS_EMAIL", "mailto:admin@iesa.org")
+    claims_email = os.getenv("VAPID_CLAIMS_EMAIL", "mailto:support@iesaui.org")
 
     # Accept either:
     # 1) raw PEM (-----BEGIN PRIVATE KEY----- ...)

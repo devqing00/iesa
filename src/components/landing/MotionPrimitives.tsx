@@ -113,7 +113,7 @@ export function PreloaderCurtain() {
   return (
     <div
       aria-hidden="true"
-      className="fixed inset-0 z-[10000] bg-[#070707] text-white flex flex-col justify-between px-5 sm:px-10 py-6 pointer-events-none select-none overflow-hidden"
+      className="fixed inset-0 z-[10000] bg-[#070707] text-white flex flex-col items-center justify-center px-5 sm:px-10 py-6 pointer-events-none select-none overflow-hidden"
       style={{
         transform: phase === "lifted" ? "translate3d(0, -100%, 0)" : "translate3d(0, 0, 0)",
         transition: "transform 740ms cubic-bezier(0.77, 0, 0.175, 1)",
@@ -122,19 +122,8 @@ export function PreloaderCurtain() {
       <div className="nd-film-grain pointer-events-none absolute inset-0 opacity-[0.07]" />
       <LinedGrid dark />
 
-      <div className="relative z-10 flex items-center justify-between nd-label text-white/60">
-        <span>IESAUI · SYSTEMS PLATFORM</span>
-        <span>
-          {pct < 45
-            ? "[ 01 / CALIBRATING SYSTEMS ]"
-            : pct < 96
-              ? "[ 02 / LOADING ARCHITECTURE ]"
-              : "[ READY ]"}
-        </span>
-      </div>
-
       {/* Center Rotating Orbital Caliper around IESAUI */}
-      <div className="relative z-10 flex flex-col items-center justify-center my-auto">
+      <div className="relative z-10 flex flex-col items-center justify-center">
         <div className="relative flex items-center justify-center">
           <svg
             viewBox="0 0 220 220"
@@ -172,13 +161,6 @@ export function PreloaderCurtain() {
             style={{ width: `${pct}%`, transition: "width 80ms linear" }}
           />
         </div>
-      </div>
-
-      <div className="relative z-10 flex items-end justify-between border-t border-white/[0.08] pt-4">
-        <span className="nd-label text-white/40">UNIVERSITY OF IBADAN · IPE</span>
-        <span className="nd-font-sans font-semibold text-4xl sm:text-6xl tracking-[-0.07em] tabular-nums text-white leading-none">
-          {String(pct).padStart(2, "0")}%
-        </span>
       </div>
     </div>
   );
@@ -355,7 +337,113 @@ export function ScrollWordReveal({
   );
 }
 
-/* ─── ParallaxPlate: Direct DOM-ref spring GPU parallax (zero continuous filter blur repaints) ─── */
+/* ─── Shared Batched Parallax Coordinator: single scroll/rAF loop, zero layout thrashing ─── */
+interface ParallaxEntry {
+  el: HTMLDivElement;
+  speed: number;
+  curOffset: number;
+  lastWritten: number;
+  visible: boolean;
+}
+
+const parallaxEntries = new Set<ParallaxEntry>();
+let parallaxRafId = 0;
+let parallaxListenersBound = false;
+let parallaxIO: IntersectionObserver | null = null;
+
+function stepAllParallax() {
+  parallaxRafId = 0;
+  const vh = window.innerHeight || 900;
+  const isMobile = window.innerWidth < 640;
+  const speedScale = isMobile ? 0.55 : 1;
+  const lerpFactor = isMobile ? 0.24 : 0.18;
+
+  // Phase 1: BATCH ALL DOM READS (zero interleaved forced reflows)
+  const updates: { entry: ParallaxEntry; target: number }[] = [];
+  for (const entry of parallaxEntries) {
+    if (!entry.visible) continue;
+    const rect = entry.el.getBoundingClientRect();
+    const effectiveSpeed = entry.speed * speedScale;
+    const center = rect.top + rect.height * 0.5;
+    const norm = (center - vh * 0.5) / vh;
+    const target = Math.max(-effectiveSpeed, Math.min(effectiveSpeed, norm * effectiveSpeed));
+    updates.push({ entry, target });
+  }
+
+  // Phase 2: BATCH ALL DOM WRITES
+  let needsAnotherFrame = false;
+  for (const { entry, target } of updates) {
+    const next = entry.curOffset + (target - entry.curOffset) * lerpFactor;
+    entry.curOffset = next;
+    if (Math.abs(next - entry.lastWritten) >= 0.2) {
+      entry.lastWritten = next;
+      entry.el.style.transform = `translate3d(0, ${next.toFixed(1)}px, 0)`;
+    }
+    if (Math.abs(target - next) > 0.25) {
+      needsAnotherFrame = true;
+    }
+  }
+
+  if (needsAnotherFrame) {
+    parallaxRafId = requestAnimationFrame(stepAllParallax);
+  }
+}
+
+function scheduleParallaxFrame() {
+  if (!parallaxRafId && parallaxEntries.size > 0) {
+    parallaxRafId = requestAnimationFrame(stepAllParallax);
+  }
+}
+
+function ensureParallaxInfra() {
+  if (typeof window === "undefined") return;
+  if (!parallaxIO) {
+    parallaxIO = new IntersectionObserver(
+      (records) => {
+        for (const rec of records) {
+          for (const entry of parallaxEntries) {
+            if (entry.el === rec.target) {
+              entry.visible = rec.isIntersecting;
+              entry.el.style.willChange = rec.isIntersecting ? "transform" : "auto";
+              if (rec.isIntersecting) scheduleParallaxFrame();
+              break;
+            }
+          }
+        }
+      },
+      { rootMargin: "180px 0px" }
+    );
+  }
+  if (!parallaxListenersBound) {
+    parallaxListenersBound = true;
+    window.addEventListener("scroll", scheduleParallaxFrame, { passive: true });
+    window.addEventListener("resize", scheduleParallaxFrame, { passive: true });
+  }
+}
+
+function registerParallax(entry: ParallaxEntry) {
+  ensureParallaxInfra();
+  parallaxEntries.add(entry);
+  parallaxIO?.observe(entry.el);
+  scheduleParallaxFrame();
+}
+
+function unregisterParallax(entry: ParallaxEntry) {
+  parallaxIO?.unobserve(entry.el);
+  entry.el.style.willChange = "auto";
+  parallaxEntries.delete(entry);
+  if (parallaxEntries.size === 0 && parallaxListenersBound) {
+    window.removeEventListener("scroll", scheduleParallaxFrame);
+    window.removeEventListener("resize", scheduleParallaxFrame);
+    parallaxListenersBound = false;
+    if (parallaxRafId) {
+      cancelAnimationFrame(parallaxRafId);
+      parallaxRafId = 0;
+    }
+  }
+}
+
+/* ─── ParallaxPlate: Batched GPU-only multi-speed parallax (optimized for mobile & desktop) ─── */
 export function ParallaxPlate({
   children,
   speed = 45,
@@ -374,54 +462,19 @@ export function ParallaxPlate({
     const el = ref.current;
     if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
 
-    let curOffset = 0;
-    let rafId = 0;
-    let inViewport = false;
-
-    const step = () => {
-      if (!inViewport) {
-        rafId = 0;
-        return;
-      }
-      const rect = el.getBoundingClientRect();
-      const vh = window.innerHeight || 900;
-      const center = rect.top + rect.height * 0.5;
-      const norm = (center - vh * 0.5) / vh;
-      const targetOffset = Math.max(-speed, Math.min(speed, norm * speed));
-
-      curOffset += (targetOffset - curOffset) * 0.16;
-      el.style.transform = `translate3d(0, ${curOffset.toFixed(2)}px, 0)`;
-
-      if (Math.abs(targetOffset - curOffset) > 0.15) {
-        rafId = requestAnimationFrame(step);
-      } else {
-        rafId = 0;
-      }
+    const entry: ParallaxEntry = {
+      el,
+      speed,
+      curOffset: 0,
+      lastWritten: 99999,
+      visible: false,
     };
-
-    const onScroll = () => {
-      if (inViewport && !rafId) rafId = requestAnimationFrame(step);
-    };
-
-    const io = new IntersectionObserver(
-      (entries) => {
-        inViewport = entries[0]?.isIntersecting ?? false;
-        if (inViewport) onScroll();
-      },
-      { rootMargin: "220px 0px" }
-    );
-    io.observe(el);
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      cancelAnimationFrame(rafId);
-      io.disconnect();
-      window.removeEventListener("scroll", onScroll);
-    };
+    registerParallax(entry);
+    return () => unregisterParallax(entry);
   }, [_blurOnEntry, speed]);
 
   return (
-    <div ref={ref} className={`will-change-transform ${className}`}>
+    <div ref={ref} className={className}>
       {children}
     </div>
   );

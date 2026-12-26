@@ -35,7 +35,7 @@ export interface TextRevealProps {
   /** Stagger between lines in ms when `text` is an array */
   lineStagger?: number;
   /** Horizontal alignment of lines and wrapped words */
-  align?: "left" | "center";
+  align?: "left" | "center" | "center-mobile";
 }
 
 /**
@@ -280,6 +280,8 @@ export function TextReveal({
         className={
           align === "center"
             ? "inline-flex flex-col items-center text-center"
+            : align === "center-mobile"
+            ? "inline-flex flex-col items-center text-center lg:items-start lg:text-left"
             : "inline-flex flex-col items-start"
         }
       >
@@ -295,6 +297,8 @@ export function TextReveal({
               className={
                 align === "center"
                   ? "inline-flex flex-wrap items-baseline justify-center"
+                  : align === "center-mobile"
+                  ? "inline-flex flex-wrap items-baseline justify-center lg:justify-start"
                   : "inline-flex flex-wrap items-baseline"
               }
             >
