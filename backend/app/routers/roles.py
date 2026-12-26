@@ -273,7 +273,7 @@ async def create_role(
 # ─── Batch helpers to avoid N+1 queries ────────────────────────────
 
 _USER_FIELDS_FULL = {"firstName": 1, "lastName": 1, "email": 1, "matricNumber": 1, "profilePhotoURL": 1, "gender": 1, "sex": 1}
-_USER_FIELDS_PUBLIC = {"firstName": 1, "lastName": 1, "email": 1, "gender": 1, "sex": 1}
+_USER_FIELDS_PUBLIC = {"firstName": 1, "lastName": 1, "email": 1, "gender": 1, "sex": 1, "profilePicture": 1}
 
 
 async def _batch_users(db, user_ids: list, projection: dict | None = None) -> dict:
@@ -310,6 +310,7 @@ def _user_info(user_map: dict, user_id: str, public: bool = False) -> dict | Non
             "lastName": u.get("lastName", ""),
             "email": u.get("email", ""),
             "gender": u.get("gender") or u.get("sex"),
+            "profilePicture": u.get("profilePicture") or None,
         }
     return {
         "id": str(u["_id"]),
@@ -811,18 +812,23 @@ async def get_public_executives():
         "general_secretary",
         "assistant_general_secretary",
         "treasurer",
+        "financial_secretary",
+        "director_of_welfare",
         "social_director",
         "sports_secretary",
         "assistant_sports_secretary",
         "pro",
-        "financial_secretary",
     ]
     exec_position_aliases = {
         "social_director": {"social_director", "director_of_socials"},
         "sports_secretary": {"sports_secretary", "director_of_sports"},
+        "director_of_welfare": {"director_of_welfare", "welfare_director"},
     }
 
-    cursor = roles_collection.find({"sessionId": session_id})
+    cursor = roles_collection.find({
+        "$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}],
+        "isActive": {"$ne": False},
+    })
     roles_list = await cursor.to_list(length=None)
 
     executives = {}
@@ -974,7 +980,10 @@ async def get_public_class_reps():
         return []
     session_id = str(active_session["_id"])
 
-    cursor = roles_collection.find({"sessionId": session_id})
+    cursor = roles_collection.find({
+        "$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}],
+        "isActive": {"$ne": False},
+    })
     roles_list = await cursor.to_list(length=None)
 
     rep_roles = [r for r in roles_list if r.get("position", "").startswith("class_rep_")]

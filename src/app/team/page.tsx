@@ -71,127 +71,6 @@ const getPositionLabel = (pos: string) => {
   );
 };
 
-const FALLBACK_EXECS: TeamMember[] = [
-  {
-    position: "president",
-    user: {
-      firstName: "Oluwafemi",
-      lastName: "Adewale",
-      email: "president@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "vice_president",
-    user: {
-      firstName: "Zainab",
-      lastName: "Bello",
-      email: "vp@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "general_secretary",
-    user: {
-      firstName: "David",
-      lastName: "Olaniyi",
-      email: "gensec@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "financial_secretary",
-    user: {
-      firstName: "Toluwani",
-      lastName: "Ojo",
-      email: "finsec@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "pro",
-    user: {
-      firstName: "Chidinma",
-      lastName: "Eze",
-      email: "pro@iesa.ui.edu.ng",
-    },
-  },
-];
-
-const FALLBACK_REPS: TeamMember[] = [
-  {
-    position: "class_rep_500l",
-    user: {
-      firstName: "Samuel",
-      lastName: "Akinola",
-      email: "500l.rep@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "class_rep_400l",
-    user: {
-      firstName: "Amina",
-      lastName: "Suleiman",
-      email: "400l.rep@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "class_rep_300l",
-    user: {
-      firstName: "Tobi",
-      lastName: "Fashola",
-      email: "300l.rep@iesa.ui.edu.ng",
-    },
-  },
-  {
-    position: "class_rep_200l",
-    user: {
-      firstName: "Miriam",
-      lastName: "Oladipo",
-      email: "200l.rep@iesa.ui.edu.ng",
-    },
-  },
-];
-
-const FALLBACK_TEAMS: TeamLead[] = [
-  {
-    team: "academic",
-    teamLabel: "Academic & Tutorial Desk",
-    isCustom: false,
-    lead: {
-      firstName: "Ibrahim",
-      lastName: "Musa",
-      email: "academics@iesa.ui.edu.ng",
-    },
-  },
-  {
-    team: "iepod",
-    teamLabel: "IEPOD Industry Relations",
-    isCustom: false,
-    lead: {
-      firstName: "Kemi",
-      lastName: "Daramola",
-      email: "iepod@iesa.ui.edu.ng",
-    },
-  },
-  {
-    team: "press",
-    teamLabel: "IESA Editorial Press",
-    isCustom: false,
-    lead: {
-      firstName: "Seyi",
-      lastName: "Ogunleye",
-      email: "press@iesa.ui.edu.ng",
-    },
-  },
-  {
-    team: "timp",
-    teamLabel: "TIMP Mentorship Unit",
-    isCustom: false,
-    lead: {
-      firstName: "Adebisi",
-      lastName: "Folarin",
-      email: "timp@iesa.ui.edu.ng",
-    },
-  },
-];
-
 const ROLE_IMAGES = [
   "/images/landing/innovation-team.jpg",
   "/images/landing/workshop-session.jpg",
@@ -239,48 +118,57 @@ export default function PublicTeamPage() {
   const [classReps, setClassReps] = useState<TeamMember[]>([]);
   const [teamsAndLeads, setTeamsAndLeads] = useState<TeamLead[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+
+  const loadCouncil = React.useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(false);
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort);
+    const timer = setTimeout(() => controller.abort(), 12000);
+
+    try {
+      const [execRes, repsRes, teamsRes] = await Promise.all([
+        fetch(getApiUrl("/api/v1/roles/public/executives"), {
+          signal: controller.signal,
+          cache: "no-store",
+        }),
+        fetch(getApiUrl("/api/v1/roles/public/class-reps"), {
+          signal: controller.signal,
+          cache: "no-store",
+        }),
+        fetch(getApiUrl("/api/v1/roles/public/teams-leads"), {
+          signal: controller.signal,
+          cache: "no-store",
+        }),
+      ]);
+      const ex = execRes.ok ? await execRes.json() : [];
+      const rp = repsRes.ok ? await repsRes.json() : [];
+      const tm = teamsRes.ok ? await teamsRes.json() : [];
+
+      if (!execRes.ok && !repsRes.ok && !teamsRes.ok) {
+        setLoadError(true);
+      }
+      setExecutives(Array.isArray(ex) ? ex : []);
+      setClassReps(Array.isArray(rp) ? rp : []);
+      setTeamsAndLeads(Array.isArray(tm) ? tm : []);
+    } catch {
+      if (!signal?.aborted) {
+        setLoadError(true);
+      }
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 3500);
-
-    const fetchAll = async () => {
-      try {
-        const [execRes, repsRes, teamsRes] = await Promise.all([
-          fetch(getApiUrl("/api/v1/roles/public/executives"), {
-            signal: controller.signal,
-          }),
-          fetch(getApiUrl("/api/v1/roles/public/class-reps"), {
-            signal: controller.signal,
-          }),
-          fetch(getApiUrl("/api/v1/roles/public/teams-leads"), {
-            signal: controller.signal,
-          }),
-        ]);
-        const ex = execRes.ok ? await execRes.json() : [];
-        const rp = repsRes.ok ? await repsRes.json() : [];
-        const tm = teamsRes.ok ? await teamsRes.json() : [];
-
-        setExecutives(Array.isArray(ex) && ex.length > 0 ? ex : FALLBACK_EXECS);
-        setClassReps(Array.isArray(rp) && rp.length > 0 ? rp : FALLBACK_REPS);
-        setTeamsAndLeads(
-          Array.isArray(tm) && tm.length > 0 ? tm : FALLBACK_TEAMS,
-        );
-      } catch {
-        setExecutives(FALLBACK_EXECS);
-        setClassReps(FALLBACK_REPS);
-        setTeamsAndLeads(FALLBACK_TEAMS);
-      } finally {
-        clearTimeout(timer);
-        setLoading(false);
-      }
-    };
-    fetchAll();
-    return () => {
-      clearTimeout(timer);
-      controller.abort();
-    };
-  }, []);
+    void loadCouncil(controller.signal);
+    return () => controller.abort();
+  }, [loadCouncil]);
 
   const president = executives.find((e) => e.position === "president");
   const otherExcos = executives.filter((e) => e.position !== "president");
@@ -332,21 +220,21 @@ export default function PublicTeamPage() {
                 <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#E0B434]" />
                 <span className="nd-label text-[#5C4400]">EXECUTIVE ROLES</span>
                 <span className="text-lg font-semibold tracking-[-0.03em] text-black">
-                  <OdometerNumber value={String(executives.length || 5)} />
+                  <OdometerNumber value={loading ? "—" : String(executives.length)} />
                 </span>
               </div>
               <div className="relative border-t sm:border-t-0 sm:border-l border-black/[0.08] px-5 sm:px-6 py-4 flex items-center justify-between">
                 <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#3EA898]" />
                 <span className="nd-label text-black/55">CLASS REPS</span>
                 <span className="text-lg font-semibold tracking-[-0.03em] text-black">
-                  <OdometerNumber value={String(classReps.length || 4)} />
+                  <OdometerNumber value={loading ? "—" : String(classReps.length)} />
                 </span>
               </div>
               <div className="relative border-t sm:border-t-0 sm:border-l border-black/[0.08] px-5 sm:px-6 py-4 flex items-center justify-between">
                 <span aria-hidden="true" className="absolute top-0 inset-x-0 h-[2px] bg-[#8E74D1]" />
                 <span className="nd-label text-black/55">TEAMS &amp; LEADS</span>
                 <span className="text-lg font-semibold tracking-[-0.03em] text-black">
-                  <OdometerNumber value={String(teamsAndLeads.length || 4)} />
+                  <OdometerNumber value={loading ? "—" : String(teamsAndLeads.length)} />
                 </span>
               </div>
             </div>
@@ -423,6 +311,22 @@ export default function PublicTeamPage() {
                       <div className="h-6 w-48 bg-black/[0.08]" />
                       <div className="h-10 w-full bg-black/[0.06]" />
                     </div>
+                  </div>
+                ) : loadError && executives.length === 0 && classReps.length === 0 && teamsAndLeads.length === 0 ? (
+                  <div className="border border-black/[0.12] bg-white p-8 sm:p-10 text-center space-y-4">
+                    <p className="font-display font-semibold text-xl text-black">
+                      Could not load the live council roster right now
+                    </p>
+                    <p className="text-sm text-black/55 max-w-md mx-auto">
+                      Please try again in a moment to fetch the current executive officers, class reps, and unit leads.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => void loadCouncil()}
+                      className="nd-tactile nd-tactile-dark px-6 py-3 nd-label cursor-pointer"
+                    >
+                      RETRY
+                    </button>
                   </div>
                 ) : tab === "central" ? (
                   <>

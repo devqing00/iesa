@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { mutate } from "swr";
-import { Download, Plus, Search, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Bell, Download, Plus, Search, SlidersHorizontal, Trash2, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useAuth } from "@/context/AuthContext";
 import { withAuth, PermissionGate } from "@/lib/withAuth";
@@ -61,14 +61,38 @@ interface Enrollment {
   createdAt: string;
 }
 
+interface UnenrolledStudent {
+  id: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+  matricNumber: string;
+  currentLevel: string;
+  department: string;
+  hasCompletedOnboarding: boolean;
+  createdAt?: string;
+}
+
 const LEVELS = ["100L", "200L", "300L", "400L", "500L"];
 
 function EnrollmentsPage() {
   const { user, userProfile, loading: authLoading, getAccessToken } = useAuth();
   const { showHelp, openHelp, closeHelp } = useToolHelp("admin-enrollments");
 
+  const [viewMode, setViewMode] = useState<"enrolled" | "unenrolled">("enrolled");
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [totalEnrollments, setTotalEnrollments] = useState(0);
+  const [unenrolled, setUnenrolled] = useState<UnenrolledStudent[]>([]);
+  const [totalUnenrolled, setTotalUnenrolled] = useState(0);
+  const [unenrolledSessionName, setUnenrolledSessionName] = useState("");
+  const [selectedUnenrolled, setSelectedUnenrolled] = useState<string[]>([]);
+  const [notifyModalOpen, setNotifyModalOpen] = useState(false);
+  const [notifyTitle, setNotifyTitle] = useState("Complete Your Session Enrollment");
+  const [notifyMessage, setNotifyMessage] = useState(
+    "Please sign in and confirm your current level and profile details so you are added to the active session roster.",
+  );
+  const [notifySendEmail, setNotifySendEmail] = useState(false);
+  const [notifying, setNotifying] = useState(false);
   const [students, setStudents] = useState<Student[]>([]);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [initialLoading, setInitialLoading] = useState(true);
@@ -107,7 +131,8 @@ function EnrollmentsPage() {
 
   useEffect(() => {
     setEnrPage(1);
-  }, [filterSession, filterLevel, sortBy, sortOrder, debouncedSearch]);
+    setSelectedUnenrolled([]);
+  }, [filterSession, filterLevel, sortBy, sortOrder, debouncedSearch, viewMode]);
 
   const fetchDropdowns = useCallback(async () => {
     try {
@@ -178,6 +203,33 @@ function EnrollmentsPage() {
     }
   }, [getAccessToken, enrPage, filterSession, filterLevel, sortBy, sortOrder, debouncedSearch]);
 
+  const fetchUnenrolled = useCallback(async () => {
+    setTableLoading(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const params = new URLSearchParams();
+      params.set("limit", String(ENR_PAGE_SIZE));
+      params.set("skip", String((enrPage - 1) * ENR_PAGE_SIZE));
+      if (filterSession !== "all") params.set("session_id", filterSession);
+      if (filterLevel !== "all") params.set("level", filterLevel);
+      if (debouncedSearch) params.set("search", debouncedSearch);
+
+      const res = await fetch(getApiUrl(`/api/v1/enrollments/unenrolled?${params}`), {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) await throwApiError(res, "load unenrolled students");
+      const data = await res.json();
+      setUnenrolled(Array.isArray(data.items) ? data.items : []);
+      setTotalUnenrolled(Number(data.total || 0));
+      setUnenrolledSessionName(data.session?.name || "");
+    } catch (err) {
+      setError(getErrorMessage(err, "Failed to load unenrolled students"));
+    } finally {
+      setTableLoading(false);
+    }
+  }, [getAccessToken, enrPage, filterSession, filterLevel, debouncedSearch]);
+
   useEffect(() => {
     if (user && userProfile) {
       void fetchDropdowns();
@@ -186,9 +238,34 @@ function EnrollmentsPage() {
 
   useEffect(() => {
     if (user && userProfile) {
-      void fetchEnrollments();
+      if (viewMode === "enrolled") {
+        void fetchEnrollments();
+      } else {
+        void fetchUnenrolled();
+      }
     }
-  }, [user, userProfile, fetchEnrollments]);
+  }, [user, userProfile, viewMode, fetchEnrollments, fetchUnenrolled]);
+
+  useEffect(() => {
+    if (user && userProfile && viewMode === "enrolled" && totalUnenrolled === 0) {
+      void (async () => {
+        try {
+          const token = await getAccessToken();
+          if (!token) return;
+          const res = await fetch(getApiUrl("/api/v1/enrollments/unenrolled?limit=1&skip=0"), {
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (res.ok) {
+            const d = await res.json();
+            setTotalUnenrolled(Number(d.total || 0));
+            setUnenrolledSessionName(d.session?.name || "");
+          }
+        } catch {
+          // non-fatal badge fetch
+        }
+      })();
+    }
+  }, [user, userProfile, viewMode, totalUnenrolled, getAccessToken]);
 
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
@@ -227,6 +304,7 @@ function EnrollmentsPage() {
       });
       if (!res.ok) await throwApiError(res, "enroll student");
       await fetchEnrollments();
+      if (viewMode === "unenrolled") await fetchUnenrolled();
       void mutate("/api/v1/admin/stats");
       setFormData((prev) => ({ studentId: "", sessionId: prev.sessionId, level: "100L" }));
       setStudentPickerQuery("");
@@ -252,6 +330,7 @@ function EnrollmentsPage() {
       });
       if (!res.ok) await throwApiError(res, "delete enrollment");
       await fetchEnrollments();
+      if (viewMode === "unenrolled") await fetchUnenrolled();
       void mutate("/api/v1/admin/stats");
       toast.success("Enrollment removed");
       setDeleteConfirm({ isOpen: false, id: "" });
@@ -275,8 +354,53 @@ function EnrollmentsPage() {
     );
   }, [students, studentPickerQuery]);
 
+  const handleSendReminder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotifying(true);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const res = await fetch(getApiUrl("/api/v1/enrollments/notify-unenrolled"), {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sessionId: filterSession !== "all" ? filterSession : undefined,
+          studentIds: selectedUnenrolled.length > 0 ? selectedUnenrolled : undefined,
+          title: notifyTitle.trim(),
+          message: notifyMessage.trim(),
+          sendEmail: notifySendEmail,
+        }),
+      });
+      if (!res.ok) await throwApiError(res, "send reminder notification");
+      const data = await res.json();
+      toast.success(data.message || "Reminder sent");
+      setNotifyModalOpen(false);
+      setSelectedUnenrolled([]);
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to send reminder"));
+    } finally {
+      setNotifying(false);
+    }
+  };
+
+  const quickEnrollStudent = (stu: UnenrolledStudent) => {
+    const targetSession =
+      filterSession !== "all" ? filterSession : sessions.find((s) => s.isActive)?.id || "";
+    setFormData({
+      studentId: stu.id,
+      sessionId: targetSession,
+      level: LEVELS.includes(stu.currentLevel) ? stu.currentLevel : "100L",
+    });
+    setStudentPickerQuery(`${stu.firstName} ${stu.lastName}`.trim());
+    setShowModal(true);
+  };
+
   const activeFiltersCount = (filterSession !== "all" ? 1 : 0) + (filterLevel !== "all" ? 1 : 0);
-  const enrTotalPages = Math.ceil(totalEnrollments / ENR_PAGE_SIZE);
+  const activeTotal = viewMode === "enrolled" ? totalEnrollments : totalUnenrolled;
+  const enrTotalPages = Math.ceil(activeTotal / ENR_PAGE_SIZE);
 
   const exportEnrollmentsCsv = () => {
     if (enrollments.length === 0) {
@@ -389,10 +513,61 @@ function EnrollmentsPage() {
       )}
 
       <section className={`${ADMIN_PANEL} space-y-5`}>
-        <div className="relative flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-dashed border-white/15 pb-4" ref={filtersRef}>
-          <p className="font-mono text-[10.5px] font-bold uppercase tracking-[0.14em] text-white/55">
-            {totalEnrollments.toLocaleString("en-US")} Enrollment Records
-          </p>
+        <div className="relative flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-dashed border-white/15 pb-4" ref={filtersRef}>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex border border-white/15 bg-[#0B0B0E]">
+              <button
+                type="button"
+                onClick={() => setViewMode("enrolled")}
+                className={`px-3.5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer transition-colors ${
+                  viewMode === "enrolled"
+                    ? "bg-white text-[#070707]"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                Enrolled ({totalEnrollments})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("unenrolled")}
+                className={`px-3.5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer transition-colors border-l border-white/15 inline-flex items-center gap-1.5 ${
+                  viewMode === "unenrolled"
+                    ? "bg-[#F02B42] text-white"
+                    : "text-white/60 hover:text-white"
+                }`}
+              >
+                <span>Unenrolled</span>
+                <span
+                  className={`px-1.5 py-0.5 text-[9px] ${
+                    viewMode === "unenrolled"
+                      ? "bg-[#070707] text-white"
+                      : totalUnenrolled > 0
+                        ? "bg-[#F02B42]/25 text-[#FF9AA6]"
+                        : "bg-white/10 text-white/60"
+                  }`}
+                >
+                  {totalUnenrolled}
+                </span>
+              </button>
+            </div>
+
+            {viewMode === "unenrolled" && totalUnenrolled > 0 && (
+              <PermissionGate permission="enrollment:create">
+                <button
+                  type="button"
+                  onClick={() => setNotifyModalOpen(true)}
+                  className={`${TACTILE_CRIMSON} px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-1.5 cursor-pointer`}
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>
+                    {selectedUnenrolled.length > 0
+                      ? `Remind Selected (${selectedUnenrolled.length})`
+                      : "Remind All Unenrolled"}
+                  </span>
+                </button>
+              </PermissionGate>
+            )}
+          </div>
 
           <div className="flex flex-col sm:flex-row gap-2.5">
             <div className="relative sm:w-72">
@@ -469,6 +644,153 @@ function EnrollmentsPage() {
             </div>
           )}
 
+          {viewMode === "unenrolled" ? (
+            <>
+              <div className="hidden md:block overflow-x-auto border border-white/[0.1]">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-[#0B0B0E] border-b border-white/15">
+                      <th className="px-4 py-3 w-10">
+                        <input
+                          type="checkbox"
+                          checked={unenrolled.length > 0 && selectedUnenrolled.length === unenrolled.length}
+                          onChange={(e) =>
+                            setSelectedUnenrolled(e.target.checked ? unenrolled.map((u) => u.id) : [])
+                          }
+                          className="h-4 w-4 accent-[#F02B42]"
+                          aria-label="Select all unenrolled students"
+                        />
+                      </th>
+                      <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Student</th>
+                      <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Matric</th>
+                      <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Level</th>
+                      <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50">Profile</th>
+                      <th className="px-4 py-3 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-white/50 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-white/[0.07]">
+                    {unenrolled.length === 0 ? (
+                      <tr>
+                        <td colSpan={6} className="py-16 text-center font-mono text-xs uppercase tracking-[0.14em] text-[#84CC3D]">
+                          Every active student is enrolled{unenrolledSessionName ? ` in ${unenrolledSessionName}` : ""}
+                        </td>
+                      </tr>
+                    ) : (
+                      unenrolled.map((stu) => {
+                        const checked = selectedUnenrolled.includes(stu.id);
+                        return (
+                          <tr key={stu.id} className="hover:bg-white/[0.03] transition-colors">
+                            <td className="px-4 py-3.5">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setSelectedUnenrolled((prev) =>
+                                    e.target.checked ? [...prev, stu.id] : prev.filter((id) => id !== stu.id),
+                                  )
+                                }
+                                className="h-4 w-4 accent-[#F02B42]"
+                                aria-label={`Select ${stu.firstName} ${stu.lastName}`}
+                              />
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <p className="text-sm font-medium text-white">
+                                {stu.firstName} {stu.lastName}
+                              </p>
+                              <p className="font-mono text-[10.5px] text-white/45">{stu.email}</p>
+                            </td>
+                            <td className="px-4 py-3.5 font-mono text-xs text-white/70">
+                              {stu.matricNumber || "—"}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              {stu.currentLevel ? (
+                                <span className="px-2 py-0.5 border border-white/15 bg-white/[0.05] font-mono text-[10px] font-bold text-white">
+                                  {stu.currentLevel}
+                                </span>
+                              ) : (
+                                <span className="px-2 py-0.5 border border-[#F02B42]/45 bg-[#F02B42]/15 font-mono text-[10px] font-bold text-[#FF9AA6]">
+                                  Missing
+                                </span>
+                              )}
+                            </td>
+                            <td className="px-4 py-3.5">
+                              <span
+                                className={`px-2 py-0.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.08em] ${
+                                  stu.hasCompletedOnboarding
+                                    ? "border-[#84CC3D]/40 bg-[#84CC3D]/12 text-[#84CC3D]"
+                                    : "border-[#E0B434]/40 bg-[#E0B434]/12 text-[#E0B434]"
+                                }`}
+                              >
+                                {stu.hasCompletedOnboarding ? "Complete" : "Incomplete"}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                              <PermissionGate permission="enrollment:create">
+                                <button
+                                  type="button"
+                                  onClick={() => quickEnrollStudent(stu)}
+                                  className="h-8 px-3 inline-flex items-center gap-1.5 border border-[#3EA898]/45 bg-[#3EA898]/15 text-[#7DE2D1] hover:bg-[#3EA898] hover:text-[#070707] font-mono text-[10px] font-bold uppercase tracking-[0.08em] transition-colors cursor-pointer"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  Enroll
+                                </button>
+                              </PermissionGate>
+                            </td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="md:hidden space-y-3">
+                {unenrolled.length === 0 ? (
+                  <div className="border border-dashed border-[#84CC3D]/40 py-12 text-center font-mono text-xs uppercase tracking-[0.14em] text-[#84CC3D]">
+                    Every active student is enrolled
+                  </div>
+                ) : (
+                  unenrolled.map((stu) => (
+                    <div key={stu.id} className="bg-[#16161B] border border-white/[0.1] p-4 space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-white truncate">
+                            {stu.firstName} {stu.lastName}
+                          </p>
+                          <p className="font-mono text-[10.5px] text-white/45 truncate">{stu.email}</p>
+                        </div>
+                        <span
+                          className={`shrink-0 px-2 py-0.5 border font-mono text-[9px] font-bold uppercase ${
+                            stu.hasCompletedOnboarding
+                              ? "border-[#84CC3D]/40 text-[#84CC3D]"
+                              : "border-[#E0B434]/40 text-[#E0B434]"
+                          }`}
+                        >
+                          {stu.hasCompletedOnboarding ? "Complete" : "Incomplete"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1">
+                        <span className="font-mono text-[10px] text-white/60">
+                          Level: {stu.currentLevel || "Missing"} · {stu.matricNumber || "No matric"}
+                        </span>
+                        <PermissionGate permission="enrollment:create">
+                          <button
+                            type="button"
+                            onClick={() => quickEnrollStudent(stu)}
+                            className="h-8 px-3 inline-flex items-center gap-1 border border-[#3EA898]/45 bg-[#3EA898]/15 text-[#7DE2D1] font-mono text-[10px] font-bold uppercase cursor-pointer"
+                          >
+                            <UserPlus className="h-3.5 w-3.5" />
+                            Enroll
+                          </button>
+                        </PermissionGate>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </>
+          ) : (
+          <>
           {/* Desktop Table */}
           <div className="hidden md:block overflow-x-auto border border-white/[0.1]">
             <table className="w-full text-left border-collapse">
@@ -582,6 +904,8 @@ function EnrollmentsPage() {
               ))
             )}
           </div>
+          </>
+          )}
 
           <Pagination variant="dark" page={enrPage} totalPages={enrTotalPages} onPage={setEnrPage} className="mt-5" />
         </div>
@@ -681,6 +1005,75 @@ function EnrollmentsPage() {
               </select>
             </div>
           </div>
+        </form>
+      </AdminModal>
+
+      {/* Notify Unenrolled Students Modal */}
+      <AdminModal
+        isOpen={notifyModalOpen}
+        onClose={() => !notifying && setNotifyModalOpen(false)}
+        kicker="ROSTER REMINDER"
+        title={
+          selectedUnenrolled.length > 0
+            ? `Notify ${selectedUnenrolled.length} Selected Student(s)`
+            : `Notify All Unenrolled Students (${totalUnenrolled})`
+        }
+        accentColor="#F02B42"
+        size="md"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={notifying}
+              onClick={() => setNotifyModalOpen(false)}
+              className={`${TACTILE_GHOST} px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="notify-unenrolled-form"
+              disabled={notifying || !notifyMessage.trim()}
+              className={`${TACTILE_CRIMSON} px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-2 disabled:opacity-50 cursor-pointer`}
+            >
+              {notifying && <GearSpinner size={14} label="Sending" />}
+              <span>{notifying ? "Sending..." : "Send Reminder"}</span>
+            </button>
+          </>
+        }
+      >
+        <form id="notify-unenrolled-form" onSubmit={handleSendReminder} className="space-y-4">
+          <div>
+            <label className={ADMIN_LABEL}>Notification Title</label>
+            <input
+              type="text"
+              required
+              maxLength={120}
+              value={notifyTitle}
+              onChange={(e) => setNotifyTitle(e.target.value)}
+              className={ADMIN_INPUT}
+            />
+          </div>
+          <div>
+            <label className={ADMIN_LABEL}>Message</label>
+            <textarea
+              required
+              rows={4}
+              maxLength={600}
+              value={notifyMessage}
+              onChange={(e) => setNotifyMessage(e.target.value)}
+              className={ADMIN_INPUT}
+            />
+          </div>
+          <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={notifySendEmail}
+              onChange={(e) => setNotifySendEmail(e.target.checked)}
+              className="h-4 w-4 accent-[#F02B42]"
+            />
+            <span>Also send an email copy</span>
+          </label>
         </form>
       </AdminModal>
 

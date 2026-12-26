@@ -37,6 +37,9 @@ class SessionRolloverRequest(BaseModel):
     promoteUndergraduates: bool = True
     ipeOnly: bool = True
     sendAlumniWelcomeNotification: bool = True
+    targetSessionId: Optional[str] = None
+    autoEnrollInTargetSession: bool = True
+    activateTargetSession: bool = False
 
 
 def _infer_graduation_year(session_doc: dict) -> int:
@@ -438,29 +441,23 @@ async def preview_session_rollover(
     }
 
 
-@router.post("/{session_id}/conclude-and-promote")
-async def conclude_session_and_promote(
+async def execute_session_rollover(
+    *,
+    db,
     session_id: str,
+    session_doc: dict,
     payload: SessionRolloverRequest,
-    user_data: dict = Depends(require_permission("session:edit")),
-):
+    actor_id: str = "system",
+    actor_email: str = "system@iesaui.org",
+) -> dict:
     """
-    Safely execute end-of-session transition:
+    Reusable idempotent end-of-session rollover engine used by both the Admin UI
+    endpoint and the optional scheduled rollover check.
     1. Graduate 500L -> Alumni (with graduationYear + graduatedFromSessionId)
     2. Promote 400L->500L, 300L->400L, 200L->300L, 100L->200L top-down
-    Idempotent per session via lastPromotedFromSessionId / graduatedFromSessionId.
+    3. Auto-enroll promoted undergraduate students into targetSessionId (when supplied)
+    4. Optionally activate targetSessionId atomically and clear all caches
     """
-    if not ObjectId.is_valid(session_id):
-        raise HTTPException(status_code=400, detail="Invalid session ID format")
-
-    db = get_database()
-    session_doc = await db.sessions.find_one({"_id": ObjectId(session_id)})
-    if not session_doc:
-        raise HTTPException(status_code=404, detail="Session not found")
-
-    if not (payload.graduateFinalYear or payload.promoteUndergraduates):
-        raise HTTPException(status_code=400, detail="Select at least one promotion or graduation action")
-
     now = datetime.now(timezone.utc)
     dept_filter = {"department": {"$in": IPE_DEPARTMENTS}} if payload.ipeOnly else {}
     eligible_guard = {
@@ -510,12 +507,58 @@ async def conclude_session_and_promote(
             )
             summary[f"{from_lvl}->{to_lvl}"] = res.modified_count
 
+    # Step 3: Auto-enroll active undergraduate students into the target next session
+    enrolled_count = 0
+    target_session_doc = None
+    target_sid = (payload.targetSessionId or "").strip()
+    if target_sid and target_sid != session_id and ObjectId.is_valid(target_sid):
+        target_session_doc = await db.sessions.find_one({"_id": ObjectId(target_sid)})
+        if target_session_doc and payload.autoEnrollInTargetSession:
+            undergrad_query = {
+                "isActive": {"$ne": False},
+                "currentLevel": {"$in": ["100L", "200L", "300L", "400L", "500L"]},
+                **dept_filter,
+            }
+            students = await db.users.find(undergrad_query, {"_id": 1, "currentLevel": 1}).to_list(length=5000)
+            existing_enrollments = await db.enrollments.find(
+                {"sessionId": target_sid}, {"studentId": 1}
+            ).to_list(length=10000)
+            existing_ids = {str(e.get("studentId")) for e in existing_enrollments}
+            to_insert = []
+            for stu in students:
+                uid = str(stu["_id"])
+                if uid in existing_ids:
+                    continue
+                to_insert.append({
+                    "studentId": uid,
+                    "sessionId": target_sid,
+                    "level": stu.get("currentLevel"),
+                    "enrollmentDate": now,
+                    "createdAt": now,
+                    "updatedAt": now,
+                    "isActive": True,
+                })
+            if to_insert:
+                await db.enrollments.insert_many(to_insert)
+                enrolled_count = len(to_insert)
+
+    # Step 4: Optionally activate the target session atomically
+    activated_target = False
+    if target_session_doc and payload.activateTargetSession:
+        client = get_database_client()
+        await activate_session_atomically(client, target_sid)
+        from app.core.permissions import invalidate_session_cache
+        invalidate_session_cache()
+        activated_target = True
+
     await db.sessions.update_one(
         {"_id": ObjectId(session_id)},
         {
             "$set": {
                 "concludedAt": now,
                 "graduationYear": payload.graduationYear,
+                "rolloverEnrolledCount": enrolled_count,
+                "rolloverTargetSessionId": target_sid if target_session_doc else None,
                 "updatedAt": now,
             }
         },
@@ -536,8 +579,8 @@ async def conclude_session_and_promote(
 
     await AuditLogger.log(
         action="session.concluded_and_promoted",
-        actor_id=user_data.get("_id", ""),
-        actor_email=user_data.get("email", ""),
+        actor_id=actor_id,
+        actor_email=actor_email,
         resource_type="session",
         resource_id=session_id,
         details={
@@ -545,6 +588,9 @@ async def conclude_session_and_promote(
             "graduationYear": payload.graduationYear,
             "ipeOnly": payload.ipeOnly,
             "summary": summary,
+            "targetSessionId": target_sid if target_session_doc else None,
+            "enrolledInTargetSession": enrolled_count,
+            "activatedTargetSession": activated_target,
         },
     )
 
@@ -560,4 +606,41 @@ async def conclude_session_and_promote(
         "graduationYear": payload.graduationYear,
         "summary": summary,
         "graduatedCount": summary.get("500L->Alumni", 0),
+        "enrolledInTargetSession": enrolled_count,
+        "targetSessionName": target_session_doc.get("name") if target_session_doc else None,
+        "activatedTargetSession": activated_target,
     }
+
+
+@router.post("/{session_id}/conclude-and-promote")
+async def conclude_session_and_promote(
+    session_id: str,
+    payload: SessionRolloverRequest,
+    user_data: dict = Depends(require_permission("session:edit")),
+):
+    """
+    Safely execute end-of-session transition:
+    1. Graduate 500L -> Alumni
+    2. Promote 400L->500L, 300L->400L, 200L->300L, 100L->200L top-down
+    3. Optionally auto-enroll promoted students into targetSessionId
+    4. Optionally activate targetSessionId atomically
+    """
+    if not ObjectId.is_valid(session_id):
+        raise HTTPException(status_code=400, detail="Invalid session ID format")
+
+    db = get_database()
+    session_doc = await db.sessions.find_one({"_id": ObjectId(session_id)})
+    if not session_doc:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    if not (payload.graduateFinalYear or payload.promoteUndergraduates):
+        raise HTTPException(status_code=400, detail="Select at least one promotion or graduation action")
+
+    return await execute_session_rollover(
+        db=db,
+        session_id=session_id,
+        session_doc=session_doc,
+        payload=payload,
+        actor_id=user_data.get("_id", ""),
+        actor_email=user_data.get("email", ""),
+    )

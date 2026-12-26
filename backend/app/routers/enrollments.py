@@ -12,14 +12,28 @@ from typing import List, Optional
 from bson import ObjectId
 from datetime import datetime, timezone
 
+from pydantic import BaseModel, Field
+
 from app.core.security import get_current_user
 from app.core.permissions import require_permission
 from app.models.enrollment import Enrollment, EnrollmentCreate, EnrollmentUpdate
 from app.models.user import User
 from app.db import get_database
 from app.core.audit import AuditLogger
+from app.routers.notifications import create_bulk_notifications
 
 router = APIRouter(prefix="/api/v1/enrollments", tags=["enrollments"])
+
+
+class NotifyUnenrolledRequest(BaseModel):
+    sessionId: Optional[str] = None
+    studentIds: Optional[List[str]] = None
+    title: str = Field(default="Complete Your Session Enrollment", max_length=120)
+    message: str = Field(
+        default="Please sign in and confirm your current level and profile details so you are included on the active session roster.",
+        max_length=600,
+    )
+    sendEmail: bool = False
 
 
 @router.post("/", response_model=Enrollment, dependencies=[Depends(require_permission("enrollment:create"))])
@@ -297,6 +311,218 @@ async def get_my_enrollments(current_user: User = Depends(get_current_user)):
         result.append(enrollment)
     
     return result
+
+
+@router.get("/unenrolled", dependencies=[Depends(require_permission("enrollment:view"))])
+async def list_unenrolled_students(
+    session_id: Optional[str] = Query(None, description="Session ID to check (defaults to active session)"),
+    search: Optional[str] = Query(None, description="Search by name, email, or matric"),
+    level: Optional[str] = Query(None, description="Filter by currentLevel (or 'missing')"),
+    limit: int = Query(20, ge=1, le=200),
+    skip: int = Query(0, ge=0),
+):
+    """
+    List active non-alumni students who do NOT have an enrollment record for the
+    specified (or active) academic session.
+    """
+    db = get_database()
+    users = db["users"]
+    enrollments = db["enrollments"]
+    sessions = db["sessions"]
+
+    target_session = None
+    if session_id and session_id != "all" and ObjectId.is_valid(session_id):
+        target_session = await sessions.find_one({"_id": ObjectId(session_id)})
+    if not target_session:
+        target_session = await sessions.find_one({"isActive": True})
+    if not target_session:
+        return {"items": [], "total": 0, "session": None}
+
+    target_sid = str(target_session["_id"])
+    enrolled_docs = await enrollments.find(
+        {"$or": [{"sessionId": target_sid}, {"sessionId": target_session["_id"]}]},
+        {"studentId": 1, "userId": 1},
+    ).to_list(length=20000)
+
+    enrolled_oids = []
+    for doc in enrolled_docs:
+        raw_id = doc.get("studentId") or doc.get("userId")
+        if raw_id and ObjectId.is_valid(str(raw_id)):
+            enrolled_oids.append(ObjectId(str(raw_id)))
+
+    query: dict = {
+        "role": "student",
+        "isActive": {"$ne": False},
+        "currentLevel": {"$ne": "Alumni"},
+    }
+    if enrolled_oids:
+        query["_id"] = {"$nin": enrolled_oids}
+
+    if level and level != "all":
+        if level == "missing":
+            query["$or"] = [
+                {"currentLevel": {"$exists": False}},
+                {"currentLevel": None},
+                {"currentLevel": ""},
+            ]
+        else:
+            query["currentLevel"] = level
+
+    if search and search.strip():
+        rx = {"$regex": re.escape(search.strip()), "$options": "i"}
+        search_or = [
+            {"firstName": rx},
+            {"lastName": rx},
+            {"email": rx},
+            {"matricNumber": rx},
+        ]
+        if "$or" in query:
+            query["$and"] = [{"$or": query.pop("$or")}, {"$or": search_or}]
+        else:
+            query["$or"] = search_or
+
+    total = await users.count_documents(query)
+    docs = (
+        await users.find(
+            query,
+            {
+                "firstName": 1,
+                "lastName": 1,
+                "email": 1,
+                "matricNumber": 1,
+                "currentLevel": 1,
+                "department": 1,
+                "hasCompletedOnboarding": 1,
+                "createdAt": 1,
+            },
+        )
+        .sort("createdAt", -1)
+        .skip(skip)
+        .limit(limit)
+        .to_list(length=limit)
+    )
+
+    items = [
+        {
+            "id": str(u["_id"]),
+            "firstName": u.get("firstName", ""),
+            "lastName": u.get("lastName", ""),
+            "email": u.get("email", ""),
+            "matricNumber": u.get("matricNumber") or "",
+            "currentLevel": u.get("currentLevel") or "",
+            "department": u.get("department") or "",
+            "hasCompletedOnboarding": bool(u.get("hasCompletedOnboarding")),
+            "createdAt": u.get("createdAt"),
+        }
+        for u in docs
+    ]
+
+    return {
+        "items": items,
+        "total": total,
+        "session": {
+            "id": target_sid,
+            "name": target_session.get("name", ""),
+            "isActive": bool(target_session.get("isActive", False)),
+        },
+    }
+
+
+@router.post("/notify-unenrolled", dependencies=[Depends(require_permission("enrollment:create"))])
+async def notify_unenrolled_students(
+    payload: NotifyUnenrolledRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+):
+    """Send in-app reminder (and optional email) to selected or all unenrolled students."""
+    db = get_database()
+    users = db["users"]
+    enrollments = db["enrollments"]
+    sessions = db["sessions"]
+
+    target_session = None
+    if payload.sessionId and payload.sessionId != "all" and ObjectId.is_valid(payload.sessionId):
+        target_session = await sessions.find_one({"_id": ObjectId(payload.sessionId)})
+    if not target_session:
+        target_session = await sessions.find_one({"isActive": True})
+    if not target_session:
+        raise HTTPException(status_code=404, detail="No target session found")
+
+    target_sid = str(target_session["_id"])
+    enrolled_docs = await enrollments.find(
+        {"$or": [{"sessionId": target_sid}, {"sessionId": target_session["_id"]}]},
+        {"studentId": 1, "userId": 1},
+    ).to_list(length=20000)
+    enrolled_oids = {
+        ObjectId(str(d.get("studentId") or d.get("userId")))
+        for d in enrolled_docs
+        if (d.get("studentId") or d.get("userId")) and ObjectId.is_valid(str(d.get("studentId") or d.get("userId")))
+    }
+
+    query: dict = {
+        "role": "student",
+        "isActive": {"$ne": False},
+        "currentLevel": {"$ne": "Alumni"},
+    }
+    if payload.studentIds:
+        selected_oids = [ObjectId(i) for i in payload.studentIds if ObjectId.is_valid(i)]
+        if not selected_oids:
+            raise HTTPException(status_code=400, detail="No valid student IDs selected")
+        query["_id"] = {"$in": [oid for oid in selected_oids if oid not in enrolled_oids]}
+    elif enrolled_oids:
+        query["_id"] = {"$nin": list(enrolled_oids)}
+
+    targets = await users.find(query, {"_id": 1, "firstName": 1, "email": 1}).to_list(length=2000)
+    if not targets:
+        return {"notified": 0, "emailed": 0, "message": "No unenrolled students matched."}
+
+    user_ids = [str(u["_id"]) for u in targets]
+    await create_bulk_notifications(
+        user_ids=user_ids,
+        type="system",
+        title=payload.title.strip() or "Complete Your Session Enrollment",
+        message=payload.message.strip(),
+        link="/dashboard/profile",
+        related_id=target_sid,
+    )
+
+    emailed = 0
+    if payload.sendEmail:
+        from app.core.email import EmailService
+        svc = EmailService()
+        for u in targets:
+            email = u.get("email")
+            if not email:
+                continue
+            try:
+                html = svc.render_custom_email(
+                    kicker=f"ROSTER REMINDER · {target_session.get('name', '')}",
+                    headline=payload.title.strip() or "Complete Your Session Enrollment",
+                    body_html=f"<p>Hi {u.get('firstName') or 'Student'},</p><p>{payload.message.strip()}</p>",
+                    ecosystem="student",
+                    cta_label="Update My Profile",
+                    cta_href=f"{svc._frontend_url('/dashboard/profile') if hasattr(svc, '_frontend_url') else 'https://iesaui.org/dashboard/profile'}",
+                )
+                ok = await svc.send_email(email, payload.title.strip(), html, template_key="enrollment_reminder")
+                if ok:
+                    emailed += 1
+            except Exception:
+                pass
+
+    actor_dict = current_user if isinstance(current_user, dict) else {"_id": getattr(current_user, "_id", ""), "email": getattr(current_user, "email", "")}
+    await AuditLogger.log_from_request(
+        request=request,
+        current_user=actor_dict,
+        action="enrollment.unenrolled_notified",
+        resource_type="enrollment",
+        session_id=target_sid,
+        details={"notified": len(user_ids), "emailed": emailed, "selectedOnly": bool(payload.studentIds)},
+    )
+    return {
+        "notified": len(user_ids),
+        "emailed": emailed,
+        "message": f"Reminder sent to {len(user_ids)} student(s){f' ({emailed} emailed)' if payload.sendEmail else ''}.",
+    }
 
 
 @router.get("/{enrollment_id}", dependencies=[Depends(require_permission("enrollment:view"))])

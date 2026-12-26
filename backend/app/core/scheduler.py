@@ -994,6 +994,94 @@ def get_scheduler_health() -> dict:
     }
 
 
+async def session_rollover_check() -> None:
+    """
+    Daily safety-first end-of-session check (00:15 UTC).
+    - Never silently graduates students unless the active session explicitly has
+      autoRolloverEnabled=True AND today is past its semester2EndDate (or autoRolloverAt).
+    - Otherwise, once semester2EndDate passes, sends a single admin reminder notification
+      prompting review inside /admin/sessions.
+    """
+    try:
+        db = get_database()
+        now = datetime.now(timezone.utc)
+        active = await db["sessions"].find_one({"isActive": True})
+        if not active or active.get("concludedAt"):
+            return
+
+        cutoff = active.get("autoRolloverAt") or active.get("semester2EndDate") or active.get("endDate")
+        if not isinstance(cutoff, datetime):
+            return
+        if cutoff.tzinfo is None:
+            cutoff = cutoff.replace(tzinfo=timezone.utc)
+        if now < cutoff:
+            return
+
+        session_id = str(active["_id"])
+        session_name = active.get("name", "Active Session")
+
+        if active.get("autoRolloverEnabled") is True:
+            from app.routers.sessions import (
+                SessionRolloverRequest,
+                _infer_graduation_year,
+                execute_session_rollover,
+            )
+
+            next_session = await db["sessions"].find_one(
+                {
+                    "_id": {"$ne": active["_id"]},
+                    "concludedAt": None,
+                    "semester1StartDate": {"$gt": active.get("semester1StartDate", now)},
+                },
+                sort=[("semester1StartDate", 1)],
+            )
+            result = await execute_session_rollover(
+                db=db,
+                session_id=session_id,
+                session_doc=active,
+                payload=SessionRolloverRequest(
+                    graduationYear=_infer_graduation_year(active),
+                    graduateFinalYear=True,
+                    promoteUndergraduates=True,
+                    ipeOnly=True,
+                    sendAlumniWelcomeNotification=True,
+                    targetSessionId=str(next_session["_id"]) if next_session else None,
+                    autoEnrollInTargetSession=bool(next_session),
+                    activateTargetSession=bool(next_session),
+                ),
+                actor_id="scheduler",
+                actor_email="scheduler@iesaui.org",
+            )
+            logger.info(f"[Scheduler] Auto-rolled over session {session_name}: {result}")
+            return
+
+        # Default safe mode: notify admins once that the session end date has passed
+        if not active.get("rolloverReminderSentAt"):
+            try:
+                from app.routers.notifications import notify_admins_with_permission
+
+                await notify_admins_with_permission(
+                    permission="session:edit",
+                    type="admin_system",
+                    title=f"Session {session_name} Ready for Rollover",
+                    message=(
+                        f"{session_name} has passed its scheduled end date. Review the cohort preview "
+                        f"and run Conclude & Promote in Admin → Sessions when ready."
+                    ),
+                    link="/admin/sessions",
+                    related_id=session_id,
+                )
+            except Exception as notify_err:
+                logger.warning(f"[Scheduler] Could not notify admins for rollover: {notify_err}")
+            await db["sessions"].update_one(
+                {"_id": active["_id"]},
+                {"$set": {"rolloverReminderSentAt": now}},
+            )
+            logger.info(f"[Scheduler] Sent rollover reminder for ended session {session_name}")
+    except Exception as exc:
+        logger.error(f"[Scheduler] session_rollover_check failed: {exc}")
+
+
 def start_scheduler() -> None:
     """
     Start the AsyncIOScheduler with all registered jobs.
@@ -1093,13 +1181,24 @@ def start_scheduler() -> None:
         misfire_grace_time=3600,
     )
 
+    # Job 9: Session Rollover Check — 00:15 UTC daily
+    _scheduler.add_job(
+        _tracked_job("session_rollover_check", session_rollover_check),
+        CronTrigger(hour=0, minute=15, timezone="UTC"),
+        id="session_rollover_check",
+        name="Daily Session Rollover Check",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
     _scheduler.start()
     logger.info(
-        "[Scheduler] Started — 8 jobs registered: "
+        "[Scheduler] Started — 9 jobs registered: "
         "birthday_wishes@08:00, event_reminders@08:00, "
         "payment_deadline_reminders@08:05, planner_deadline_alerts@07:00, "
         "timetable_class_reminders@every-1m, gmail_onboarding_reminders@day*/3-09:00, "
-        "process_automated_campaigns@09:00, database_housekeeping@03:30 (all UTC)"
+        "process_automated_campaigns@09:00, database_housekeeping@03:30, "
+        "session_rollover_check@00:15 (all UTC)"
     )
 
 

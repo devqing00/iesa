@@ -106,6 +106,9 @@ function AdminSessionsPage() {
   const [graduateFinalYear, setGraduateFinalYear] = useState(true);
   const [promoteUndergrads, setPromoteUndergrads] = useState(true);
   const [ipeOnlyRollover, setIpeOnlyRollover] = useState(true);
+  const [targetSessionId, setTargetSessionId] = useState("");
+  const [autoEnrollTarget, setAutoEnrollTarget] = useState(true);
+  const [activateTarget, setActivateTarget] = useState(false);
 
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof SessionFormData, string>>>({});
   const [formData, setFormData] = useState({
@@ -287,14 +290,24 @@ function AdminSessionsPage() {
             promoteUndergraduates: promoteUndergrads,
             ipeOnly: ipeOnlyRollover,
             sendAlumniWelcomeNotification: true,
+            targetSessionId: targetSessionId || null,
+            autoEnrollInTargetSession: Boolean(targetSessionId) && autoEnrollTarget,
+            activateTargetSession: Boolean(targetSessionId) && activateTarget,
           }),
         },
       );
       if (!res.ok) await throwApiError(res, "execute rollover");
       const result = await res.json();
-      toast.success(`Session concluded: ${result.graduatedCount ?? 0} transitioned to Alumni.`);
+      const extra = result.enrolledInTargetSession
+        ? ` · ${result.enrolledInTargetSession} enrolled into ${result.targetSessionName}`
+        : "";
+      toast.success(
+        `Session concluded: ${result.graduatedCount ?? 0} transitioned to Alumni${extra}.`,
+      );
       setRolloverTarget(null);
       setRolloverPreview(null);
+      setTargetSessionId("");
+      setActivateTarget(false);
       await fetchSessions();
       await refreshSessions();
     } catch (err) {
@@ -771,6 +784,49 @@ function AdminSessionsPage() {
                 />
                 <span>Promote 100L–400L up one level ({rolloverPreview.totalWillPromote} accounts)</span>
               </label>
+            </div>
+
+            {/* Target Session Auto-Enrollment & Activation */}
+            <div className="border-t border-dashed border-white/15 pt-4 space-y-3">
+              <div>
+                <label className={ADMIN_LABEL}>Next Session for Roster Sync (Optional)</label>
+                <select
+                  value={targetSessionId}
+                  onChange={(e) => setTargetSessionId(e.target.value)}
+                  className={ADMIN_INPUT}
+                >
+                  <option value="">Do not enroll into a new session yet</option>
+                  {sessions
+                    .filter((s) => s.id !== rolloverTarget?.id)
+                    .map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} {s.isActive ? "(Active)" : ""}
+                      </option>
+                    ))}
+                </select>
+              </div>
+              {targetSessionId && (
+                <div className="space-y-2">
+                  <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={autoEnrollTarget}
+                      onChange={(e) => setAutoEnrollTarget(e.target.checked)}
+                      className="h-4 w-4 accent-[#3EA898]"
+                    />
+                    <span>Automatically enroll promoted students into the selected session</span>
+                  </label>
+                  <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={activateTarget}
+                      onChange={(e) => setActivateTarget(e.target.checked)}
+                      className="h-4 w-4 accent-[#E0B434]"
+                    />
+                    <span>Switch active session to the selected session when done</span>
+                  </label>
+                </div>
+              )}
             </div>
           </div>
         )}

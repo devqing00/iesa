@@ -1098,10 +1098,10 @@ export function PathwayProcessSection() {
 const VOICE_STORIES = [
   {
     quote:
-      "We finally have one portal where every UI IPE student can find class notes, mentors, and events without confusion.",
-    author: "Tobi Adeyemi",
-    role: "400L IPE Student · IEPOD Team",
-    img: "/images/landing/team-mentor.jpg",
+      "We finally have one portal where every UI IPE student can find class notes, mentors, receipts, and events without confusion.",
+    author: "Alexander Adetayo",
+    role: "400L IPE · Class Rep & IEPOD Lead",
+    img: "/images/landing/alexander-adetayo.jpg",
     metric1: "3x",
     label1: "Better Internship Readiness",
     metric2: "+68%",
@@ -1193,10 +1193,10 @@ export function TrueStoriesAndVoices() {
             <div className="border-r border-b border-black/[0.08] p-6 sm:p-8 bg-white flex items-center justify-between gap-4 min-h-[170px]">
               <div className="flex -space-x-2.5">
                 {[
+                  "/images/landing/alexander-adetayo.jpg",
                   "/images/landing/avatar-female-1.jpg",
                   "/images/landing/avatar-male-2.jpg",
                   "/images/landing/avatar-male-1.jpg",
-                  "/images/landing/team-mentor.jpg",
                 ].map((src, idx) => (
                   <div
                     key={idx}
@@ -1969,39 +1969,138 @@ export function JourneyTimelineAndKPIs({ showKpis = true }: { showKpis?: boolean
   );
 }
 
-/* ─── 5. Behind IESA (Team Hover-Quote Cards) + Crimson Belief Quote (sheet_07 04:55 - 05:25) ─── */
-const TEAM_CARDS = [
-  {
-    name: "Chapter President",
-    role: "Executive Council",
-    quote:
-      "For us, engineering is about building practical support systems students actually enjoy using every day.",
-    img: "/images/landing/avatar-male-2.jpg",
-  },
-  {
-    name: "Academic Director",
-    role: "Study & Resource Desk",
-    quote:
-      "Passing tough courses gets much easier when past questions, clean notes, and peer tutors are open to all.",
-    img: "/images/landing/avatar-female-1.jpg",
-  },
-  {
-    name: "IEPOD Convener",
-    role: "Industry & Events",
-    quote:
-      "Connecting UI students directly with engineers in factories makes classroom lectures feel real and exciting.",
-    img: "/images/landing/avatar-male-1.jpg",
-  },
-  {
-    name: "TIMP Coordinator",
-    role: "200L–500L Mentorship",
-    quote:
-      "Having an experienced 200L–500L student mentor in your corner makes UI courses and campus life way smoother.",
-    img: "/images/landing/team-mentor.jpg",
-  },
-];
+/* ─── 5. Behind IESA (Live DB Council Cards) + Crimson Belief Quote ─── */
+interface LiveTeamCard {
+  id: string;
+  name: string;
+  role: string;
+  quote: string;
+  img?: string | null;
+  initials: string;
+}
+
+const POSITION_TITLE_MAP: Record<string, string> = {
+  president: "President",
+  vice_president: "Vice President",
+  general_secretary: "General Secretary",
+  assistant_general_secretary: "Asst. General Secretary",
+  treasurer: "Treasurer",
+  financial_secretary: "Financial Secretary",
+  director_of_welfare: "Director of Welfare",
+  social_director: "Social Director",
+  sports_secretary: "Sports Secretary",
+  assistant_sports_secretary: "Asst. Sports Secretary",
+  pro: "Public Relations Officer",
+};
+
+const POSITION_QUOTE_MAP: Record<string, string> = {
+  president: "Leading student representation, faculty collaboration, and initiatives that serve every UI IPE cohort.",
+  vice_president: "Coordinating executive committees so departmental events and academic drives run smoothly all session.",
+  general_secretary: "Keeping chapter records, notices, and communication clear and transparent across 100L–500L.",
+  financial_secretary: "Maintaining clear dues records and instant verified receipts for every member.",
+  treasurer: "Stewarding chapter funds responsibly across welfare, academic, and student programs.",
+  pro: "Sharing stories, opportunities, and timely updates from the department with the whole UI community.",
+  director_of_welfare: "Looking out for student well-being, campus support, and welcoming new cohorts.",
+};
 
 export function TeamAndBelief({ showBelief = true }: { showBelief?: boolean }) {
+  const [cards, setCards] = useState<LiveTeamCard[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+
+  const loadLiveCouncil = React.useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    setLoadError(false);
+    const controller = new AbortController();
+    const onAbort = () => controller.abort();
+    signal?.addEventListener("abort", onAbort);
+    const timer = setTimeout(() => controller.abort(), 12000);
+    try {
+      const apiBase = (
+        process.env.NEXT_PUBLIC_API_URL ||
+        process.env.NEXT_PUBLIC_BACKEND_URL ||
+        "http://localhost:8000"
+      ).replace(/\/$/, "");
+      const [execRes, teamRes] = await Promise.all([
+        fetch(`${apiBase}/api/v1/roles/public/executives`, { signal: controller.signal, cache: "no-store" }),
+        fetch(`${apiBase}/api/v1/roles/public/teams-leads`, { signal: controller.signal, cache: "no-store" }),
+      ]);
+      if (!execRes.ok && !teamRes.ok) {
+        setLoadError(true);
+        setCards([]);
+        return;
+      }
+      const execs = execRes.ok ? await execRes.json() : [];
+      const teams = teamRes.ok ? await teamRes.json() : [];
+      const built: LiveTeamCard[] = [];
+      const seen = new Set<string>();
+
+      const makeInitials = (first: string, last: string) =>
+        `${first?.[0] || ""}${last?.[0] || ""}`.toUpperCase() || "IE";
+
+      const pickImg = (first: string, last: string, pic?: string | null) => {
+        if (pic && pic.trim()) return pic;
+        if (`${first} ${last}`.toLowerCase().includes("alexander adetayo")) {
+          return "/images/landing/alexander-adetayo.jpg";
+        }
+        return null;
+      };
+
+      if (Array.isArray(execs)) {
+        for (const e of execs) {
+          if (built.length >= 4) break;
+          const u = e?.user;
+          if (!u) continue;
+          const full = `${u.firstName || ""} ${u.lastName || ""}`.trim();
+          if (!full || seen.has(full.toLowerCase())) continue;
+          seen.add(full.toLowerCase());
+          const pos = String(e.position || "");
+          built.push({
+            id: `exec-${pos}-${full}`,
+            name: full,
+            role: POSITION_TITLE_MAP[pos] || pos.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+            quote: POSITION_QUOTE_MAP[pos] || "Serving Industrial & Production Engineering students for the active academic session.",
+            img: pickImg(u.firstName || "", u.lastName || "", u.profilePicture),
+            initials: makeInitials(u.firstName || "", u.lastName || ""),
+          });
+        }
+      }
+
+      if (built.length < 4 && Array.isArray(teams)) {
+        for (const t of teams) {
+          if (built.length >= 4) break;
+          const u = t?.lead;
+          if (!u) continue;
+          const full = `${u.firstName || ""} ${u.lastName || ""}`.trim();
+          if (!full || seen.has(full.toLowerCase())) continue;
+          seen.add(full.toLowerCase());
+          built.push({
+            id: `team-${t.team}-${full}`,
+            name: full,
+            role: `${t.teamLabel || t.team} Lead`,
+            quote: `Coordinating ${t.teamLabel || "departmental"} activities, student support, and collaboration this session.`,
+            img: pickImg(u.firstName || "", u.lastName || "", u.profilePicture),
+            initials: makeInitials(u.firstName || "", u.lastName || ""),
+          });
+        }
+      }
+
+      setCards(built);
+    } catch {
+      if (!signal?.aborted) setLoadError(true);
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      if (!signal?.aborted) setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadLiveCouncil(controller.signal);
+    return () => controller.abort();
+  }, [loadLiveCouncil]);
+
   return (
     <>
       {/* Behind IESA — 4-Column Portrait Cards with Blur-to-Quote Hover */}
@@ -2036,10 +2135,48 @@ export function TeamAndBelief({ showBelief = true }: { showBelief?: boolean }) {
             </div>
           </div>
 
+          {loading ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-l border-black/[0.08] bg-white">
+              {[0, 1, 2, 3].map((idx) => (
+                <div key={idx} className="border-r border-b border-black/[0.08] animate-pulse">
+                  <div className="aspect-[3/4] bg-black/[0.06]" />
+                  <div className="p-5 space-y-2 border-t border-black/[0.06]">
+                    <div className="h-4 w-32 bg-black/[0.08]" />
+                    <div className="h-3 w-24 bg-black/[0.05]" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : cards.length === 0 ? (
+            <div className="border border-black/[0.1] bg-white p-8 sm:p-10 text-center space-y-3">
+              <p className="font-display font-semibold text-lg text-black">
+                {loadError ? "Could not load the active council right now" : "Council roles for the active session are being updated"}
+              </p>
+              <p className="text-sm text-black/55 max-w-md mx-auto">
+                {loadError
+                  ? "Try reloading the roster or view the full leadership directory."
+                  : "Check the leadership directory for executives, class reps, and unit leads."}
+              </p>
+              <div className="flex items-center justify-center gap-3 pt-1">
+                {loadError && (
+                  <button
+                    type="button"
+                    onClick={() => void loadLiveCouncil()}
+                    className="nd-tactile nd-tactile-dark px-5 py-2.5 nd-label cursor-pointer"
+                  >
+                    RETRY
+                  </button>
+                )}
+                <Link href="/team" className="nd-tactile nd-tactile-ghost px-5 py-2.5 nd-label">
+                  VIEW DIRECTORY
+                </Link>
+              </div>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-t border-l border-black/[0.08] bg-white">
-            {TEAM_CARDS.map((member, idx) => (
+            {cards.map((member, idx) => (
               <StaggerReveal
-                key={member.name}
+                key={member.id}
                 index={idx}
                 stepMs={80}
                 className="border-r border-b border-black/[0.08]"
@@ -2049,26 +2186,43 @@ export function TeamAndBelief({ showBelief = true }: { showBelief?: boolean }) {
                   data-cursor="quote"
                   className="group relative overflow-hidden flex flex-col justify-between h-full"
                 >
-                <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#eaeaea] nd-chamfer-tl">
-                  <Image unoptimized
-                    src={member.img}
-                    alt={member.name}
-                    fill
-                    sizes="(max-width: 768px) 100vw, 340px"
-                    className="object-cover transition-all duration-500 group-hover:scale-105 group-hover:blur-md group-hover:brightness-50"
-                  />
+                <div className="relative aspect-[3/4] w-full overflow-hidden bg-[#111111] nd-chamfer-tl">
+                  {member.img ? (
+                    <Image unoptimized
+                      src={member.img}
+                      alt={member.name}
+                      fill
+                      sizes="(max-width: 768px) 100vw, 340px"
+                      className="object-cover transition-all duration-500 group-hover:scale-105 group-hover:blur-md group-hover:brightness-50"
+                    />
+                  ) : (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#111111] text-white transition-all duration-500 group-hover:scale-105 group-hover:brightness-75">
+                      <span className="font-display font-bold text-6xl tracking-[-0.04em] text-white/90">
+                        {member.initials}
+                      </span>
+                      <span className="mt-3 nd-label text-[10px] text-[#F02B42]">
+                        UI · IPE
+                      </span>
+                    </div>
+                  )}
 
-                  {/* Hover-revealed dark quote + sharp top-right rectangular portrait inset (team_hover_quote.png) */}
-                  <div className="absolute inset-0 p-6 flex flex-col justify-between opacity-0 group-hover:opacity-100 transition-all duration-300 bg-black/45 text-white">
+                  {/* Hover-revealed dark quote + sharp top-right rectangular portrait inset */}
+                  <div className="absolute inset-0 p-6 flex flex-col justify-between opacity-0 group-hover:opacity-100 transition-all duration-300 bg-black/55 text-white">
                     <div className="flex justify-end">
-                      <div className="relative h-[88px] w-[72px] overflow-hidden border border-white/25 shadow-xl translate-y-2 group-hover:translate-y-0 transition-transform duration-300">
-                        <Image unoptimized
-                          src={member.img}
-                          alt=""
-                          fill
-                          sizes="72px"
-                          className="object-cover"
-                        />
+                      <div className="relative h-[88px] w-[72px] overflow-hidden border border-white/25 shadow-xl translate-y-2 group-hover:translate-y-0 transition-transform duration-300 bg-[#070707] flex items-center justify-center">
+                        {member.img ? (
+                          <Image unoptimized
+                            src={member.img}
+                            alt=""
+                            fill
+                            sizes="72px"
+                            className="object-cover"
+                          />
+                        ) : (
+                          <span className="font-display font-bold text-xl text-white">
+                            {member.initials}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <p className="text-sm leading-relaxed text-white/95 font-medium translate-y-2 group-hover:translate-y-0 transition-transform duration-300">
@@ -2092,6 +2246,7 @@ export function TeamAndBelief({ showBelief = true }: { showBelief?: boolean }) {
               </StaggerReveal>
             ))}
           </div>
+          )}
 
           <div className="mt-6 flex items-center justify-between">
             <span className="nd-label text-black/45">EST. 2018</span>
