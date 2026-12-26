@@ -213,14 +213,14 @@ export default function RoleAuditLogsPage() {
                         <p className="font-mono text-[10px] text-white/40 truncate max-w-[160px]">{log.resource.id}</p>
                       </td>
                       <td className="px-4 py-3.5 text-xs text-white/70 space-y-0.5">
-                        {log.details?.position && (
-                          <p><span className="text-white/45">Position:</span> {String(log.details.position)}</p>
+                        {Boolean(log.details?.position) && (
+                          <p><span className="text-white/45">Position:</span> {String(log.details?.position)}</p>
                         )}
-                        {log.details?.oldRole && (
-                          <p><span className="text-white/45">From:</span> {String(log.details.oldRole)}</p>
+                        {Boolean(log.details?.oldRole) && (
+                          <p><span className="text-white/45">From:</span> {String(log.details?.oldRole)}</p>
                         )}
-                        {log.details?.newRole && (
-                          <p><span className="text-white/45">To:</span> {String(log.details.newRole)}</p>
+                        {Boolean(log.details?.newRole) && (
+                          <p><span className="text-white/45">To:</span> {String(log.details?.newRole)}</p>
                         )}
                         {Array.isArray(log.details?.permissions) && log.details.permissions.length > 0 && (
                           <p className="font-mono text-[10px] text-white/50">

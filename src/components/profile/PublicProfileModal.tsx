@@ -13,6 +13,8 @@ interface PublicProfileModalProps {
 }
 
 interface PublicProfileData {
+  _id?: string;
+  id?: string;
   firstName?: string;
   lastName?: string;
   email?: string;
@@ -129,9 +131,9 @@ export default function PublicProfileModal({ userId, isOpen, onClose, onMessage 
               onClick={() => {
                 onClose();
                 onMessage({
-                  id: profile._id || profile.id,
-                  name: `${profile.firstName} ${profile.lastName}`,
-                  email: profile.email
+                  id: String(profile._id || profile.id || userId || ""),
+                  name: `${profile.firstName || ""} ${profile.lastName || ""}`.trim(),
+                  email: profile.email || ""
                 });
               }}
               className="w-full flex items-center justify-center gap-2 py-3 bg-coral text-snow rounded-xl font-display font-black text-sm press-3 border-[3px] border-navy hover:bg-coral/90 transition-colors mt-6"

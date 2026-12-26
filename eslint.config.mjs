@@ -15,6 +15,7 @@ const eslintConfig = defineConfig([
     ".venv/**",
     "venv/**",
     "backend/**",
+    "public/**",
   ]),
 ]);
 
