@@ -29,6 +29,26 @@ def _frontend_url(path: str = "") -> str:
     return f"{base}{normalized}"
 
 
+def _public_asset_url(path: str) -> str:
+    """
+    Build a publicly reachable HTTPS asset URL for emails.
+    Never emits http://localhost:... into outbound mail images.
+    """
+    candidate = (os.getenv("FRONTEND_URL") or os.getenv("NEXT_PUBLIC_SITE_URL") or "").strip().rstrip("/")
+    if candidate and "localhost" not in candidate and "127.0.0.1" not in candidate and candidate.startswith("https://"):
+        base = candidate
+    else:
+        base = "https://iesaui.org"
+    normalized = path if path.startswith("/") else f"/{path}"
+    return f"{base}{normalized}"
+
+
+# Exact font stacks matching the PDF & Web Swiss-Brutalist system
+_FONT_DISPLAY = "'Bricolage Grotesque',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_FONT_BODY = "'DM Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif"
+_FONT_MONO = "'JetBrains Mono','Courier New',Courier,monospace"
+
+
 class EmailProvider(Enum):
     """Supported email providers"""
     SENDGRID = "sendgrid"
@@ -791,10 +811,10 @@ class EmailService:
         cta_block = ""
         if cta_label and cta_href:
             cta_block = f"""
-            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:28px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin-top:26px;">
               <tr>
-                <td style="background:{t['cta_bg']};border:2px solid #070707;border-bottom:5px solid {t['accent']};padding:0;">
-                  <a href="{escape(str(cta_href))}" class="btn-cta" style="display:inline-block;padding:15px 26px;color:{t['cta_fg']} !important;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:12px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;text-decoration:none !important;">
+                <td style="background:{t['cta_bg']};border:2px solid #070707;border-bottom:4px solid {t['accent']};padding:0;">
+                  <a href="{escape(str(cta_href))}" class="btn-cta" style="display:inline-block;padding:14px 24px;color:{t['cta_fg']} !important;font-family:{_FONT_MONO};font-size:11px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;text-decoration:none !important;">
                     {escape(str(cta_label))} &rarr;
                   </a>
                 </td>
@@ -802,7 +822,8 @@ class EmailService:
             </table>
             """
 
-        watermark_url = escape(_frontend_url("/assets/images/logo-watermark.png"))
+        logo_url = escape(_public_asset_url("/assets/images/logo.png"))
+        watermark_url = escape(_public_asset_url("/assets/images/logo-watermark.png"))
         meta_desc = escape(str(preheader or headline))
         return f"""<!DOCTYPE html>
 <html lang="en">
@@ -816,20 +837,24 @@ class EmailService:
   <meta name="iesaui:ecosystem" content="{escape(str(ecosystem))}">
   <meta name="iesaui:template" content="{escape(str(kicker))}">
   <title>{escape(str(headline))} — iesaui®</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
   <style>
-    body {{ margin: 0; padding: 0; background-color: #F2F2F2; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color: #070707; -webkit-font-smoothing: antialiased; }}
+    @import url('https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@600;700;800&family=DM+Sans:wght@400;500;700&family=JetBrains+Mono:wght@400;700&display=swap');
+    body {{ margin: 0; padding: 0; background-color: #F2F2F2; font-family: {_FONT_BODY}; color: #070707; -webkit-font-smoothing: antialiased; }}
     img {{ max-width: 100% !important; height: auto !important; display: block; }}
     a {{ color: {t['link']}; font-weight: 700; }}
     a.btn-cta {{ color: {t['cta_fg']} !important; text-decoration: none !important; }}
     a.btn-att {{ color: #070707 !important; text-decoration: none !important; }}
   </style>
 </head>
-<body style="margin:0;padding:28px 12px;background-color:#F2F2F2;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#070707;">
+<body style="margin:0;padding:28px 12px;background-color:#F2F2F2;font-family:{_FONT_BODY};color:#070707;">
   <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">{escape(str(preheader))}</div>
   <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#FFFFFF;border:2px solid #070707;border-bottom:6px solid #070707;text-align:left;">
+        <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#FFFFFF;border:2px solid #070707;border-right:5px solid #070707;border-bottom:6px solid #070707;text-align:left;">
           <!-- 5-Segment Swiss Signal Bar -->
           <tr>
             <td style="padding:0;font-size:0;line-height:0;">
@@ -844,41 +869,51 @@ class EmailService:
               </table>
             </td>
           </tr>
-          <!-- Obsidian Masthead -->
+          <!-- Obsidian Masthead (1:1 match with PDF receipt & ticket masthead) -->
           <tr>
-            <td style="background:#070707;padding:20px 28px;border-bottom:2px solid {t['accent']};">
+            <td style="background:#070707;padding:20px 26px;border-bottom:2px solid {t['accent']};">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
+                  <td style="vertical-align:middle;width:54px;padding-right:12px;">
+                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                      <tr>
+                        <td style="width:42px;height:42px;background:#FFFFFF;border:1.5px solid #FFFFFF;padding:4px;text-align:center;vertical-align:middle;">
+                          <img src="{logo_url}" width="34" height="34" alt="IESA" style="display:block;width:34px;height:34px;border:0;outline:none;text-decoration:none;object-fit:contain;">
+                        </td>
+                      </tr>
+                    </table>
+                  </td>
                   <td style="vertical-align:middle;">
-                    <span style="font-size:24px;font-weight:900;letter-spacing:-0.05em;color:#FFFFFF;">iesaui<sup style="font-size:11px;color:{t['accent']};">&reg;</sup></span>
+                    <div style="font-family:{_FONT_DISPLAY};font-size:24px;line-height:1.05;font-weight:800;letter-spacing:-0.04em;color:#FFFFFF;">iesaui<sup style="font-size:12px;color:{t['accent']};">&reg;</sup></div>
+                    <div style="font-family:{_FONT_MONO};font-size:9px;line-height:1.3;letter-spacing:0.12em;text-transform:uppercase;color:#9CA3AF;margin-top:3px;">Industrial &amp; Production Engineering &middot; UI</div>
                   </td>
                   <td align="right" style="vertical-align:middle;">
-                    <span style="display:inline-block;padding:5px 10px;background:{t['badge_bg']};color:{t['badge_fg']};font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;">{escape(t['tag'])}</span>
+                    <span style="display:inline-block;padding:5px 10px;background:{t['badge_bg']};color:{t['badge_fg']};font-family:{_FONT_MONO};font-size:9.5px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;">{escape(t['tag'])}</span>
                   </td>
                 </tr>
               </table>
             </td>
           </tr>
-          <!-- Oversized Brutalist Headline Band -->
+          <!-- Headline Band -->
           <tr>
-            <td style="padding:30px 28px 22px;border-bottom:2px dashed #D4D4D8;background:#FAFAFA;">
-              <div style="font-family:'Courier New',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.18em;text-transform:uppercase;color:#F02B42;margin-bottom:10px;">// {escape(str(kicker))}</div>
-              <h1 style="margin:0;font-size:32px;line-height:1.06;font-weight:900;letter-spacing:-0.035em;color:#070707;">{escape(str(headline))}</h1>
+            <td style="padding:26px 26px 20px;border-bottom:1.5px dashed #B4B4BA;background:#FAFAFA;">
+              <div style="font-family:{_FONT_MONO};font-size:9.5px;font-weight:700;letter-spacing:0.16em;text-transform:uppercase;color:#F02B42;margin-bottom:8px;">// {escape(str(kicker))}</div>
+              <h1 style="margin:0;font-family:{_FONT_DISPLAY};font-size:30px;line-height:1.08;font-weight:800;letter-spacing:-0.03em;color:#070707;">{escape(str(headline))}</h1>
             </td>
           </tr>
           <!-- Body Sheet -->
           <tr>
-            <td background="{watermark_url}" style="padding:28px;font-size:15px;line-height:1.68;color:#141417;background-color:#FFFFFF;background-image:url('{watermark_url}');background-repeat:no-repeat;background-position:center center;background-size:240px 240px;">
+            <td background="{watermark_url}" style="padding:26px;font-family:{_FONT_BODY};font-size:14.5px;line-height:1.65;color:#141417;background-color:#FFFFFF;background-image:url('{watermark_url}');background-repeat:no-repeat;background-position:center center;background-size:240px 240px;">
               {body_html}
               {cta_block}
             </td>
           </tr>
-          <!-- Dark Architectural Footer -->
+          <!-- Obsidian Architectural Footer -->
           <tr>
-            <td style="background:#070707;padding:20px 28px;border-top:2px solid #070707;">
+            <td style="background:#070707;padding:18px 26px;border-top:2px solid #070707;">
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
-                  <td style="font-family:'Courier New',Courier,monospace;font-size:10px;line-height:1.7;letter-spacing:0.08em;color:#A1A1AA;text-transform:uppercase;">
+                  <td style="font-family:{_FONT_MONO};font-size:9.5px;line-height:1.65;letter-spacing:0.08em;color:#A1A1AA;text-transform:uppercase;">
                     IESAUI&reg; &middot; DEPT. OF INDUSTRIAL &amp; PRODUCTION ENGINEERING &middot; UNIVERSITY OF IBADAN<br>
                     <span style="color:#FFFFFF;">{escape(t['footer_sub'])}</span>
                   </td>
@@ -926,14 +961,14 @@ class EmailService:
         def _data_box(rows: list[tuple[str, str]], accent: str = "#070707") -> str:
             trs = "".join(
                 f"""<tr>
-                  <td style="padding:7px 0;font-family:'Courier New',Courier,monospace;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;color:#6B7280;width:36%;vertical-align:top;">{_esc(k)}</td>
-                  <td style="padding:7px 0;font-size:14px;font-weight:700;color:#070707;vertical-align:top;">{v}</td>
+                  <td style="padding:8px 0;font-family:{_FONT_MONO};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:0.1em;color:#6B7280;width:38%;vertical-align:top;border-bottom:1px solid #E4E4E7;">{_esc(k)}</td>
+                  <td style="padding:8px 0;font-family:{_FONT_BODY};font-size:13.5px;font-weight:700;color:#070707;text-align:right;vertical-align:top;border-bottom:1px solid #E4E4E7;">{v}</td>
                 </tr>"""
                 for k, v in rows
                 if v
             )
             return f"""
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background:#FAFAFA;border:2px solid #070707;border-left:5px solid {accent};padding:14px 18px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0;background:#FAFAFA;border:2px solid #070707;border-left:5px solid {accent};padding:6px 18px;">
               {trs}
             </table>"""
 
@@ -951,18 +986,29 @@ class EmailService:
             session_name = _esc(context.get("session_name") or "")
             raw_session = str(context.get("session_name") or "").strip()
             sess_suffix = f" ({raw_session})" if raw_session else ""
+            stamp_color = "#F02B42" if is_alumni_eco else "#84CC3D"
+            stamp_fg = "#FFFFFF" if is_alumni_eco else "#070707"
             subject = f"{'Contribution Receipt' if is_alumni_eco else 'Payment Receipt'}: {context.get('payment_title', 'IESAUI')}{sess_suffix}"
+            # 1:1 match with the PDF & Web Receipt flush #FAFAFA amount slab + stamped badge
             hero_box = f"""
-            <div style="margin:0 0 22px;padding:22px 24px;background:#070707;color:#FFFFFF;border:2px solid #070707;border-left:6px solid {'#F02B42' if is_alumni_eco else '#84CC3D'};">
-              <div style="font-family:'Courier New',Courier,monospace;font-size:10px;letter-spacing:0.16em;text-transform:uppercase;color:{'#F02B42' if is_alumni_eco else '#84CC3D'};font-weight:800;margin-bottom:6px;">{'VERIFIED CONTRIBUTION' if is_alumni_eco else 'PAID &middot; CONFIRMED'}{f' &middot; SESSION {session_name}' if session_name else ''}</div>
-              <div style="font-size:40px;line-height:1;font-weight:900;letter-spacing:-0.04em;color:#FFFFFF;">{amount_text}</div>
-            </div>"""
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;background:#FAFAFA;border:2px solid #070707;border-left:6px solid {stamp_color};">
+              <tr>
+                <td style="padding:20px 22px;vertical-align:middle;">
+                  <div style="font-family:{_FONT_MONO};font-size:9.5px;letter-spacing:0.14em;text-transform:uppercase;color:#6B7280;font-weight:700;margin-bottom:6px;">00 // {'TOTAL CONTRIBUTION' if is_alumni_eco else 'TOTAL AMOUNT SETTLED'}{f' &middot; {session_name}' if session_name else ''}</div>
+                  <div style="font-family:{_FONT_DISPLAY};font-size:38px;line-height:1.05;font-weight:800;letter-spacing:-0.04em;color:#070707;">{amount_text}</div>
+                </td>
+                <td align="right" style="padding:20px 22px;vertical-align:top;white-space:nowrap;">
+                  <span style="display:inline-block;padding:6px 10px;background:{stamp_color};color:{stamp_fg};border:1.5px solid #070707;font-family:{_FONT_MONO};font-size:9.5px;font-weight:700;letter-spacing:0.1em;text-transform:uppercase;">{'VERIFIED' if is_alumni_eco else 'PAID &middot; SUCCESSFUL'}</span>
+                  <div style="font-family:{_FONT_MONO};font-size:9.5px;color:#6B7280;margin-top:8px;">Ref: {_esc(context.get('reference', '—'))}</div>
+                </td>
+              </tr>
+            </table>"""
             rows = [
-                ("Fund / Item" if is_alumni_eco else "Payment", payment_title),
+                ("Fund / Item" if is_alumni_eco else "Payment Item", payment_title),
                 ("Academic Session", session_name),
-                ("Reference", f"<span style='font-family:monospace;'>{_esc(context.get('reference', '—'))}</span>"),
-                ("Timestamp", _esc(context.get("date", "—"))),
-                ("Account", f"{recipient_name}"),
+                ("Reference", f"<span style='font-family:{_FONT_MONO};font-size:12px;'>{_esc(context.get('reference', '—'))}</span>"),
+                ("Date & Time", _esc(context.get("date", "—"))),
+                ("Payer", f"{recipient_name}"),
             ]
             body = f"""
             <p style="margin:0 0 18px;">Hello <strong>{recipient_name}</strong>, {'thank you for backing UI Industrial Engineering — your chapter contribution is verified.' if is_alumni_eco else 'your payment has been confirmed and logged cleanly on your student record.'}</p>
@@ -1492,8 +1538,19 @@ async def send_payment_receipt(
             "subtype": "pdf"
         }]
     
-    # Send email with attachment
-    return await service.send_email(to, subject, html, attachments=attachments)
+    # Send email with attachment and metadata headers
+    return await service.send_email(
+        to,
+        subject,
+        html,
+        attachments=attachments,
+        template_key=EmailTemplate.PAYMENT_RECEIPT.value,
+        metadata={
+            "X-IESAUI-Reference": str(reference),
+            "X-IESAUI-Ecosystem": str(eco),
+            "X-IESAUI-Session": str(session_name or ""),
+        },
+    )
 
 
 async def send_welcome_email(

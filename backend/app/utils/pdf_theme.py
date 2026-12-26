@@ -19,13 +19,20 @@ from typing import Optional
 
 _UTILS_DIR = os.path.dirname(os.path.abspath(__file__))
 _FONTS_DIR = os.path.join(_UTILS_DIR, "fonts")
-_LOGO_PATH = os.path.join(
+_ASSETS_DIR = os.path.join(_UTILS_DIR, "assets")
+_PUBLIC_IMAGES_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(_UTILS_DIR))),
-    "public", "assets", "images", "logo.png",
+    "public", "assets", "images",
 )
-_WATERMARK_PATH = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(_UTILS_DIR))),
-    "public", "assets", "images", "logo-watermark.png",
+_LOGO_PATH = (
+    os.path.join(_ASSETS_DIR, "logo.png")
+    if os.path.exists(os.path.join(_ASSETS_DIR, "logo.png"))
+    else os.path.join(_PUBLIC_IMAGES_DIR, "logo.png")
+)
+_WATERMARK_PATH = (
+    os.path.join(_ASSETS_DIR, "logo-watermark.png")
+    if os.path.exists(os.path.join(_ASSETS_DIR, "logo-watermark.png"))
+    else os.path.join(_PUBLIC_IMAGES_DIR, "logo-watermark.png")
 )
 DEFAULT_AUTHOR = "IESAUI — Dept. of Industrial & Production Engineering, University of Ibadan"
 DEFAULT_CREATOR = "iesaui® Portal Document Engine"

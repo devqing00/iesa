@@ -59,8 +59,10 @@ def generate_visual_ticket(
     Downloads a ticket template, overlays QR code and text, and returns a PNG buffer.
     """
     try:
-        # 1. Fetch template image (with local disk cache)
-        cache_path = os.path.join(os.path.dirname(__file__), "cached_template.png")
+        # 1. Fetch template image (with URL-keyed local disk cache so new events never reuse stale templates)
+        import hashlib
+        url_hash = hashlib.sha256(str(template_url or "").encode("utf-8")).hexdigest()[:12]
+        cache_path = os.path.join(os.path.dirname(__file__), f"cached_template_{url_hash}.png")
         if os.path.exists(cache_path):
             base_image = Image.open(cache_path).convert("RGBA")
         else:
