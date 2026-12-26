@@ -31,14 +31,17 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 
   // Set initial state based on screen width (SSR-safe)
   useEffect(() => {
-    const isLg = window.innerWidth >= LG_BREAKPOINT;
-    setIsExpanded(isLg);
+    const id = setTimeout(() => {
+      setIsExpanded(window.innerWidth >= LG_BREAKPOINT);
+    }, 0);
+    return () => clearTimeout(id);
   }, []); // runs once on mount
 
   // Auto-close on route change — only on mobile/tablet (< lg)
   useEffect(() => {
     if (typeof window !== "undefined" && window.innerWidth < LG_BREAKPOINT) {
-      setIsExpanded(false);
+      const id = setTimeout(() => setIsExpanded(false), 0);
+      return () => clearTimeout(id);
     }
   }, [pathname]);
 

@@ -10,7 +10,7 @@ export function RateLimitOverlay() {
   const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    setMounted(true);
+    const id = setTimeout(() => setMounted(true), 0);
     
     const handleRateLimit = (e: Event) => {
       const customEvent = e as CustomEvent<{ retryAfter: number; message?: string }>;
@@ -22,7 +22,10 @@ export function RateLimitOverlay() {
     };
 
     window.addEventListener("rate-limit-exceeded", handleRateLimit);
-    return () => window.removeEventListener("rate-limit-exceeded", handleRateLimit);
+    return () => {
+      clearTimeout(id);
+      window.removeEventListener("rate-limit-exceeded", handleRateLimit);
+    };
   }, []);
 
   useEffect(() => {

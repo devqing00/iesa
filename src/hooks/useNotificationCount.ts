@@ -30,13 +30,20 @@ export function useNotificationCount() {
   }, [getAccessToken, user]);
 
   useEffect(() => {
-    refresh();
-    const interval = setInterval(refresh, 5 * 60 * 1000);
+    const initialTimer = setTimeout(() => {
+      void refresh();
+    }, 0);
+    const interval = setInterval(() => {
+      void refresh();
+    }, 5 * 60 * 1000);
 
-    const handleSSE = () => refresh();
+    const handleSSE = () => {
+      void refresh();
+    };
     window.addEventListener("sse:notification", handleSSE);
 
     return () => {
+      clearTimeout(initialTimer);
       clearInterval(interval);
       window.removeEventListener("sse:notification", handleSSE);
     };

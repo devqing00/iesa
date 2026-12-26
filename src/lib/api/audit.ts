@@ -12,8 +12,8 @@ export interface AuditLogResponse {
     id?: string;
   };
   sessionId?: string;
-  details: Record<string, any>;
-  metadata: Record<string, any>;
+  details: Record<string, unknown>;
+  metadata: Record<string, unknown>;
   timestamp: string;
 }
 

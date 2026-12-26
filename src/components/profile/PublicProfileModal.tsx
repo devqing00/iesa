@@ -12,9 +12,24 @@ interface PublicProfileModalProps {
   onMessage?: (user: { id: string; name: string; email: string }) => void;
 }
 
+interface PublicProfileData {
+  firstName?: string;
+  lastName?: string;
+  email?: string;
+  role?: string;
+  level?: string;
+  currentLevel?: string;
+  matricNumber?: string;
+  department?: string;
+  bio?: string;
+  profilePicture?: string;
+  profilePhotoURL?: string;
+  [key: string]: unknown;
+}
+
 export default function PublicProfileModal({ userId, isOpen, onClose, onMessage }: PublicProfileModalProps) {
   const [loading, setLoading] = useState(false);
-  const [profile, setProfile] = useState<any>(null);
+  const [profile, setProfile] = useState<PublicProfileData | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { firebaseUser } = useAuth();
 
@@ -36,10 +51,10 @@ export default function PublicProfileModal({ userId, isOpen, onClose, onMessage 
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!res.ok) throw new Error("Could not load user profile");
-      const data = await res.json();
+      const data = (await res.json()) as PublicProfileData;
       setProfile(data);
-    } catch (err: any) {
-      setError(err.message || "Failed to load profile.");
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : "Failed to load profile.");
     } finally {
       setLoading(false);
     }

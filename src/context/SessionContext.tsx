@@ -115,9 +115,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
       const activeSession: Session = await response.json();
       
       // Ensure we have an 'id' field (handle both _id and id from backend)
+      const rawActive = activeSession as Session & { _id?: string };
       const normalizedSession: Session = {
         ...activeSession,
-        id: activeSession.id || (activeSession as any)._id,
+        id: activeSession.id || rawActive._id || "",
       };
       
       setCurrentSession(normalizedSession);
@@ -161,9 +162,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
         const session: Session = await response.json();
         
         // Ensure we have an 'id' field (handle both _id and id from backend)
+        const rawSession = session as Session & { _id?: string };
         const normalizedSession: Session = {
           ...session,
-          id: session.id || (session as any)._id,
+          id: session.id || rawSession._id || "",
         };
         
         setCurrentSession(normalizedSession);
@@ -207,9 +209,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
 
           if (response.ok) {
             const activeSession: Session = await response.json();
+            const rawActive = activeSession as Session & { _id?: string };
             const normalizedSession: Session = {
               ...activeSession,
-              id: activeSession.id || (activeSession as any)._id,
+              id: activeSession.id || rawActive._id || "",
             };
             setCurrentSession(normalizedSession);
             localStorage.setItem("currentSessionId", normalizedSession.id);
@@ -227,9 +230,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
 
           if (response.ok) {
             const session: Session = await response.json();
+            const rawSession = session as Session & { _id?: string };
             const normalizedSession: Session = {
               ...session,
-              id: session.id || (session as any)._id,
+              id: session.id || rawSession._id || "",
             };
             setCurrentSession(normalizedSession);
             localStorage.setItem("currentSessionId", normalizedSession.id);

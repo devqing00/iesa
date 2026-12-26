@@ -1182,8 +1182,12 @@ class EmailService:
                 for att in attachments:
                     att_name = _esc(att.get("name", "Attachment"))
                     att_url = _esc(att.get("url", "#"))
+                    att_size = att.get("size")
+                    size_label = ""
+                    if isinstance(att_size, (int, float)) and att_size > 0:
+                        size_label = f' <span style="font-weight:400;color:#6B7280;">({round(att_size / 1024)} KB)</span>'
                     att_items.append(
-                        f'<a href="{att_url}" class="btn-att" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 12px;background:#FAFAFA;border:2px solid #070707;text-decoration:none;color:#070707 !important;font-size:12px;font-weight:700;">📎 {att_name}</a>'
+                        f'<a href="{att_url}" class="btn-att" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin:4px 8px 4px 0;padding:8px 12px;background:#FAFAFA;border:2px solid #070707;text-decoration:none;color:#070707 !important;font-size:12px;font-weight:700;">📎 {att_name}{size_label}</a>'
                     )
                 if att_items:
                     attachments_html = f'<div style="margin-top:20px;padding-top:14px;border-top:2px solid #070707;"><div style="font-family:\'Courier New\',Courier,monospace;font-size:10px;font-weight:800;letter-spacing:0.12em;text-transform:uppercase;color:#6B7280;margin-bottom:8px;">ATTACHMENTS</div>{"".join(att_items)}</div>'

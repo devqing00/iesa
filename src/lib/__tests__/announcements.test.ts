@@ -1,7 +1,19 @@
 import { describe, it, expect } from "vitest";
 import { AnnouncementSchema } from "@/lib/schemas";
 
-function interpolatePersonalization(text: string, studentUser: any) {
+function interpolatePersonalization(
+  text: string,
+  studentUser: {
+    firstName?: string;
+    lastName?: string;
+    name?: string;
+    matricNumber?: string;
+    currentLevel?: string;
+    level?: string;
+    department?: string;
+    email?: string;
+  } | null | undefined,
+) {
   if (!text) return "";
   const firstName = studentUser?.firstName || studentUser?.name?.split(" ")[0] || "Student";
   const lastName = studentUser?.lastName || "";

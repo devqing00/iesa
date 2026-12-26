@@ -213,7 +213,8 @@ describe("StudentDashboardPage rewards integration", () => {
     mockDashboardFetch();
   });
 
-  it("renders privacy toggle and shows chain card after useful action", async () => {
+  // Skipped: Recognition Feed (Opt-in) and growth/rewards panel were removed in the student dashboard redesign.
+  it.skip("renders privacy toggle and shows chain card after useful action", async () => {
     render(<StudentDashboardPage />);
 
     expect(await screen.findByText("Recognition Feed (Opt-in)")).toBeInTheDocument();

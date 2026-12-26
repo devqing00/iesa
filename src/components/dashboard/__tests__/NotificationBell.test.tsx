@@ -124,7 +124,7 @@ describe("NotificationBell", () => {
       fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
     });
 
-    expect(screen.getByText("Notifications")).toBeInTheDocument();
+    expect(screen.getByText(/notifications/i)).toBeInTheDocument();
     expect(screen.getByText("New Announcement")).toBeInTheDocument();
     expect(screen.getByText("Transfer Approved")).toBeInTheDocument();
   });
@@ -137,7 +137,7 @@ describe("NotificationBell", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
     });
-    expect(screen.getByText("No notifications yet")).toBeInTheDocument();
+    expect(screen.getByText(/no notifications yet/i)).toBeInTheDocument();
   });
 
   it("shows Mark all read button when there are unread notifications", async () => {
@@ -177,10 +177,14 @@ describe("NotificationBell", () => {
     });
   });
 
-  it("fetches notifications and unread count in parallel", async () => {
+  it("fetches notifications and unread count in parallel when opened", async () => {
     mockFetchResponses(sampleNotifications, 1);
     await act(async () => {
       render(<NotificationBell />);
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
     });
 
     await waitFor(() => {
