@@ -1509,45 +1509,6 @@ async def _delete_user_account_data(db, user_id: str) -> None:
     await users.delete_one({"_id": ObjectId(user_id)})
 
 
-@router.delete("/{user_id}")
-async def delete_user_by_admin(
-    user_id: str,
-    request: Request,
-    admin_user: dict = Depends(require_permission("user:delete")),
-):
-    """Permanently delete a user account as an admin."""
-    if not ObjectId.is_valid(user_id):
-        raise HTTPException(status_code=400, detail="Invalid user ID format")
-
-    admin_id = str(admin_user.get("_id") or admin_user.get("id", ""))
-    if user_id == admin_id:
-        raise HTTPException(status_code=400, detail="Cannot delete your own account via admin endpoint")
-
-    db = get_database()
-    users = db["users"]
-    target_user = await users.find_one({"_id": ObjectId(user_id)})
-    if not target_user:
-        raise HTTPException(status_code=404, detail=f"User {user_id} not found")
-
-    await _delete_user_account_data(db, user_id)
-
-    await AuditLogger.log(
-        action="user.deleted_by_admin",
-        actor_id=admin_user.get("_id") or admin_user.get("id", "unknown"),
-        actor_email=admin_user.get("email", "unknown"),
-        resource_type="user",
-        resource_id=user_id,
-        details={
-            "target_email": target_user.get("email"),
-            "target_name": f"{target_user.get('firstName', '')} {target_user.get('lastName', '')}".strip(),
-        },
-        ip_address=request.client.host if request.client else None,
-        user_agent=request.headers.get("user-agent"),
-    )
-
-    return {"message": "User deleted successfully"}
-
-
 @router.delete("/me")
 async def delete_account(
     request: Request,
@@ -1596,6 +1557,45 @@ async def delete_account(
     )
 
     return {"message": "Account deleted successfully"}
+
+
+@router.delete("/{user_id}")
+async def delete_user_by_admin(
+    user_id: str,
+    request: Request,
+    admin_user: dict = Depends(require_permission("user:delete")),
+):
+    """Permanently delete a user account as an admin."""
+    if not ObjectId.is_valid(user_id):
+        raise HTTPException(status_code=400, detail="Invalid user ID format")
+
+    admin_id = str(admin_user.get("_id") or admin_user.get("id", ""))
+    if user_id == admin_id:
+        raise HTTPException(status_code=400, detail="Cannot delete your own account via admin endpoint")
+
+    db = get_database()
+    users = db["users"]
+    target_user = await users.find_one({"_id": ObjectId(user_id)})
+    if not target_user:
+        raise HTTPException(status_code=404, detail=f"User {user_id} not found")
+
+    await _delete_user_account_data(db, user_id)
+
+    await AuditLogger.log(
+        action="user.deleted_by_admin",
+        actor_id=admin_user.get("_id") or admin_user.get("id", "unknown"),
+        actor_email=admin_user.get("email", "unknown"),
+        resource_type="user",
+        resource_id=user_id,
+        details={
+            "target_email": target_user.get("email"),
+            "target_name": f"{target_user.get('firstName', '')} {target_user.get('lastName', '')}".strip(),
+        },
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    return {"message": "User deleted successfully"}
 
 
 @router.post("/batch-onboarding-emails")

@@ -957,7 +957,7 @@ class EmailService:
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td style="vertical-align:middle;width:54px;padding-right:12px;">
-                    <img src="{logo_url}" width="44" height="44" alt="IESA" style="display:block;width:44px;height:44px;border:1.5px solid #FFFFFF;background:#FFFFFF;outline:none;text-decoration:none;">
+                    <img src="{logo_url}" width="44" height="44" alt="IESA" style="display:block;width:44px;height:44px;border:0;outline:none;text-decoration:none;">
                   </td>
                   <td style="vertical-align:middle;">
                     <div style="font-family:{_FONT_DISPLAY};font-size:24px;line-height:1.05;font-weight:800;letter-spacing:-0.04em;color:#FFFFFF;">iesaui<sup style="font-size:12px;color:{t['accent']};">&reg;</sup></div>

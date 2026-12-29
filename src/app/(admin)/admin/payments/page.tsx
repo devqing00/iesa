@@ -353,7 +353,7 @@ function AdminPaymentsPage() {
     try {
       const token = await getAccessToken();
       if (!token) return;
-      const res = await fetch(getApiUrl("/api/v1/settings"), {
+      const res = await fetch(getApiUrl("/api/v1/settings/"), {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -483,7 +483,7 @@ function AdminPaymentsPage() {
     (async () => {
       try {
         const token = await getAccessToken();
-        const res = await fetch(getApiUrl("/api/v1/events?upcoming_only=true&limit=50"), {
+        const res = await fetch(getApiUrl("/api/v1/events/?upcoming_only=true&limit=50"), {
           headers: { Authorization: `Bearer ${token}` },
         });
         if (res.ok) {
@@ -503,7 +503,7 @@ function AdminPaymentsPage() {
     try {
       const token = await getAccessToken();
       if (!token) return;
-      const res = await fetch(getApiUrl(`/api/v1/settings?onlinePaymentEnabled=${enabled}`), {
+      const res = await fetch(getApiUrl(`/api/v1/settings/?onlinePaymentEnabled=${enabled}`), {
         method: "PATCH",
         headers: { Authorization: `Bearer ${token}` },
       });
@@ -2655,7 +2655,7 @@ function AdminPaymentsPage() {
           existingConfig={selectedPayment.ticketConfig}
           onClose={() => setShowTicketConfig(false)}
           onConfigSaved={() => {
-            void mutate(getApiUrl("/api/v1/payments"));
+            void mutate(getApiUrl("/api/v1/payments/"));
           }}
         />
       )}

@@ -463,9 +463,47 @@ class TelemetryMiddleware(BaseHTTPMiddleware):
                 })
 
 
+class TrailingSlashNormalizeMiddleware:
+    """
+    Pure-ASGI trailing-slash path normalizer.
+
+    Prevents FastAPI from emitting 307 Temporary Redirects when a client omits or
+    adds a trailing slash on a root router path (e.g. PATCH /api/v1/settings ->
+    /api/v1/settings/). Cross-origin 307 redirects strip the Authorization header
+    in browsers (causing spurious 401 Not authenticated) and can downgrade HTTPS
+    to HTTP behind reverse proxies like Heroku.
+    """
+
+    def __init__(self, asgi_app):
+        self.app = asgi_app
+        self._exact_paths: set[str] | None = None
+
+    def _get_exact_paths(self) -> set[str]:
+        if self._exact_paths is None:
+            self._exact_paths = {
+                r.path for r in app.routes if hasattr(r, "path") and isinstance(r.path, str)
+            }
+        return self._exact_paths
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http":
+            path = scope.get("path", "")
+            if path and path != "/":
+                exact = self._get_exact_paths()
+                if path not in exact:
+                    alt = path.rstrip("/") if path.endswith("/") else f"{path}/"
+                    if alt in exact:
+                        scope = dict(scope)
+                        scope["path"] = alt
+                        if "raw_path" in scope and isinstance(scope["raw_path"], (bytes, bytearray)):
+                            scope["raw_path"] = alt.encode("latin-1")
+        await self.app(scope, receive, send)
+
+
 app.add_middleware(LimitRequestBodyMiddleware)
 app.add_middleware(SensitiveNoStoreMiddleware)
 app.add_middleware(TelemetryMiddleware)
+app.add_middleware(TrailingSlashNormalizeMiddleware)
 
 # Setup Sentry (if SENTRY_DSN configured)
 if os.getenv("SENTRY_DSN"):
