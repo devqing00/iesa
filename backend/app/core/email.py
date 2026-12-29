@@ -902,7 +902,7 @@ class EmailService:
             </table>
             """
 
-        logo_url = escape(_public_asset_url("/assets/images/logo.png"))
+        logo_url = escape(_public_asset_url("/assets/images/logo-mail-badge.png"))
         watermark_url = escape(_public_asset_url("/assets/images/logo-watermark.png"))
         meta_desc = escape(str(preheader or headline))
         return f"""<!DOCTYPE html>
@@ -910,6 +910,8 @@ class EmailService:
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light only">
+  <meta name="supported-color-schemes" content="light only">
   <meta name="author" content="iesaui® — Dept. of Industrial &amp; Production Engineering, University of Ibadan">
   <meta name="application-name" content="iesaui®">
   <meta name="generator" content="iesaui® Portal Mailer">
@@ -955,13 +957,7 @@ class EmailService:
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
                 <tr>
                   <td style="vertical-align:middle;width:54px;padding-right:12px;">
-                    <table role="presentation" cellpadding="0" cellspacing="0" border="0">
-                      <tr>
-                        <td style="width:42px;height:42px;background:#FFFFFF;border:1.5px solid #FFFFFF;padding:4px;text-align:center;vertical-align:middle;">
-                          <img src="{logo_url}" width="34" height="34" alt="IESA" style="display:block;width:34px;height:34px;border:0;outline:none;text-decoration:none;object-fit:contain;">
-                        </td>
-                      </tr>
-                    </table>
+                    <img src="{logo_url}" width="44" height="44" alt="IESA" style="display:block;width:44px;height:44px;border:1.5px solid #FFFFFF;background:#FFFFFF;outline:none;text-decoration:none;">
                   </td>
                   <td style="vertical-align:middle;">
                     <div style="font-family:{_FONT_DISPLAY};font-size:24px;line-height:1.05;font-weight:800;letter-spacing:-0.04em;color:#FFFFFF;">iesaui<sup style="font-size:12px;color:{t['accent']};">&reg;</sup></div>

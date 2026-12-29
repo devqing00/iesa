@@ -25,6 +25,8 @@ export interface BankTransfer {
   studentId: string;
   studentName: string;
   studentEmail: string;
+  studentLevel?: string;
+  studentMatric?: string;
   paymentId: string;
   paymentTitle: string;
   sessionId: string;

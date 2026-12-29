@@ -544,9 +544,10 @@ async def list_receipt_upload_issues(
 async def list_all_transfers(
     status: Optional[str] = Query(None, description="Filter by status: pending|approved|rejected"),
     session_id: Optional[str] = Query(None, description="Filter by session"),
-    limit: int = Query(100, ge=1, le=500),
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    limit: int = Query(200, ge=1, le=500),
 ):
-    """List all bank transfer submissions (admin)."""
+    """List all bank transfer submissions (admin) enriched with student level and matric."""
     db = get_database()
     query: dict = {}
     if status:
@@ -559,6 +560,32 @@ async def list_all_transfers(
     async for t in cursor:
         t["_id"] = str(t["_id"])
         transfers.append(t)
+
+    # Batch-enrich studentLevel & studentMatric from users
+    student_oids = list({
+        ObjectId(str(t["studentId"]))
+        for t in transfers
+        if t.get("studentId") and ObjectId.is_valid(str(t["studentId"]))
+    })
+    if student_oids:
+        u_map = {}
+        async for u in db.users.find({"_id": {"$in": student_oids}}, {"currentLevel": 1, "matricNumber": 1}):
+            u_map[str(u["_id"])] = u
+        for t in transfers:
+            u = u_map.get(str(t.get("studentId") or ""))
+            if u:
+                raw_lvl = u.get("currentLevel")
+                if raw_lvl:
+                    s_lvl = str(raw_lvl).strip().upper()
+                    t["studentLevel"] = f"{s_lvl}L" if s_lvl in {"100", "200", "300", "400", "500"} else s_lvl
+                if u.get("matricNumber"):
+                    t["studentMatric"] = u["matricNumber"]
+
+    if level and level.strip().lower() not in {"all", ""}:
+        norm_target = level.strip().upper()
+        if norm_target in {"100", "200", "300", "400", "500"}:
+            norm_target = f"{norm_target}L"
+        transfers = [t for t in transfers if str(t.get("studentLevel") or "").upper() == norm_target]
 
     missing_sids = list({
         str(t.get("sessionId")) for t in transfers
@@ -694,10 +721,11 @@ async def review_transfer(
             "paidAt": datetime.now(timezone.utc),
         })
 
-    # Invalidate caches so dashboard payment counts refresh immediately
+    # Invalidate caches so dashboard & payment analytics refresh immediately
     try:
         from app.core.cache import cache_delete, cache_delete_pattern
         await cache_delete("admin_stats")
+        await cache_delete_pattern("admin_stats:payment_analytics*")
         await cache_delete_pattern("student_dashboard:*")
     except Exception:
         pass

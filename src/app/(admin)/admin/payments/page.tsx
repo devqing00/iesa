@@ -47,6 +47,10 @@ import TicketConfigModal from "@/components/admin/TicketConfigModal";
 import { PaymentCheckInModal } from "@/components/payments/PaymentCheckInModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
 import {
+  PaymentAnalyticsCharts,
+  type PaymentAnalyticsData,
+} from "@/components/admin/PaymentAnalyticsCharts";
+import {
   ADMIN_INPUT,
   ADMIN_LABEL,
   ADMIN_PANEL,
@@ -115,6 +119,7 @@ interface PaidStudent {
   firstName: string;
   lastName: string;
   email: string;
+  phone?: string;
   matricNumber: string;
   level: string;
   paidAt: string | null;
@@ -122,30 +127,27 @@ interface PaidStudent {
   reference: string;
 }
 
-interface PaymentAnalytics {
-  sessionName: string;
-  totalCollected: number;
-  totalCollectedOnline: number;
-  totalCollectedPaystack: number;
-  totalCollectedTransfer: number;
-  totalExpected: number;
-  collectionRate: number;
-  byCategory: {
-    category: string;
-    title: string;
-    amount: number;
-    paidCount: number;
-    totalTarget: number;
-  }[];
-  monthlyTrend: { month: string; amount: number; count: number }[];
-  paymentDues: {
-    id: string;
-    title: string;
-    amount: number;
-    category: string;
-    paidCount: number;
-    deadline: string;
-  }[];
+interface UnpaidStudent {
+  uid: string;
+  firstName: string;
+  lastName: string;
+  name?: string;
+  email: string;
+  phone?: string;
+  matricNumber: string;
+  level: string;
+  amountDue: number;
+  hasPendingTransfer: boolean;
+}
+
+type PaymentAnalytics = PaymentAnalyticsData;
+
+const LEVELS = ["100L", "200L", "300L", "400L", "500L"] as const;
+
+function normalizeLevel(raw?: string | number | null): string {
+  const s = String(raw ?? "").trim().toUpperCase();
+  if (["100", "200", "300", "400", "500"].includes(s)) return `${s}L`;
+  return s;
 }
 
 interface EventOption {
@@ -250,6 +252,12 @@ function AdminPaymentsPage() {
   const [selectedPayment, setSelectedPayment] = useState<Payment | null>(null);
   const [paidStudents, setPaidStudents] = useState<PaidStudent[]>([]);
   const [paidStudentsLoading, setPaidStudentsLoading] = useState(false);
+  const [unpaidStudents, setUnpaidStudents] = useState<UnpaidStudent[]>([]);
+  const [unpaidStudentsLoading, setUnpaidStudentsLoading] = useState(false);
+  const [rosterTab, setRosterTab] = useState<"paid" | "unpaid">("paid");
+  const [rosterLevelFilter, setRosterLevelFilter] = useState<string>("all");
+  const [rosterSearch, setRosterSearch] = useState<string>("");
+  const [exportingRosterKey, setExportingRosterKey] = useState<string | null>(null);
   const [editingPayment, setEditingPayment] = useState(false);
   const [editForm, setEditForm] = useState({
     title: "",
@@ -273,6 +281,7 @@ function AdminPaymentsPage() {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [txnLoading, setTxnLoading] = useState(false);
   const [txnStatusFilter, setTxnStatusFilter] = useState("all");
+  const [txnLevelFilter, setTxnLevelFilter] = useState("all");
   const [txnSortKey, setTxnSortKey] = useState<SortKey>("date");
   const [txnSortDir, setTxnSortDir] = useState<SortDir>("desc");
   const [txnPage, setTxnPage] = useState(1);
@@ -285,6 +294,7 @@ function AdminPaymentsPage() {
   const [bankTransfers, setBankTransfers] = useState<BankTransfer[]>([]);
   const [bankTransferLoading, setBankTransferLoading] = useState(false);
   const [transferStatusFilter, setTransferStatusFilter] = useState("all");
+  const [transferLevelFilter, setTransferLevelFilter] = useState("all");
   const [btSortKey, setBtSortKey] = useState<SortKey>("date");
   const [btSortDir, setBtSortDir] = useState<SortDir>("desc");
   const [transferPage, setTransferPage] = useState(1);
@@ -314,6 +324,7 @@ function AdminPaymentsPage() {
   /* ── Analytics Tab ── */
   const [analytics, setAnalytics] = useState<PaymentAnalytics | null>(null);
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsSessionId, setAnalyticsSessionId] = useState<string>("");
 
   /* ─── Fetchers ──────────────────────────────────────────────── */
 
@@ -433,12 +444,14 @@ function AdminPaymentsPage() {
     }
   }, []);
 
-  const fetchAnalytics = useCallback(async () => {
+  const fetchAnalytics = useCallback(async (sessionOverride?: string) => {
     setAnalyticsLoading(true);
     try {
       const token = await getAccessToken();
       if (!token) return;
-      const res = await fetch(getApiUrl("/api/v1/admin/payment-analytics"), {
+      const sid = sessionOverride !== undefined ? sessionOverride : analyticsSessionId;
+      const qs = sid ? `?session_id=${encodeURIComponent(sid)}` : "";
+      const res = await fetch(getApiUrl(`/api/v1/admin/payment-analytics${qs}`), {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -450,7 +463,7 @@ function AdminPaymentsPage() {
     } finally {
       setAnalyticsLoading(false);
     }
-  }, [getAccessToken]);
+  }, [getAccessToken, analyticsSessionId]);
 
   useEffect(() => {
     void fetchSessions();
@@ -544,8 +557,15 @@ function AdminPaymentsPage() {
     }
   };
 
-  const openPaymentDetail = async (payment: Payment) => {
+  const openPaymentDetail = async (
+    payment: Payment,
+    initialTab: "paid" | "unpaid" = "paid",
+    initialLevel = "all",
+  ) => {
     setSelectedPayment(payment);
+    setRosterTab(initialTab);
+    setRosterLevelFilter(initialLevel);
+    setRosterSearch("");
     setEditingPayment(false);
     setEditForm({
       title: payment.title || "",
@@ -555,19 +575,142 @@ function AdminPaymentsPage() {
       mandatory: payment.mandatory ?? true,
     });
     setPaidStudentsLoading(true);
+    setUnpaidStudentsLoading(true);
     setPaidStudents([]);
+    setUnpaidStudents([]);
     try {
       const token = await getAccessToken();
       if (!token) return;
-      const res = await fetch(getApiUrl(`/api/v1/payments/${payment._id}/paid-students`), {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (res.ok) setPaidStudents(await res.json());
+      const headers = { Authorization: `Bearer ${token}` };
+      const [paidRes, unpaidRes] = await Promise.all([
+        fetch(getApiUrl(`/api/v1/payments/${payment._id}/paid-students`), { headers }),
+        fetch(getApiUrl(`/api/v1/payments/${payment._id}/unpaid-students`), { headers }),
+      ]);
+      if (paidRes.ok) setPaidStudents(await paidRes.json());
+      if (unpaidRes.ok) setUnpaidStudents(await unpaidRes.json());
     } catch (err) {
-      toast.error(getErrorMessage(err, "Failed to load paid students"));
+      toast.error(getErrorMessage(err, "Failed to load payment rosters"));
     } finally {
       setPaidStudentsLoading(false);
+      setUnpaidStudentsLoading(false);
     }
+  };
+
+  const downloadPaymentRoster = async (
+    kind: "paid" | "unpaid",
+    format: "csv" | "pdf",
+  ) => {
+    if (!selectedPayment) return;
+    const key = `${kind}-${format}`;
+    setExportingRosterKey(key);
+    try {
+      const token = await getAccessToken();
+      if (!token) return;
+      const params = new URLSearchParams();
+      if (rosterLevelFilter !== "all") params.set("level", rosterLevelFilter);
+      const qs = params.toString() ? `?${params}` : "";
+      const res = await fetch(
+        getApiUrl(`/api/v1/payments/${selectedPayment._id}/${kind}-students/${format}${qs}`),
+        { headers: { Authorization: `Bearer ${token}` } },
+      );
+      if (!res.ok) await throwApiError(res, `export ${kind} ${format.toUpperCase()}`);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      const safeTitle = (selectedPayment.title || "Payment").replace(/[^a-zA-Z0-9_-]+/g, "_").slice(0, 28);
+      const lvlTag = rosterLevelFilter !== "all" ? `_${rosterLevelFilter}` : "";
+      a.download = `${kind === "paid" ? "Paid" : "Unpaid"}_${safeTitle}${lvlTag}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast.success(
+        `Exported ${kind} roster${rosterLevelFilter !== "all" ? ` (${rosterLevelFilter})` : ""} as ${format.toUpperCase()}`,
+      );
+    } catch (err) {
+      toast.error(getErrorMessage(err, `Failed to export ${kind} ${format.toUpperCase()}`));
+    } finally {
+      setExportingRosterKey(null);
+    }
+  };
+
+  const exportTransfersCSV = () => {
+    const rows = sortedBankTransfers;
+    if (rows.length === 0) {
+      toast.info("No bank transfers to export for current filter");
+      return;
+    }
+    const header = ["Student", "Email", "Matric", "Level", "Due", "Session", "Amount (NGN)", "Sender Bank", "Sender Name", "Reference", "Status", "Submitted At"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      header.map(esc).join(","),
+      ...rows.map((tr) =>
+        [
+          tr.studentName,
+          tr.studentEmail,
+          tr.studentMatric || "",
+          tr.studentLevel || "",
+          tr.paymentTitle,
+          tr.sessionName || "",
+          tr.amount,
+          tr.senderBank,
+          tr.senderName,
+          tr.transactionReference || "",
+          tr.status,
+          tr.createdAt,
+        ].map(esc).join(","),
+      ),
+    ].join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const lvlTag = transferLevelFilter !== "all" ? `_${transferLevelFilter}` : "";
+    a.download = `BankTransfers_${transferStatusFilter}${lvlTag}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${rows.length} bank transfers`);
+  };
+
+  const exportTransactionsCSV = () => {
+    const rows = sortedTransactions;
+    if (rows.length === 0) {
+      toast.info("No transactions to export for current filter");
+      return;
+    }
+    const header = ["Student", "Email", "Level", "Payment", "Session", "Reference", "Amount (NGN)", "Channel", "Status", "Date"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      header.map(esc).join(","),
+      ...rows.map((t) =>
+        [
+          t.user ? `${t.user.firstName} ${t.user.lastName}` : t.studentName || "",
+          t.user?.email || t.studentEmail || "",
+          normalizeLevel(t.studentLevel),
+          t.paymentTitle || t.paymentCategory || "",
+          t.sessionName || "",
+          t.reference,
+          t.amount,
+          t.channel || "",
+          t.status,
+          t.paidAt || t.createdAt,
+        ].map(esc).join(","),
+      ),
+    ].join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    const lvlTag = txnLevelFilter !== "all" ? `_${txnLevelFilter}` : "";
+    a.download = `OnlineTransactions_${txnStatusFilter}${lvlTag}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${rows.length} transactions`);
   };
 
   const handleEditPayment = async () => {
@@ -819,9 +962,12 @@ function AdminPaymentsPage() {
   );
 
   const sortedTransactions = useMemo(() => {
-    const list = transactions.filter(
-      (t) => txnStatusFilter === "all" || t.status === txnStatusFilter,
-    );
+    const list = transactions.filter((t) => {
+      const matchStatus = txnStatusFilter === "all" || t.status === txnStatusFilter;
+      const matchLevel =
+        txnLevelFilter === "all" || normalizeLevel(t.studentLevel) === txnLevelFilter;
+      return matchStatus && matchLevel;
+    });
     list.sort((a, b) => {
       if (txnSortKey === "date") return sortCompare(a.createdAt, b.createdAt, txnSortDir);
       if (txnSortKey === "name") {
@@ -832,17 +978,49 @@ function AdminPaymentsPage() {
       return sortCompare(a.amount, b.amount, txnSortDir);
     });
     return list;
-  }, [transactions, txnStatusFilter, txnSortKey, txnSortDir]);
+  }, [transactions, txnStatusFilter, txnLevelFilter, txnSortKey, txnSortDir]);
 
   const sortedBankTransfers = useMemo(() => {
-    const list = [...bankTransfers];
+    const list = bankTransfers.filter(
+      (t) =>
+        transferLevelFilter === "all" ||
+        normalizeLevel(t.studentLevel) === transferLevelFilter,
+    );
     list.sort((a, b) => {
       if (btSortKey === "date") return sortCompare(a.createdAt, b.createdAt, btSortDir);
       if (btSortKey === "name") return sortCompare(a.studentName, b.studentName, btSortDir);
       return sortCompare(a.amount, b.amount, btSortDir);
     });
     return list;
-  }, [bankTransfers, btSortKey, btSortDir]);
+  }, [bankTransfers, transferLevelFilter, btSortKey, btSortDir]);
+
+  const filteredPaidRoster = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return paidStudents.filter((s) => {
+      const matchLvl =
+        rosterLevelFilter === "all" || normalizeLevel(s.level) === rosterLevelFilter;
+      const matchQ =
+        !q ||
+        `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) ||
+        (s.matricNumber || "").toLowerCase().includes(q) ||
+        (s.email || "").toLowerCase().includes(q);
+      return matchLvl && matchQ;
+    });
+  }, [paidStudents, rosterLevelFilter, rosterSearch]);
+
+  const filteredUnpaidRoster = useMemo(() => {
+    const q = rosterSearch.trim().toLowerCase();
+    return unpaidStudents.filter((s) => {
+      const matchLvl =
+        rosterLevelFilter === "all" || normalizeLevel(s.level) === rosterLevelFilter;
+      const matchQ =
+        !q ||
+        `${s.firstName} ${s.lastName}`.toLowerCase().includes(q) ||
+        (s.matricNumber || "").toLowerCase().includes(q) ||
+        (s.email || "").toLowerCase().includes(q);
+      return matchLvl && matchQ;
+    });
+  }, [unpaidStudents, rosterLevelFilter, rosterSearch]);
 
   const totalDueValue = useMemo(() => payments.reduce((sum, p) => sum + p.amount, 0), [payments]);
   const pendingTransferCount = useMemo(
@@ -1231,14 +1409,40 @@ function AdminPaymentsPage() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                onClick={() => toggleSort("amount", btSortKey, btSortDir, setBtSortKey, setBtSortDir)}
-                className="inline-flex items-center gap-1.5 border border-white/15 px-3 py-1.5 font-mono text-[10px] uppercase tracking-[0.1em] text-white/65 hover:text-white cursor-pointer"
-              >
-                <ArrowUpDown className="h-3 w-3" />
-                <span>Sort: {btSortKey} ({btSortDir})</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={transferLevelFilter}
+                  onChange={(e) => {
+                    setTransferLevelFilter(e.target.value);
+                    setTransferPage(1);
+                  }}
+                  aria-label="Filter transfers by level"
+                  className={`${ADMIN_SELECT} w-36`}
+                >
+                  <option value="all">All Levels</option>
+                  {LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={() => toggleSort("amount", btSortKey, btSortDir, setBtSortKey, setBtSortDir)}
+                  className="inline-flex items-center gap-1.5 border border-white/15 px-3 py-2 font-mono text-[10px] uppercase tracking-[0.1em] text-white/65 hover:text-white cursor-pointer"
+                >
+                  <ArrowUpDown className="h-3 w-3" />
+                  <span>Sort: {btSortKey} ({btSortDir})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={exportTransfersCSV}
+                  className="inline-flex items-center gap-1.5 border border-white/15 bg-white/[0.04] hover:border-white px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.1em] text-white/80 hover:text-white cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export CSV</span>
+                </button>
+              </div>
             </div>
 
             <div className="relative min-h-[240px]">
@@ -1270,8 +1474,17 @@ function AdminPaymentsPage() {
                       paginatedBankTransfers.map((tr) => (
                         <tr key={tr._id} className="hover:bg-white/[0.03] transition-colors">
                           <td className="px-4 py-3.5">
-                            <p className="text-sm font-medium text-white">{tr.studentName}</p>
-                            <p className="font-mono text-[10.5px] text-white/45">{tr.senderBank} · {tr.senderName}</p>
+                            <div className="flex items-center gap-2">
+                              <p className="text-sm font-medium text-white">{tr.studentName}</p>
+                              {tr.studentLevel && (
+                                <span className="px-1.5 py-0.5 bg-white/[0.07] border border-white/15 font-mono text-[9px] font-bold text-white/75">
+                                  {tr.studentLevel}
+                                </span>
+                              )}
+                            </div>
+                            <p className="font-mono text-[10.5px] text-white/45">
+                              {tr.studentMatric ? `${tr.studentMatric} · ` : ""}{tr.senderBank} · {tr.senderName}
+                            </p>
                           </td>
                           <td className="px-4 py-3.5 text-xs text-white/75">
                             <p>{tr.paymentTitle}</p>
@@ -1385,6 +1598,20 @@ function AdminPaymentsPage() {
                   <option value="pending">Pending</option>
                   <option value="failed">Failed</option>
                 </select>
+                <select
+                  value={txnLevelFilter}
+                  onChange={(e) => {
+                    setTxnLevelFilter(e.target.value);
+                    setTxnPage(1);
+                  }}
+                  aria-label="Filter transactions by level"
+                  className={`${ADMIN_SELECT} w-36`}
+                >
+                  <option value="all">All Levels</option>
+                  {LEVELS.map((lvl) => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
                 <button
                   type="button"
                   onClick={() => toggleSort("date", txnSortKey, txnSortDir, setTxnSortKey, setTxnSortDir)}
@@ -1395,15 +1622,25 @@ function AdminPaymentsPage() {
                 </button>
               </div>
 
-              <button
-                type="button"
-                onClick={exportTransactionsPDF}
-                disabled={exportingTxnsPdf}
-                className="inline-flex items-center gap-2 border border-white/15 bg-white/[0.04] hover:border-white px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white/80 hover:text-white disabled:opacity-50 cursor-pointer"
-              >
-                {exportingTxnsPdf ? <GearSpinner size={13} tone="light" /> : <Download className="h-3.5 w-3.5" />}
-                <span>Export PDF</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={exportTransactionsCSV}
+                  className="inline-flex items-center gap-2 border border-white/15 bg-white/[0.04] hover:border-white px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Export CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={exportTransactionsPDF}
+                  disabled={exportingTxnsPdf}
+                  className="inline-flex items-center gap-2 border border-white/15 bg-white/[0.04] hover:border-white px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white/80 hover:text-white disabled:opacity-50 cursor-pointer"
+                >
+                  {exportingTxnsPdf ? <GearSpinner size={13} tone="light" /> : <Download className="h-3.5 w-3.5" />}
+                  <span>Export PDF</span>
+                </button>
+              </div>
             </div>
 
             <div className="relative min-h-[240px]">
@@ -1608,69 +1845,26 @@ function AdminPaymentsPage() {
               </div>
             ) : !analytics ? (
               <div className="border border-dashed border-white/15 py-16 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
-                No payment analytics available for the active session
+                No payment analytics available for the selected session
               </div>
             ) : (
-              <>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-                  {[
-                    { label: "Total Collected", val: formatNGN(analytics.totalCollected), color: "#84CC3D" },
-                    { label: "Expected Target", val: formatNGN(analytics.totalExpected), color: "#8E74D1" },
-                    { label: "Online Channel", val: formatNGN(analytics.totalCollectedOnline), color: "#3EA898" },
-                    { label: "Bank Transfers", val: formatNGN(analytics.totalCollectedTransfer), color: "#E0B434" },
-                  ].map((item) => (
-                    <div
-                      key={item.label}
-                      className="bg-[#0B0B0E] border border-white/12 p-4"
-                      style={{ borderTopWidth: 2, borderTopColor: item.color }}
-                    >
-                      <p className="font-mono text-[9.5px] uppercase tracking-[0.14em] text-white/45">{item.label}</p>
-                      <p className="font-display !font-medium text-2xl text-white mt-1.5 tabular-nums">{item.val}</p>
-                    </div>
-                  ))}
-                </div>
-
-                {/* Collection Progress */}
-                <div className="bg-[#0B0B0E] border border-white/12 p-5 space-y-2.5">
-                  <div className="flex items-center justify-between font-mono text-[10.5px] uppercase tracking-[0.14em]">
-                    <span className="text-white/55">Collection Rate · {analytics.sessionName}</span>
-                    <span className="font-bold text-[#84CC3D] tabular-nums">{analytics.collectionRate}%</span>
-                  </div>
-                  <div className="h-2 w-full bg-white/10 overflow-hidden">
-                    <div
-                      className="h-full bg-[#84CC3D]"
-                      style={{ width: `${Math.min(100, Math.max(0, analytics.collectionRate))}%` }}
-                    />
-                  </div>
-                </div>
-
-                {/* Category Breakdown */}
-                {analytics.byCategory.length > 0 && (
-                  <div className="bg-[#0B0B0E] border border-white/12 p-5 space-y-3">
-                    <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/50">
-                      Category Progress
-                    </p>
-                    <div className="space-y-3">
-                      {analytics.byCategory.map((cat) => {
-                        const pct = cat.totalTarget > 0 ? Math.min(100, Math.round((cat.paidCount / cat.totalTarget) * 100)) : 0;
-                        return (
-                          <div key={cat.category} className="space-y-1">
-                            <div className="flex items-center justify-between text-xs">
-                              <span className="text-white font-medium">{cat.category}</span>
-                              <span className="font-mono text-[10.5px] text-white/55 tabular-nums">
-                                {cat.paidCount} / {cat.totalTarget} ({pct}%)
-                              </span>
-                            </div>
-                            <div className="h-1.5 bg-white/10 overflow-hidden">
-                              <div className="h-full bg-[#3EA898]" style={{ width: `${pct}%` }} />
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-              </>
+              <PaymentAnalyticsCharts
+                data={analytics}
+                sessions={sessions}
+                selectedSessionId={analyticsSessionId}
+                onSelectSession={(sid) => {
+                  setAnalyticsSessionId(sid);
+                  void fetchAnalytics(sid);
+                }}
+                onInspectDue={(dueId, initialTab, level) => {
+                  const found = payments.find((p) => p._id === dueId || p.id === dueId);
+                  if (found) {
+                    void openPaymentDetail(found, initialTab || "paid", level || "all");
+                  } else {
+                    toast.info("Switch session filter on the Dues tab to inspect that payment");
+                  }
+                }}
+              />
             )}
           </div>
         )}
@@ -1910,33 +2104,160 @@ function AdminPaymentsPage() {
               )
             )}
 
-            <div className="space-y-2.5">
-              <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-white/50">
-                Paid Students ({paidStudents.length})
-              </p>
-              {paidStudentsLoading ? (
-                <div className="py-10 flex justify-center">
-                  <GearSpinner size={28} tone="light" accentColor="#8E74D1" />
+            <div className="space-y-3">
+              {/* Paid vs Unpaid Tabs + Smart Export Buttons */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="inline-flex border border-white/15 bg-[#0B0B0E] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setRosterTab("paid")}
+                    className={`px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] cursor-pointer ${
+                      rosterTab === "paid"
+                        ? "bg-[#84CC3D] text-[#070707]"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    Paid ({filteredPaidRoster.length})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRosterTab("unpaid")}
+                    className={`px-3 py-1.5 font-mono text-[10px] font-bold uppercase tracking-[0.12em] cursor-pointer ${
+                      rosterTab === "unpaid"
+                        ? "bg-[#F02B42] text-white"
+                        : "text-white/60 hover:text-white"
+                    }`}
+                  >
+                    Unpaid ({filteredUnpaidRoster.length})
+                  </button>
                 </div>
-              ) : paidStudents.length === 0 ? (
-                <p className="border border-dashed border-white/12 py-8 text-center font-mono text-xs text-white/40">
-                  No payments recorded yet
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={exportingRosterKey !== null}
+                    onClick={() => void downloadPaymentRoster(rosterTab, "csv")}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-white/20 bg-white/[0.04] hover:border-white font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] text-white/85 disabled:opacity-45 cursor-pointer"
+                  >
+                    {exportingRosterKey === `${rosterTab}-csv` ? (
+                      <GearSpinner size={11} tone="light" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    <span>
+                      {rosterTab === "paid" ? "Paid" : "Unpaid"} CSV
+                      {rosterLevelFilter !== "all" ? ` (${rosterLevelFilter})` : ""}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingRosterKey !== null}
+                    onClick={() => void downloadPaymentRoster(rosterTab, "pdf")}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 border font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] disabled:opacity-45 cursor-pointer ${
+                      rosterTab === "paid"
+                        ? "border-[#84CC3D]/50 text-[#B4EC77] hover:bg-[#84CC3D] hover:text-[#070707]"
+                        : "border-[#F02B42]/50 text-[#FF8594] hover:bg-[#F02B42] hover:text-white"
+                    }`}
+                  >
+                    {exportingRosterKey === `${rosterTab}-pdf` ? (
+                      <GearSpinner size={11} tone="light" />
+                    ) : (
+                      <Download className="h-3 w-3" />
+                    )}
+                    <span>
+                      {rosterTab === "paid" ? "Paid" : "Unpaid"} PDF
+                      {rosterLevelFilter !== "all" ? ` (${rosterLevelFilter})` : ""}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Level Filter Pills + Search */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap gap-1">
+                  {(["all", ...LEVELS] as const).map((lvl) => (
+                    <button
+                      key={lvl}
+                      type="button"
+                      onClick={() => setRosterLevelFilter(lvl)}
+                      className={`px-2.5 py-1 border font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] cursor-pointer ${
+                        rosterLevelFilter === lvl
+                          ? "bg-white text-[#070707] border-white"
+                          : "border-white/12 bg-[#0B0B0E] text-white/55 hover:text-white"
+                      }`}
+                    >
+                      {lvl === "all" ? "All Levels" : lvl}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={rosterSearch}
+                  onChange={(e) => setRosterSearch(e.target.value)}
+                  placeholder="Filter name, matric..."
+                  className="bg-[#0B0B0E] border border-white/15 px-2.5 py-1 text-xs text-white placeholder:text-white/35 focus:border-[#84CC3D] focus:outline-none w-full sm:w-44"
+                />
+              </div>
+
+              {/* Roster List */}
+              {rosterTab === "paid" ? (
+                paidStudentsLoading ? (
+                  <div className="py-10 flex justify-center">
+                    <GearSpinner size={28} tone="light" accentColor="#84CC3D" />
+                  </div>
+                ) : filteredPaidRoster.length === 0 ? (
+                  <p className="border border-dashed border-white/12 py-8 text-center font-mono text-xs text-white/40">
+                    No paid students match the selected filter
+                  </p>
+                ) : (
+                  <div className="border border-white/10 divide-y divide-white/[0.06] max-h-64 overflow-y-auto minimal-scroll">
+                    {filteredPaidRoster.map((st) => (
+                      <div key={`${st.uid}-${st.reference}`} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-white truncate">
+                            {st.firstName} {st.lastName}
+                          </p>
+                          <p className="font-mono text-[10px] text-white/45 truncate">
+                            {st.matricNumber || st.email} · {st.level}
+                          </p>
+                        </div>
+                        <span className="font-mono text-[9.5px] uppercase text-[#3EA898] shrink-0">
+                          {st.method}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )
+              ) : unpaidStudentsLoading ? (
+                <div className="py-10 flex justify-center">
+                  <GearSpinner size={28} tone="light" accentColor="#F02B42" />
+                </div>
+              ) : filteredUnpaidRoster.length === 0 ? (
+                <p className="border border-dashed border-white/12 py-8 text-center font-mono text-xs text-[#84CC3D]">
+                  Everyone in this filter has paid
                 </p>
               ) : (
                 <div className="border border-white/10 divide-y divide-white/[0.06] max-h-64 overflow-y-auto minimal-scroll">
-                  {paidStudents.map((st) => (
-                    <div key={`${st.uid}-${st.reference}`} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
+                  {filteredUnpaidRoster.map((st) => (
+                    <div key={st.uid} className="px-3.5 py-2.5 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-white truncate">
                           {st.firstName} {st.lastName}
                         </p>
                         <p className="font-mono text-[10px] text-white/45 truncate">
                           {st.matricNumber || st.email} · {st.level}
+                          {st.phone ? ` · ${st.phone}` : ""}
                         </p>
                       </div>
-                      <span className="font-mono text-[9.5px] uppercase text-[#3EA898] shrink-0">
-                        {st.method}
-                      </span>
+                      {st.hasPendingTransfer ? (
+                        <span className="px-2 py-0.5 border border-[#E0B434]/50 bg-[#E0B434]/15 font-mono text-[9px] font-bold uppercase text-[#F6D570] shrink-0">
+                          Pending Proof
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[9.5px] uppercase text-[#FF8594] shrink-0">
+                          Unpaid
+                        </span>
+                      )}
                     </div>
                   ))}
                 </div>

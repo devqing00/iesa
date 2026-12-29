@@ -98,6 +98,7 @@ async def create_payment(
     from app.core.cache import cache_delete, cache_delete_pattern
     publish("payment_created", {"id": str(result.inserted_id), "category": payment_data.category}, ipe_only=True)
     await cache_delete("admin_stats")
+    await cache_delete_pattern("admin_stats:payment_analytics*")
     await cache_delete_pattern("student_dashboard:*")
     return Payment(**created_payment)
 
@@ -429,119 +430,202 @@ async def get_payment(
     )
 
 
-@router.get("/{payment_id}/paid-students")
-async def get_paid_students(
-    payment_id: str,
-    user: dict = Depends(require_permission("payment:view_all")),
-):
-    """Return enriched list of students who paid a specific due, with txn details."""
-    db = get_database()
+def _normalize_level_token(raw) -> str:
+    s = str(raw or "").strip().upper()
+    if s in {"100", "200", "300", "400", "500"}:
+        return f"{s}L"
+    return s or "N/A"
 
-    if not ObjectId.is_valid(payment_id):
-        raise HTTPException(status_code=400, detail="Invalid payment ID format")
 
-    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
-    if not payment:
-        raise HTTPException(status_code=404, detail="Payment not found")
+def _matches_level(raw_level, level_filter: Optional[str]) -> bool:
+    if not level_filter or level_filter.strip().lower() in {"all", ""}:
+        return True
+    return _normalize_level_token(raw_level) == _normalize_level_token(level_filter)
 
+
+def _safe_filename(raw: str, max_len: int = 32) -> str:
+    cleaned = "".join(c for c in str(raw or "Payment") if c.isalnum() or c in " _-").strip()
+    return cleaned.replace(" ", "_")[:max_len] or "Payment"
+
+
+async def _collect_paid_rows(db, payment: dict, payment_id: str, level: Optional[str] = None, search: Optional[str] = None) -> list[dict]:
     paid_uids: list = payment.get("paidBy", [])
     if not paid_uids:
         return []
 
-    # Batch-fetch user documents — paidBy stores string _ids
     oid_list = [ObjectId(uid) for uid in paid_uids if ObjectId.is_valid(uid)]
-    users_cursor = db.users.find(
+    user_map: dict = {}
+    async for u in db.users.find(
         {"_id": {"$in": oid_list}},
-        {
-            "firstName": 1,
-            "lastName": 1,
-            "email": 1,
-            "matricNumber": 1,
-            "currentLevel": 1,
-            "admissionYear": 1,
-        },
-    )
-    user_map = {}
-    async for u in users_cursor:
+        {"firstName": 1, "lastName": 1, "email": 1, "phone": 1, "matricNumber": 1, "currentLevel": 1, "admissionYear": 1},
+    ):
         user_map[str(u["_id"])] = u
 
-    # Batch-fetch Paystack transactions for this payment
-    paystack_cursor = db.paystackTransactions.find(
+    paystack_map: dict = {}
+    async for t in db.paystackTransactions.find(
         {"paymentId": payment_id, "status": "success"},
         {"studentId": 1, "reference": 1, "paidAt": 1, "channel": 1, "amount": 1, "createdAt": 1},
-    )
-    paystack_map: dict = {}
-    async for t in paystack_cursor:
+    ):
         paystack_map[t["studentId"]] = t
 
-    # Batch-fetch bank transfers for this payment
-    bt_cursor = db.bankTransfers.find(
-        {"paymentId": payment_id, "status": "approved"},
-        {
-            "studentId": 1,
-            "transactionReference": 1,
-            "reviewedAt": 1,
-            "senderBank": 1,
-            "amount": 1,
-            "createdAt": 1,
-        },
-    )
     bt_map: dict = {}
-    async for t in bt_cursor:
+    async for t in db.bankTransfers.find(
+        {"paymentId": payment_id, "status": "approved"},
+        {"studentId": 1, "transactionReference": 1, "reviewedAt": 1, "senderBank": 1, "amount": 1, "createdAt": 1},
+    ):
         bt_map[t["studentId"]] = t
 
-    # Assemble results
+    q = (search or "").strip().lower()
     results = []
     for uid in paid_uids:
         u = user_map.get(uid, {})
         first = u.get("firstName", "")
         last = u.get("lastName", "")
-        level = u.get("currentLevel") or "N/A"
-        if isinstance(level, int):
-            level = str(level)
+        lvl = _normalize_level_token(u.get("currentLevel"))
+        if not _matches_level(lvl, level):
+            continue
 
-        # Check Paystack first, then bank transfer
+        full_name = f"{first} {last}".strip()
+        email = u.get("email", "")
+        matric = u.get("matricNumber", "")
+        if q and not any(q in str(v or "").lower() for v in (full_name, email, matric)):
+            continue
+
         ps = paystack_map.get(uid)
         bt = bt_map.get(uid)
-
         if ps:
             paid_at = ps.get("paidAt") or ps.get("createdAt")
-            method = "paystack"
+            method = "Paystack"
+            method_key = "paystack"
             reference = ps.get("reference", "")
         elif bt:
             paid_at = bt.get("reviewedAt") or bt.get("createdAt")
-            method = "bank_transfer"
+            method = "Bank Transfer"
+            method_key = "bank_transfer"
             reference = bt.get("transactionReference", "")
         else:
             paid_at = None
-            method = "Unknown"
+            method = "Manual"
+            method_key = "manual"
             reference = ""
 
         results.append({
             "uid": uid,
             "firstName": first,
             "lastName": last,
-            "email": u.get("email", ""),
-            "matricNumber": u.get("matricNumber", ""),
-            "level": level,
+            "name": full_name or "N/A",
+            "email": email,
+            "phone": u.get("phone") or "",
+            "matricNumber": matric,
+            "level": lvl,
             "paidAt": paid_at.isoformat() if hasattr(paid_at, "isoformat") else str(paid_at) if paid_at else None,
-            "method": method,
+            "paidAtRaw": paid_at,
+            "method": method_key,
+            "methodLabel": method,
             "reference": reference,
         })
 
+    results.sort(key=lambda r: (r["level"], r["name"].lower()))
     return results
 
 
-@router.get("/{payment_id}/paid-students/pdf")
-async def download_paid_students_pdf(
+async def _collect_unpaid_rows(db, payment: dict, payment_id: str, level: Optional[str] = None, search: Optional[str] = None) -> list[dict]:
+    paid_set = {str(uid) for uid in (payment.get("paidBy", []) or [])}
+    pay_sid = str(payment.get("sessionId") or "")
+    amount_due = float(payment.get("amount", 0) or 0)
+
+    # Identify students who already submitted a pending bank transfer proof
+    pending_uids: set[str] = set()
+    async for bt in db.bankTransfers.find(
+        {"paymentId": payment_id, "status": "pending"},
+        {"studentId": 1},
+    ):
+        if bt.get("studentId"):
+            pending_uids.add(str(bt["studentId"]))
+
+    # Resolve eligible roster from active session enrollments first
+    enrollment_levels: dict[str, str] = {}
+    if pay_sid:
+        async for enr in db.enrollments.find(
+            {"sessionId": pay_sid, "isActive": True},
+            {"studentId": 1, "level": 1},
+        ):
+            sid = str(enr.get("studentId") or "")
+            if sid and sid not in paid_set:
+                enrollment_levels[sid] = str(enr.get("level") or "")
+
+    user_docs: list[dict] = []
+    if enrollment_levels:
+        oids = [ObjectId(uid) for uid in enrollment_levels.keys() if ObjectId.is_valid(uid)]
+        if oids:
+            user_docs = await db.users.find(
+                {"_id": {"$in": oids}, "isActive": {"$ne": False}},
+                {"firstName": 1, "lastName": 1, "email": 1, "phone": 1, "matricNumber": 1, "currentLevel": 1, "role": 1},
+            ).to_list(length=2000)
+    else:
+        # Fallback if session has no enrollments yet: active non-alumni students
+        paid_oids = [ObjectId(uid) for uid in paid_set if ObjectId.is_valid(uid)]
+        user_docs = await db.users.find(
+            {
+                "_id": {"$nin": paid_oids},
+                "isActive": {"$ne": False},
+                "role": {"$nin": ["alumni"]},
+                "currentLevel": {"$in": ["100L", "200L", "300L", "400L", "500L", "100", "200", "300", "400", "500", 100, 200, 300, 400, 500]},
+            },
+            {"firstName": 1, "lastName": 1, "email": 1, "phone": 1, "matricNumber": 1, "currentLevel": 1, "role": 1},
+        ).to_list(length=2000)
+
+    q = (search or "").strip().lower()
+    rows = []
+    for u in user_docs:
+        uid = str(u["_id"])
+        if uid in paid_set:
+            continue
+        lvl = _normalize_level_token(enrollment_levels.get(uid) or u.get("currentLevel"))
+        if not _matches_level(lvl, level):
+            continue
+        first = u.get("firstName", "")
+        last = u.get("lastName", "")
+        full_name = f"{first} {last}".strip()
+        email = u.get("email", "")
+        matric = u.get("matricNumber", "")
+        if q and not any(q in str(v or "").lower() for v in (full_name, email, matric)):
+            continue
+        rows.append({
+            "uid": uid,
+            "firstName": first,
+            "lastName": last,
+            "name": full_name or "N/A",
+            "email": email,
+            "phone": u.get("phone") or "",
+            "matricNumber": matric,
+            "level": lvl,
+            "amountDue": amount_due,
+            "hasPendingTransfer": uid in pending_uids,
+        })
+
+    rows.sort(key=lambda r: (r["level"], r["name"].lower()))
+    return rows
+
+
+async def _resolve_payment_session_name(db, payment: dict) -> Optional[str]:
+    pay_sid = str(payment.get("sessionId") or "")
+    if pay_sid and ObjectId.is_valid(pay_sid):
+        s_doc = await db.sessions.find_one({"_id": ObjectId(pay_sid)}, {"name": 1})
+        if s_doc:
+            return s_doc.get("name")
+    return None
+
+
+@router.get("/{payment_id}/paid-students")
+async def get_paid_students(
     payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    search: Optional[str] = Query(None, max_length=100),
     user: dict = Depends(require_permission("payment:view_all")),
 ):
-    """Download a PDF report of students who paid a specific due."""
-    from ..utils.paid_students_report import generate_paid_students_pdf
-
+    """Return enriched list of students who paid a specific due, optionally filtered by level/search."""
     db = get_database()
-
     if not ObjectId.is_valid(payment_id):
         raise HTTPException(status_code=400, detail="Invalid payment ID format")
 
@@ -549,94 +633,221 @@ async def download_paid_students_pdf(
     if not payment:
         raise HTTPException(status_code=404, detail="Payment not found")
 
-    paid_uids: list = payment.get("paidBy", [])
-    if not paid_uids:
-        raise HTTPException(status_code=404, detail="No students have paid this due yet.")
+    rows = await _collect_paid_rows(db, payment, payment_id, level=level, search=search)
+    return [
+        {k: v for k, v in r.items() if k not in {"paidAtRaw", "methodLabel"}}
+        for r in rows
+    ]
 
-    # Batch-fetch users
-    oid_list = [ObjectId(uid) for uid in paid_uids if ObjectId.is_valid(uid)]
-    users_cursor = db.users.find(
-        {"_id": {"$in": oid_list}},
-        {"firstName": 1, "lastName": 1, "email": 1, "matricNumber": 1, "currentLevel": 1},
-    )
-    user_map = {}
-    async for u in users_cursor:
-        user_map[str(u["_id"])] = u
 
-    # Batch-fetch Paystack and bank transfers
-    ps_cursor = db.paystackTransactions.find(
-        {"paymentId": payment_id, "status": "success"},
-        {"studentId": 1, "reference": 1, "paidAt": 1, "createdAt": 1},
-    )
-    ps_map = {}
-    async for t in ps_cursor:
-        ps_map[t["studentId"]] = t
+@router.get("/{payment_id}/unpaid-students")
+async def get_unpaid_students(
+    payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    search: Optional[str] = Query(None, max_length=100),
+    user: dict = Depends(require_permission("payment:view_all")),
+):
+    """Return enrolled/active students who have NOT yet paid a specific due, with pending-transfer flags."""
+    db = get_database()
+    if not ObjectId.is_valid(payment_id):
+        raise HTTPException(status_code=400, detail="Invalid payment ID format")
 
-    bt_cursor = db.bankTransfers.find(
-        {"paymentId": payment_id, "status": "approved"},
-        {"studentId": 1, "transactionReference": 1, "reviewedAt": 1, "createdAt": 1},
-    )
-    bt_map = {}
-    async for t in bt_cursor:
-        bt_map[t["studentId"]] = t
+    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
 
-    # Assemble rows
-    rows = []
-    for uid in paid_uids:
-        u = user_map.get(uid, {})
-        ps = ps_map.get(uid)
-        bt = bt_map.get(uid)
-        if ps:
-            paid_at = ps.get("paidAt") or ps.get("createdAt")
-            method = "Paystack"
-            ref = ps.get("reference", "")
-        elif bt:
-            paid_at = bt.get("reviewedAt") or bt.get("createdAt")
-            method = "Bank Transfer"
-            ref = bt.get("transactionReference", "")
-        else:
-            paid_at = None
-            method = "Unknown"
-            ref = ""
+    return await _collect_unpaid_rows(db, payment, payment_id, level=level, search=search)
 
-        level = u.get("currentLevel", "N/A")
-        if isinstance(level, int):
-            level = str(level)
 
-        rows.append({
-            "name": f"{u.get('firstName', '')} {u.get('lastName', '')}".strip() or "N/A",
-            "matricNumber": u.get("matricNumber", "N/A"),
-            "email": u.get("email", ""),
-            "level": level,
-            "method": method,
-            "reference": ref,
-            "paidAt": paid_at,
-        })
+@router.get("/{payment_id}/paid-students/pdf")
+async def download_paid_students_pdf(
+    payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    user: dict = Depends(require_permission("payment:view_all")),
+):
+    """Download a Swiss-Brutalist PDF report of students who paid a specific due (optionally by level)."""
+    from ..utils.paid_students_report import generate_paid_students_pdf
 
-    session_name = None
-    pay_sid = str(payment.get("sessionId") or "")
-    if pay_sid and ObjectId.is_valid(pay_sid):
-        s_doc = await db.sessions.find_one({"_id": ObjectId(pay_sid)}, {"name": 1})
-        if s_doc:
-            session_name = s_doc.get("name")
+    db = get_database()
+    if not ObjectId.is_valid(payment_id):
+        raise HTTPException(status_code=400, detail="Invalid payment ID format")
+
+    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    rows = await _collect_paid_rows(db, payment, payment_id, level=level)
+    if not rows:
+        raise HTTPException(status_code=404, detail="No paid students match the selected filter.")
+
+    pdf_rows = [
+        {
+            "name": r["name"],
+            "matricNumber": r["matricNumber"] or "N/A",
+            "email": r["email"],
+            "level": r["level"],
+            "method": r["methodLabel"],
+            "reference": r["reference"],
+            "paidAt": r["paidAtRaw"],
+        }
+        for r in rows
+    ]
+    session_name = await _resolve_payment_session_name(db, payment)
+    norm_level = _normalize_level_token(level) if level and level.lower() != "all" else None
 
     pdf_buffer = generate_paid_students_pdf(
         payment_title=payment.get("title", "Payment"),
         payment_amount=payment.get("amount", 0),
         payment_category=payment.get("category", ""),
-        rows=rows,
+        rows=pdf_rows,
         session_name=session_name,
+        level_filter=norm_level,
     )
 
-    # Sanitize title to prevent UnicodeEncodeError in HTTP headers
-    safe_title = "".join(c for c in payment.get("title", "Payment") if c.isalnum() or c in " _-").strip()
-    safe_title = safe_title.replace(" ", "_")[:30]
-    
+    safe_title = _safe_filename(payment.get("title", "Payment"))
+    lvl_suffix = f"_{norm_level}" if norm_level else ""
     return Response(
         content=pdf_buffer.getvalue(),
         media_type="application/pdf",
         headers={
-            "Content-Disposition": f"attachment; filename=PaidStudents_{safe_title}.pdf"
+            "Content-Disposition": f"attachment; filename=PaidStudents_{safe_title}{lvl_suffix}.pdf"
+        },
+    )
+
+
+@router.get("/{payment_id}/paid-students/csv")
+async def download_paid_students_csv(
+    payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    user: dict = Depends(require_permission("payment:view_all")),
+):
+    """Download an Excel-ready CSV roster of students who paid a specific due (optionally by level)."""
+    import csv
+    import io
+
+    db = get_database()
+    if not ObjectId.is_valid(payment_id):
+        raise HTTPException(status_code=400, detail="Invalid payment ID format")
+
+    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    rows = await _collect_paid_rows(db, payment, payment_id, level=level)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["S/N", "Full Name", "Matric Number", "Level", "Email", "Phone", "Method", "Reference", "Paid At"])
+    for idx, r in enumerate(rows, start=1):
+        writer.writerow([
+            idx,
+            r["name"],
+            r["matricNumber"] or "N/A",
+            r["level"],
+            r["email"],
+            r["phone"],
+            r["methodLabel"],
+            r["reference"],
+            r["paidAt"] or "",
+        ])
+
+    norm_level = _normalize_level_token(level) if level and level.lower() != "all" else None
+    safe_title = _safe_filename(payment.get("title", "Payment"))
+    lvl_suffix = f"_{norm_level}" if norm_level else ""
+    return Response(
+        content="\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename=PaidStudents_{safe_title}{lvl_suffix}.csv"
+        },
+    )
+
+
+@router.get("/{payment_id}/unpaid-students/pdf")
+async def download_unpaid_students_pdf(
+    payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    user: dict = Depends(require_permission("payment:view_all")),
+):
+    """Download a Swiss-Brutalist PDF report of students who have NOT paid a specific due."""
+    from ..utils.paid_students_report import generate_unpaid_students_pdf
+
+    db = get_database()
+    if not ObjectId.is_valid(payment_id):
+        raise HTTPException(status_code=400, detail="Invalid payment ID format")
+
+    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    rows = await _collect_unpaid_rows(db, payment, payment_id, level=level)
+    if not rows:
+        raise HTTPException(status_code=404, detail="No unpaid students match the selected filter.")
+
+    session_name = await _resolve_payment_session_name(db, payment)
+    norm_level = _normalize_level_token(level) if level and level.lower() != "all" else None
+
+    pdf_buffer = generate_unpaid_students_pdf(
+        payment_title=payment.get("title", "Payment"),
+        payment_amount=payment.get("amount", 0),
+        payment_category=payment.get("category", ""),
+        rows=rows,
+        session_name=session_name,
+        level_filter=norm_level,
+    )
+
+    safe_title = _safe_filename(payment.get("title", "Payment"))
+    lvl_suffix = f"_{norm_level}" if norm_level else ""
+    return Response(
+        content=pdf_buffer.getvalue(),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f"attachment; filename=UnpaidStudents_{safe_title}{lvl_suffix}.pdf"
+        },
+    )
+
+
+@router.get("/{payment_id}/unpaid-students/csv")
+async def download_unpaid_students_csv(
+    payment_id: str,
+    level: Optional[str] = Query(None, description="Optional level filter (e.g. 100L..500L)"),
+    user: dict = Depends(require_permission("payment:view_all")),
+):
+    """Download an Excel-ready CSV roster of unpaid students (optionally filtered by level)."""
+    import csv
+    import io
+
+    db = get_database()
+    if not ObjectId.is_valid(payment_id):
+        raise HTTPException(status_code=400, detail="Invalid payment ID format")
+
+    payment = await db.payments.find_one({"_id": ObjectId(payment_id)})
+    if not payment:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    rows = await _collect_unpaid_rows(db, payment, payment_id, level=level)
+    buf = io.StringIO()
+    writer = csv.writer(buf)
+    writer.writerow(["S/N", "Full Name", "Matric Number", "Level", "Email", "Phone", "Amount Due (NGN)", "Pending Transfer"])
+    for idx, r in enumerate(rows, start=1):
+        writer.writerow([
+            idx,
+            r["name"],
+            r["matricNumber"] or "N/A",
+            r["level"],
+            r["email"],
+            r["phone"],
+            r["amountDue"],
+            "Yes" if r["hasPendingTransfer"] else "No",
+        ])
+
+    norm_level = _normalize_level_token(level) if level and level.lower() != "all" else None
+    safe_title = _safe_filename(payment.get("title", "Payment"))
+    lvl_suffix = f"_{norm_level}" if norm_level else ""
+    return Response(
+        content="\ufeff" + buf.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f"attachment; filename=UnpaidStudents_{safe_title}{lvl_suffix}.csv"
         },
     )
 

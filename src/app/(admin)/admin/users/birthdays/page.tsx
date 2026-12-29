@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowLeft, Search } from "lucide-react";
+import { ArrowLeft, Download, Search } from "lucide-react";
 import { toast } from "sonner";
 import Pagination from "@/components/ui/Pagination";
 import { GearSpinner } from "@/components/ui/GearSpinner";
@@ -41,6 +41,7 @@ function AdminUsersBirthdaysPage() {
   const { getAccessToken } = useAuth();
   const [searchQuery, setSearchQuery] = useState("");
   const [deptFilter, setDeptFilter] = useState("all");
+  const [levelFilter, setLevelFilter] = useState("all");
   const [daysAhead, setDaysAhead] = useState(90);
   const [items, setItems] = useState<BirthdayUser[]>([]);
   const [loading, setLoading] = useState(true);
@@ -78,8 +79,47 @@ function AdminUsersBirthdaysPage() {
     return () => clearTimeout(t);
   }, [fetchBirthdays, searchQuery]);
 
+  const visibleItems = useMemo(() => {
+    if (levelFilter === "all") return items;
+    return items.filter((i) => {
+      const s = String(i.currentLevel || "").trim().toUpperCase();
+      const norm = ["100", "200", "300", "400", "500"].includes(s) ? `${s}L` : s;
+      return norm === levelFilter;
+    });
+  }, [items, levelFilter]);
+
+  const exportBirthdaysCSV = () => {
+    if (visibleItems.length === 0) {
+      toast.info("No birthdays to export for current filter");
+      return;
+    }
+    const header = ["Full Name", "Matric Number", "Level", "Email", "Birthday", "Days Until"];
+    const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const csv = [
+      header.map(esc).join(","),
+      ...visibleItems.map((u) =>
+        [
+          `${u.firstName} ${u.lastName}`,
+          u.matricNumber || "",
+          u.currentLevel || "",
+          u.email,
+          formatBirthdayDate(u.birthdayMonth, u.birthdayDay),
+          u.daysUntil,
+        ].map(esc).join(","),
+      ),
+    ].join("\n");
+    const blob = new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Birthdays_${daysAhead}d${levelFilter !== "all" ? `_${levelFilter}` : ""}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    toast.success(`Exported ${visibleItems.length} birthdays`);
+  };
+
   const totalPages = Math.ceil(total / ITEMS_PER_PAGE);
-  const todayCount = useMemo(() => items.filter((i) => i.daysUntil === 0).length, [items]);
+  const todayCount = useMemo(() => visibleItems.filter((i) => i.daysUntil === 0).length, [visibleItems]);
 
   return (
     <div className="flex flex-col gap-4 lg:gap-5">
@@ -126,7 +166,7 @@ function AdminUsersBirthdaysPage() {
       />
 
       <section className={`${ADMIN_PANEL} space-y-5`}>
-        <div className="grid grid-cols-1 md:grid-cols-[1fr_180px_180px] gap-3 border-b border-dashed border-white/15 pb-4">
+        <div className="grid grid-cols-1 md:grid-cols-[1fr_150px_140px_150px_auto] gap-3 border-b border-dashed border-white/15 pb-4">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-white/35" />
             <input
@@ -156,6 +196,18 @@ function AdminUsersBirthdaysPage() {
           </select>
 
           <select
+            value={levelFilter}
+            onChange={(e) => setLevelFilter(e.target.value)}
+            aria-label="Filter by level"
+            className={ADMIN_SELECT}
+          >
+            <option value="all">All Levels</option>
+            {["100L", "200L", "300L", "400L", "500L"].map((lvl) => (
+              <option key={lvl} value={lvl}>{lvl}</option>
+            ))}
+          </select>
+
+          <select
             value={String(daysAhead)}
             onChange={(e) => {
               setDaysAhead(Number(e.target.value));
@@ -168,6 +220,15 @@ function AdminUsersBirthdaysPage() {
               <option key={d} value={d}>Next {d} days</option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={exportBirthdaysCSV}
+            className="inline-flex items-center justify-center gap-1.5 border border-white/15 bg-white/[0.04] hover:border-white px-3.5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white/80 hover:text-white cursor-pointer whitespace-nowrap"
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>CSV</span>
+          </button>
         </div>
 
         <div className="relative min-h-[260px]">
@@ -178,12 +239,12 @@ function AdminUsersBirthdaysPage() {
           )}
 
           <div className="border border-white/[0.1] divide-y divide-white/[0.07]">
-            {!loading && items.length === 0 ? (
+            {!loading && visibleItems.length === 0 ? (
               <div className="py-16 text-center font-mono text-xs uppercase tracking-[0.14em] text-white/40">
                 No birthdays found for this filter
               </div>
             ) : (
-              items.map((item) => {
+              visibleItems.map((item) => {
                 const isToday = item.daysUntil === 0;
                 const isTomorrow = item.daysUntil === 1;
                 const label = isToday ? "TODAY" : isTomorrow ? "TOMORROW" : `IN ${item.daysUntil}D`;

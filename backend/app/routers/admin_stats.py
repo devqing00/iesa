@@ -5,7 +5,9 @@ Single aggregation endpoint that returns all dashboard metrics in one trip.
 Replaces the pattern where the frontend does 7+ parallel full-collection dumps.
 """
 
-from fastapi import APIRouter, Depends
+from typing import Optional
+from bson import ObjectId
+from fastapi import APIRouter, Depends, Query
 from app.core.security import get_current_user
 from app.core.permissions import require_any_permission, require_permission
 from app.core.cache import cache_get, cache_set
@@ -422,112 +424,275 @@ async def _iepod_stats(db, session_id: str) -> dict:
 
 @router.get("/payment-analytics")
 async def get_payment_analytics(
+    session_id: Optional[str] = Query(None, description="Optional session ID (defaults to active session)"),
     current_user: dict = Depends(get_current_user),
     _perm: None = Depends(require_any_permission(["payment:view_all"])),
 ):
     """
-    Financial-level payment analytics for the active session:
-    - Total collected (Paystack + bank transfers)
-    - Outstanding dues by student count
-    - Collection rate by payment category
-    - Monthly collection trend
+    Comprehensive financial-level payment analytics:
+    - Total collected (Paystack + Bachs + Bank Transfers) & outstanding gap
+    - Level-by-level compliance breakdown (100L–500L paid vs unpaid)
+    - Channel revenue & transaction count split
+    - Collection rate by payment category and per due
+    - Unified 6-month revenue & volume trend across all payment rails
     """
-    cache_key = "admin_stats:payment_analytics"
+    db = get_database()
+    if session_id and ObjectId.is_valid(session_id):
+        target_session = await db["sessions"].find_one({"_id": ObjectId(session_id)})
+    else:
+        target_session = await db["sessions"].find_one({"isActive": True})
+    if not target_session:
+        return {"error": "No active session"}
+    sid = str(target_session["_id"])
+
+    cache_key = f"admin_stats:payment_analytics:{sid}"
     cached = await cache_get(cache_key)
     if cached is not None:
         return cached
 
-    db = get_database()
-    active_session = await db["sessions"].find_one({"isActive": True})
-    if not active_session:
-        return {"error": "No active session"}
-    session_id = str(active_session["_id"])
     now = datetime.now(timezone.utc)
+    six_months_ago = now - timedelta(days=185)
 
-    # Fetch payment dues and active enrollment count in parallel (eliminates N+1 storm)
-    payments, active_enrollment_count = await asyncio.gather(
-        db["payments"].find({"sessionId": session_id}).to_list(length=200),
-        db["enrollments"].count_documents({"sessionId": session_id, "isActive": True}),
+    # Fetch dues and active enrollments for this session in parallel
+    payments, active_enrollments = await asyncio.gather(
+        db["payments"].find({"sessionId": sid}).to_list(length=200),
+        db["enrollments"].find(
+            {"sessionId": sid, "isActive": True},
+            {"studentId": 1, "level": 1},
+        ).to_list(length=2000),
     )
-    target_count = max(active_enrollment_count, 1)
+
+    # Resolve enrolled cohort levels (fallback to users.currentLevel when enrollment.level is null)
+    enrolled_ids = [str(e.get("studentId")) for e in active_enrollments if e.get("studentId")]
+    missing_lvl_oids = [
+        ObjectId(e["studentId"])
+        for e in active_enrollments
+        if not e.get("level") and e.get("studentId") and ObjectId.is_valid(str(e["studentId"]))
+    ]
+    fallback_levels: dict[str, str] = {}
+    if missing_lvl_oids:
+        async for u in db["users"].find({"_id": {"$in": missing_lvl_oids}}, {"currentLevel": 1}):
+            if u.get("currentLevel"):
+                fallback_levels[str(u["_id"])] = str(u["currentLevel"])
+
+    def _norm_lvl(raw) -> str:
+        s = str(raw or "").strip().upper()
+        if s in {"100", "200", "300", "400", "500"}:
+            return f"{s}L"
+        if s in {"100L", "200L", "300L", "400L", "500L"}:
+            return s
+        return "Other"
+
+    enrolled_level_map: dict[str, str] = {}
+    for e in active_enrollments:
+        uid = str(e.get("studentId") or "")
+        if not uid:
+            continue
+        enrolled_level_map[uid] = _norm_lvl(e.get("level") or fallback_levels.get(uid))
+
+    # Fallback if session has no enrollment rows yet: use active non-alumni IPE students
+    if not enrolled_level_map:
+        async for u in db["users"].find(
+            {"isActive": {"$ne": False}, "role": {"$nin": ["alumni"]}},
+            {"currentLevel": 1, "department": 1},
+        ):
+            lvl = _norm_lvl(u.get("currentLevel"))
+            if lvl != "Other":
+                enrolled_level_map[str(u["_id"])] = lvl
+
+    total_enrolled = len(enrolled_level_map)
+    target_count = max(total_enrolled, 1)
     payment_ids = [str(p["_id"]) for p in payments]
 
-    total_expected = 0
-    by_category = {}
+    # Unique payers across session dues & primary Basic Dues compliance per level
+    unique_payers: set[str] = set()
+    primary_due = next(
+        (p for p in payments if "basic" in str(p.get("title", "")).lower() or str(p.get("category", "")).lower() == "dues"),
+        payments[0] if payments else None,
+    )
+    primary_paid_set = {str(uid) for uid in (primary_due.get("paidBy", []) if primary_due else [])}
+
+    total_expected = 0.0
+    by_category: dict[str, dict] = {}
+    payment_dues_out = []
 
     for p in payments:
-        amount = p.get("amount", 0)
-        paid_by = p.get("paidBy", [])
-        category = p.get("category", "General")
-        total_expected += amount * target_count
+        amount = float(p.get("amount", 0) or 0)
+        paid_by = [str(uid) for uid in (p.get("paidBy", []) or [])]
+        paid_count = len(paid_by)
+        unique_payers.update(paid_by)
+        category = p.get("category") or "Dues"
+        expected_for_due = amount * target_count
+        collected_for_due = amount * paid_count
+        total_expected += expected_for_due
 
         if category not in by_category:
-            by_category[category] = {"title": p.get("title", ""), "amount": amount, "paidCount": 0, "totalTarget": 0}
-        by_category[category]["paidCount"] += len(paid_by)
+            by_category[category] = {
+                "title": p.get("title", ""),
+                "amount": 0.0,
+                "expected": 0.0,
+                "paidCount": 0,
+                "totalTarget": 0,
+            }
+        by_category[category]["amount"] += collected_for_due
+        by_category[category]["expected"] += expected_for_due
+        by_category[category]["paidCount"] += paid_count
         by_category[category]["totalTarget"] += target_count
 
-    six_months_ago = now - timedelta(days=180)
+        payment_dues_out.append({
+            "id": str(p["_id"]),
+            "title": p.get("title", ""),
+            "amount": amount,
+            "category": category,
+            "paidCount": paid_count,
+            "unpaidCount": max(0, total_enrolled - paid_count),
+            "targetCount": target_count,
+            "collectedAmount": round(collected_for_due, 2),
+            "expectedAmount": round(expected_for_due, 2),
+            "rate": round((paid_count / target_count) * 100, 1) if target_count else 0.0,
+            "deadline": p.get("deadline", "").isoformat() if hasattr(p.get("deadline", ""), "isoformat") else str(p.get("deadline", "")),
+        })
+
+    # Per-level breakdown (100L–500L)
+    level_buckets: dict[str, dict] = {
+        lvl: {"level": lvl, "enrolled": 0, "paidCount": 0, "unpaidCount": 0, "collectedAmount": 0.0}
+        for lvl in ("100L", "200L", "300L", "400L", "500L")
+    }
+    primary_amount = float(primary_due.get("amount", 0) or 0) if primary_due else 0.0
+    for uid, lvl in enrolled_level_map.items():
+        if lvl not in level_buckets:
+            continue
+        level_buckets[lvl]["enrolled"] += 1
+        if uid in primary_paid_set:
+            level_buckets[lvl]["paidCount"] += 1
+            level_buckets[lvl]["collectedAmount"] += primary_amount
+        else:
+            level_buckets[lvl]["unpaidCount"] += 1
+
+    by_level_out = []
+    for lvl in ("100L", "200L", "300L", "400L", "500L"):
+        b = level_buckets[lvl]
+        enr = b["enrolled"]
+        by_level_out.append({
+            **b,
+            "collectedAmount": round(b["collectedAmount"], 2),
+            "rate": round((b["paidCount"] / enr) * 100, 1) if enr else 0.0,
+        })
+
+    # Channel totals + unified monthly trend across Paystack, Bachs, and Bank Transfers
     paystack_pipeline = [
         {"$match": {"status": "success", "paymentId": {"$in": payment_ids}}},
-        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
     ]
     bachs_pipeline = [
         {"$match": {"status": {"$in": ["verified", "success"]}, "paymentId": {"$in": payment_ids}}},
-        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
     ]
     bt_pipeline = [
-        {"$match": {"status": "approved", "sessionId": session_id}},
-        {"$group": {"_id": None, "total": {"$sum": "$amount"}}},
+        {"$match": {"status": "approved", "sessionId": sid}},
+        {"$group": {"_id": None, "total": {"$sum": "$amount"}, "count": {"$sum": 1}}},
     ]
 
-    paystack_result, bachs_result, bt_result, monthly_trend = await asyncio.gather(
+    ps_monthly_pipeline = [
+        {"$match": {"status": "success", "paymentId": {"$in": payment_ids}, "createdAt": {"$gte": six_months_ago}}},
+        {"$group": {
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": {"$ifNull": ["$paidAt", "$createdAt"]}}},
+            "amount": {"$sum": "$amount"},
+            "count": {"$sum": 1},
+        }},
+    ]
+    bt_monthly_pipeline = [
+        {"$match": {"status": "approved", "sessionId": sid, "createdAt": {"$gte": six_months_ago}}},
+        {"$group": {
+            "_id": {"$dateToString": {"format": "%Y-%m", "date": {"$ifNull": ["$reviewedAt", "$createdAt"]}}},
+            "amount": {"$sum": "$amount"},
+            "count": {"$sum": 1},
+        }},
+    ]
+    pending_bt_count_coro = db["bankTransfers"].count_documents({"status": "pending", "sessionId": sid})
+
+    (
+        paystack_result,
+        bachs_result,
+        bt_result,
+        ps_monthly,
+        bt_monthly,
+        pending_transfers_count,
+    ) = await asyncio.gather(
         db["paystackTransactions"].aggregate(paystack_pipeline).to_list(length=1) if payment_ids else _const([]),
         db["bachsTransactions"].aggregate(bachs_pipeline).to_list(length=1) if payment_ids else _const([]),
         db["bankTransfers"].aggregate(bt_pipeline).to_list(length=1),
-        db["transactions"].aggregate([
-            {"$match": {"status": "verified", "createdAt": {"$gte": six_months_ago}}},
-            {"$group": {
-                "_id": {"$dateToString": {"format": "%Y-%m", "date": "$createdAt"}},
-                "amount": {"$sum": "$amount"},
-                "count": {"$sum": 1},
-            }},
-            {"$sort": {"_id": 1}},
-        ]).to_list(length=12),
+        db["paystackTransactions"].aggregate(ps_monthly_pipeline).to_list(length=12) if payment_ids else _const([]),
+        db["bankTransfers"].aggregate(bt_monthly_pipeline).to_list(length=12),
+        pending_bt_count_coro,
     )
 
-    total_collected_paystack = paystack_result[0]["total"] if paystack_result else 0
-    total_collected_bachs = bachs_result[0]["total"] if bachs_result else 0
-    total_collected_transfer = bt_result[0]["total"] if bt_result else 0
+    total_collected_paystack = float(paystack_result[0]["total"]) if paystack_result else 0.0
+    paystack_count = int(paystack_result[0]["count"]) if paystack_result else 0
+    total_collected_bachs = float(bachs_result[0]["total"]) if bachs_result else 0.0
+    bachs_count = int(bachs_result[0]["count"]) if bachs_result else 0
+    total_collected_transfer = float(bt_result[0]["total"]) if bt_result else 0.0
+    transfer_count = int(bt_result[0]["count"]) if bt_result else 0
+
     total_collected = total_collected_paystack + total_collected_bachs + total_collected_transfer
+    outstanding_amount = max(0.0, total_expected - total_collected)
+
+    # Merge monthly trend across rails
+    monthly_map: dict[str, dict] = {}
+    for row in ps_monthly:
+        m = row["_id"]
+        if not m:
+            continue
+        entry = monthly_map.setdefault(m, {"month": m, "amount": 0.0, "online": 0.0, "transfer": 0.0, "count": 0})
+        entry["online"] += float(row["amount"] or 0)
+        entry["amount"] += float(row["amount"] or 0)
+        entry["count"] += int(row["count"] or 0)
+    for row in bt_monthly:
+        m = row["_id"]
+        if not m:
+            continue
+        entry = monthly_map.setdefault(m, {"month": m, "amount": 0.0, "online": 0.0, "transfer": 0.0, "count": 0})
+        entry["transfer"] += float(row["amount"] or 0)
+        entry["amount"] += float(row["amount"] or 0)
+        entry["count"] += int(row["count"] or 0)
+
+    monthly_trend = sorted(monthly_map.values(), key=lambda x: x["month"])
+
+    by_channel = [
+        {"channel": "Bank Transfer", "amount": round(total_collected_transfer, 2), "count": transfer_count, "color": "#E0B434"},
+        {"channel": "Paystack", "amount": round(total_collected_paystack, 2), "count": paystack_count, "color": "#3EA898"},
+    ]
+    if total_collected_bachs > 0 or bachs_count > 0:
+        by_channel.append({"channel": "Bachs", "amount": round(total_collected_bachs, 2), "count": bachs_count, "color": "#8E74D1"})
 
     result = {
-        "sessionName": active_session.get("name"),
-        "totalCollected": total_collected,
-        "totalCollectedOnline": total_collected_paystack + total_collected_bachs,
-        "totalCollectedPaystack": total_collected_paystack + total_collected_bachs,  # For UI backwards compat
-        "totalCollectedBachs": total_collected_bachs,
-        "totalCollectedTransfer": total_collected_transfer,
-        "totalExpected": total_expected,
-        "collectionRate": round(total_collected / total_expected * 100, 1) if total_expected else 0,
+        "sessionId": sid,
+        "sessionName": target_session.get("name"),
+        "primaryDueTitle": primary_due.get("title") if primary_due else None,
+        "totalEnrolled": total_enrolled,
+        "uniquePayers": len(unique_payers),
+        "payerCoverageRate": round((len(unique_payers) / target_count) * 100, 1) if total_enrolled else 0.0,
+        "pendingTransfersCount": pending_transfers_count,
+        "totalCollected": round(total_collected, 2),
+        "totalCollectedOnline": round(total_collected_paystack + total_collected_bachs, 2),
+        "totalCollectedPaystack": round(total_collected_paystack + total_collected_bachs, 2),
+        "totalCollectedBachs": round(total_collected_bachs, 2),
+        "totalCollectedTransfer": round(total_collected_transfer, 2),
+        "totalExpected": round(total_expected, 2),
+        "outstandingAmount": round(outstanding_amount, 2),
+        "collectionRate": round(total_collected / total_expected * 100, 1) if total_expected else 0.0,
+        "byChannel": by_channel,
+        "byLevel": by_level_out,
         "byCategory": [
-            {"category": k, **v}
+            {
+                "category": k,
+                **v,
+                "rate": round((v["paidCount"] / v["totalTarget"]) * 100, 1) if v["totalTarget"] else 0.0,
+            }
             for k, v in by_category.items()
         ],
-        "monthlyTrend": [
-            {"month": doc["_id"], "amount": doc["amount"], "count": doc["count"]}
-            for doc in monthly_trend
-        ],
-        "paymentDues": [
-            {
-                "id": str(p["_id"]),
-                "title": p.get("title", ""),
-                "amount": p.get("amount", 0),
-                "category": p.get("category", "General"),
-                "paidCount": len(p.get("paidBy", [])),
-                "deadline": p.get("deadline", "").isoformat() if hasattr(p.get("deadline", ""), "isoformat") else str(p.get("deadline", "")),
-            }
-            for p in payments
-        ],
+        "monthlyTrend": monthly_trend,
+        "paymentDues": payment_dues_out,
     }
     await cache_set(cache_key, result, ttl=60)
     return result

@@ -210,6 +210,7 @@ function AdminEventsPage() {
   const [registrantsData, setRegistrantsData] = useState<RegistrantsData | null>(null);
   const [registrantsLoading, setRegistrantsLoading] = useState(false);
   const [registrantSearch, setRegistrantSearch] = useState("");
+  const [registrantLevelFilter, setRegistrantLevelFilter] = useState("all");
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
   const attendanceSectionRef = useRef<HTMLDivElement | null>(null);
@@ -506,10 +507,12 @@ function AdminEventsPage() {
       return;
     }
 
+    const lvlTag = registrantLevelFilter !== "all" ? `_${registrantLevelFilter.toLowerCase()}` : "";
+    const exportList = filteredRegistrants;
     let blob: Blob;
     if (format === "csv") {
       const header = "Name,Matric No,Email,Level,Gender,Attended";
-      const rows = registrants.map((r) =>
+      const rows = exportList.map((r) =>
         [
           `${r.firstName} ${r.lastName}`,
           r.matricNumber,
@@ -521,17 +524,18 @@ function AdminEventsPage() {
           .map((v) => `"${String(v).replace(/"/g, '""')}"`)
           .join(","),
       );
-      blob = new Blob([[header, ...rows].join("\n")], { type: "text/csv" });
+      blob = new Blob(["\ufeff" + [header, ...rows].join("\n")], { type: "text/csv;charset=utf-8" });
     } else {
-      blob = new Blob([JSON.stringify(registrantsData, null, 2)], {
-        type: "application/json",
-      });
+      blob = new Blob(
+        [JSON.stringify({ ...registrantsData, filterLevel: registrantLevelFilter, registrants: exportList }, null, 2)],
+        { type: "application/json" },
+      );
     }
 
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `${filename}.${format}`;
+    a.download = `${filename}${lvlTag}.${format}`;
     a.click();
     URL.revokeObjectURL(url);
     setShowDownloadMenu(false);
@@ -570,6 +574,13 @@ function AdminEventsPage() {
 
   const filteredRegistrants = registrantsData
     ? registrantsData.registrants.filter((r) => {
+        const normLvl = String(r.level || "").trim().toUpperCase();
+        const levelToken = ["100", "200", "300", "400", "500"].includes(normLvl)
+          ? `${normLvl}L`
+          : normLvl;
+        if (registrantLevelFilter !== "all" && levelToken !== registrantLevelFilter) {
+          return false;
+        }
         const q = registrantSearch.trim().toLowerCase();
         if (!q) return true;
         return (
@@ -985,15 +996,33 @@ function AdminEventsPage() {
               </>
             )}
 
-            <div className="relative">
-              <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                placeholder="Search registrants by name, matric number, or email..."
-                value={registrantSearch}
-                onChange={(e) => setRegistrantSearch(e.target.value)}
-                className={`${ADMIN_INPUT} !pl-10`}
-              />
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <div className="relative flex-1">
+                <Search className="h-4 w-4 text-white/40 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  placeholder="Search registrants by name, matric number, or email..."
+                  value={registrantSearch}
+                  onChange={(e) => setRegistrantSearch(e.target.value)}
+                  className={`${ADMIN_INPUT} !pl-10`}
+                />
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                {(["all", "100L", "200L", "300L", "400L", "500L"] as const).map((lvl) => (
+                  <button
+                    key={lvl}
+                    type="button"
+                    onClick={() => setRegistrantLevelFilter(lvl)}
+                    className={`px-2.5 py-2 border font-mono text-[9.5px] font-bold uppercase tracking-[0.1em] cursor-pointer ${
+                      registrantLevelFilter === lvl
+                        ? "bg-white text-[#070707] border-white"
+                        : "border-white/12 bg-[#0B0B0E] text-white/55 hover:text-white"
+                    }`}
+                  >
+                    {lvl === "all" ? "All" : lvl}
+                  </button>
+                ))}
+              </div>
             </div>
 
             {registrantsLoading ? (
