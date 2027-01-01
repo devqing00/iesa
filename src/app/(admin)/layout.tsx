@@ -33,13 +33,16 @@ function AdminContent({ children }: { children: React.ReactNode }) {
 
 function AdminLayoutInner({ children }: { children: React.ReactNode }) {
   const { user, userProfile, loading } = useAuth();
-  const { permissions, loading: permissionsLoading, loaded: permissionsLoaded } = usePermissions();
+  const { permissions, isSuperAdmin, loading: permissionsLoading, loaded: permissionsLoaded } = usePermissions();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
 
   // User has admin access if they have admin:dashboard permission
-  const userHasAdminAccess = userProfile && checkAdminAccess(userProfile.role, permissions);
+  // (graduated Alumni lose admin access unless they are active super_admin)
+  const userHasAdminAccess =
+    userProfile &&
+    checkAdminAccess(userProfile.role, permissions, userProfile.currentLevel, isSuperAdmin);
 
   useEffect(() => {
     if (loading) return;

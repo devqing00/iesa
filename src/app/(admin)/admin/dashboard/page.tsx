@@ -415,13 +415,20 @@ function AdminDashboardPage() {
           {academicContext && (
             <>
               <span>·</span>
-              <span>
-                {academicContext.isExamPeriod
-                  ? "EXAM PERIOD"
-                  : academicContext.isHoliday
-                    ? "BREAK"
-                    : "IN SESSION"}
-              </span>
+              <Link
+                href="/admin/sessions"
+                className={`hover:text-white transition-colors ${
+                  academicContext.isSessionBreak || academicContext.isHoliday ? "text-[#E0B434] font-bold" : ""
+                }`}
+              >
+                {academicContext.isSessionBreak
+                  ? "HOLIDAY BREAK"
+                  : academicContext.isExamPeriod
+                    ? "EXAM PERIOD"
+                    : academicContext.isHoliday
+                      ? "BREAK"
+                      : "IN SESSION"}
+              </Link>
             </>
           )}
           <span>·</span>

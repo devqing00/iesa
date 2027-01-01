@@ -43,6 +43,17 @@ interface Session {
   createdAt: string;
 }
 
+interface AcademicMode {
+  holidayMode: boolean;
+  isHolidayMode: boolean;
+  sessionName?: string | null;
+  sessionConcluded: boolean;
+  holidayLabel: string;
+  holidayMessage: string;
+  expectedResumptionDate?: string | null;
+  reason: string;
+}
+
 interface RolloverPreview {
   sessionId: string;
   sessionName: string;
@@ -60,6 +71,33 @@ interface RolloverPreview {
   totalWillGraduate: number;
   totalWillPromote: number;
   alreadyProcessedCount: number;
+  graduatingRolesToRevoke?: {
+    userId: string;
+    name: string;
+    email: string;
+    positions: string[];
+  }[];
+  graduatingSuperAdmins?: {
+    userId: string;
+    name: string;
+    email: string;
+  }[];
+  remainingUndergraduateSuperAdmins?: number;
+  superAdminLockoutWarning?: boolean;
+  readiness?: {
+    pendingBankTransfers500L: number;
+    pendingBankTransfersTotal: number;
+    pendingPressReviews: number;
+    pendingTeamApplications500L: number;
+    activeTimpPairs: number;
+    oldSessionClassRepRoles: number;
+  };
+  graduatingStudents?: {
+    id: string;
+    name: string;
+    matricNumber: string;
+    email: string;
+  }[];
 }
 
 function formatDate(d?: string | null): string {
@@ -109,6 +147,28 @@ function AdminSessionsPage() {
   const [targetSessionId, setTargetSessionId] = useState("");
   const [autoEnrollTarget, setAutoEnrollTarget] = useState(true);
   const [activateTarget, setActivateTarget] = useState(false);
+  const [enterHolidayMode, setEnterHolidayMode] = useState(true);
+  const [rolloverHolidayLabel, setRolloverHolidayLabel] = useState("");
+  const [rolloverResumption, setRolloverResumption] = useState("");
+  const [excludeUserIds, setExcludeUserIds] = useState<string[]>([]);
+  const [excludeSearch, setExcludeSearch] = useState("");
+  const [showExcludeList, setShowExcludeList] = useState(false);
+  const [revokeSuperAdminOnGrad, setRevokeSuperAdminOnGrad] = useState(false);
+  const [closeConcludedTimpPairs, setCloseConcludedTimpPairs] = useState(true);
+  const [revokeOldClassRepsOnPromote, setRevokeOldClassRepsOnPromote] = useState(true);
+
+  // Holiday / Session Break Mode state
+  const [academicMode, setAcademicMode] = useState<AcademicMode | null>(null);
+  const [holidayLabelDraft, setHolidayLabelDraft] = useState("Session Break");
+  const [holidayMessageDraft, setHolidayMessageDraft] = useState(
+    "Academic session break is active. Regular lectures and timetable alerts are paused.",
+  );
+  const [resumptionDraft, setResumptionDraft] = useState("");
+  const [savingHolidayMode, setSavingHolidayMode] = useState(false);
+
+  // Activate session smart options
+  const [activateAutoEnroll, setActivateAutoEnroll] = useState(true);
+  const [activateExitHoliday, setActivateExitHoliday] = useState(true);
 
   const [formErrors, setFormErrors] = useState<Partial<Record<keyof SessionFormData, string>>>({});
   const [formData, setFormData] = useState({
@@ -148,9 +208,61 @@ function AdminSessionsPage() {
     }
   }, [user, getAccessToken]);
 
+  const fetchAcademicMode = useCallback(async () => {
+    try {
+      const res = await fetch(getApiUrl("/api/v1/settings/academic-mode"));
+      if (!res.ok) return;
+      const mode: AcademicMode = await res.json();
+      setAcademicMode(mode);
+      setHolidayLabelDraft(mode.holidayLabel || "Session Break");
+      setHolidayMessageDraft(
+        mode.holidayMessage ||
+          "Academic session break is active. Regular lectures and timetable alerts are paused.",
+      );
+      setResumptionDraft(mode.expectedResumptionDate || "");
+    } catch {
+      /* non-fatal */
+    }
+  }, []);
+
+  const saveHolidayMode = async (nextHolidayMode: boolean) => {
+    if (!user) return;
+    setSavingHolidayMode(true);
+    try {
+      const token = await getAccessToken();
+      const res = await fetch(getApiUrl("/api/v1/settings/academic-mode"), {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          holidayMode: nextHolidayMode,
+          holidayLabel: holidayLabelDraft.trim() || "Session Break",
+          holidayMessage: holidayMessageDraft.trim() || undefined,
+          expectedResumptionDate: resumptionDraft.trim() || null,
+          reason: nextHolidayMode ? "post_session" : "manual",
+        }),
+      });
+      if (!res.ok) await throwApiError(res, "update holiday mode");
+      const updated: AcademicMode = await res.json();
+      setAcademicMode(updated);
+      toast.success(
+        nextHolidayMode
+          ? "Holiday / Session Break Mode enabled — lecture alerts paused."
+          : "Holiday Mode disabled — session resumed.",
+      );
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to update holiday mode"));
+    } finally {
+      setSavingHolidayMode(false);
+    }
+  };
+
   useEffect(() => {
     void fetchSessions();
-  }, [fetchSessions]);
+    void fetchAcademicMode();
+  }, [fetchSessions, fetchAcademicMode]);
 
   const handleSaveSession = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -217,10 +329,15 @@ function AdminSessionsPage() {
           Authorization: `Bearer ${token}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify({ isActive: true }),
+        body: JSON.stringify({
+          isActive: true,
+          autoEnrollUndergrads: activateAutoEnroll,
+          exitHolidayMode: activateExitHoliday,
+        }),
       });
       if (!res.ok) await throwApiError(res, "set active session");
       await fetchSessions();
+      await fetchAcademicMode();
       await refreshSessions();
       toast.success("Session activated");
     } catch (err) {
@@ -254,6 +371,11 @@ function AdminSessionsPage() {
     setRolloverTarget(session);
     setLoadingPreview(true);
     setRolloverPreview(null);
+    setExcludeUserIds([]);
+    setExcludeSearch("");
+    setShowExcludeList(false);
+    setRevokeSuperAdminOnGrad(false);
+    setRolloverHolidayLabel(`Session Break · ${session.name} Concluded`);
     try {
       const token = await getAccessToken();
       const res = await fetch(
@@ -293,22 +415,37 @@ function AdminSessionsPage() {
             targetSessionId: targetSessionId || null,
             autoEnrollInTargetSession: Boolean(targetSessionId) && autoEnrollTarget,
             activateTargetSession: Boolean(targetSessionId) && activateTarget,
+            enterHolidayMode: !(Boolean(targetSessionId) && activateTarget) && enterHolidayMode,
+            holidayLabel: rolloverHolidayLabel.trim() || undefined,
+            expectedResumptionDate: rolloverResumption.trim() || null,
+            excludeUserIds,
+            revokeSuperAdminOnGraduation: revokeSuperAdminOnGrad,
+            closeConcludedTimpPairs,
+            revokeOldClassRepsOnPromote: promoteUndergrads && revokeOldClassRepsOnPromote,
+            closeGraduatedTeamApplications: true,
           }),
         },
       );
       if (!res.ok) await throwApiError(res, "execute rollover");
       const result = await res.json();
-      const extra = result.enrolledInTargetSession
-        ? ` · ${result.enrolledInTargetSession} enrolled into ${result.targetSessionName}`
-        : "";
-      toast.success(
-        `Session concluded: ${result.graduatedCount ?? 0} transitioned to Alumni${extra}.`,
-      );
+      const parts: string[] = [
+        `${result.graduatedCount ?? 0} transitioned to Alumni`,
+      ];
+      if (result.revokedRolesCount) parts.push(`${result.revokedRolesCount} role(s) revoked`);
+      if (result.holidayModeActivated) parts.push("Holiday Mode enabled");
+      if (result.enrolledInTargetSession) {
+        parts.push(`${result.enrolledInTargetSession} enrolled into ${result.targetSessionName}`);
+      }
+      if (result.superAdminPreservedForSafety) {
+        parts.push("Super Admin preserved (Zero-Lockout safeguard)");
+      }
+      toast.success(`Session concluded: ${parts.join(" · ")}.`);
       setRolloverTarget(null);
       setRolloverPreview(null);
       setTargetSessionId("");
       setActivateTarget(false);
       await fetchSessions();
+      await fetchAcademicMode();
       await refreshSessions();
     } catch (err) {
       toast.error(getErrorMessage(err, "Failed to execute rollover"));
@@ -424,6 +561,102 @@ function AdminSessionsPage() {
           </div>
         ) : (
           <div className="space-y-6">
+            {/* Holiday / Session Break Mode Control Panel */}
+            <PermissionGate permission="session:edit">
+              <div
+                className={`border p-5 sm:p-6 space-y-4 ${
+                  academicMode?.isHolidayMode
+                    ? "bg-[#15120A] border-[#E0B434]/50 border-l-[3px] border-l-[#E0B434]"
+                    : "bg-[#0B0B0E] border-white/15 border-l-[3px] border-l-[#3EA898]"
+                }`}
+              >
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span
+                        className={`inline-flex items-center gap-1.5 px-2 py-0.5 font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] border ${
+                          academicMode?.isHolidayMode
+                            ? "bg-[#E0B434]/15 border-[#E0B434]/60 text-[#F5D66F]"
+                            : "bg-[#3EA898]/15 border-[#3EA898]/60 text-[#7EE0D0]"
+                        }`}
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 ${
+                            academicMode?.isHolidayMode ? "bg-[#E0B434]" : "bg-[#3EA898]"
+                          }`}
+                        />
+                        {academicMode?.isHolidayMode ? "Holiday / Session Break Active" : "In Session"}
+                      </span>
+                      {academicMode?.sessionConcluded && (
+                        <span className="font-mono text-[9.5px] uppercase tracking-[0.12em] text-white/50">
+                          Auto-active (session concluded)
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-white/60">
+                      Pauses all lecture alerts, timetable reminders, and live class banners across Student, Admin, Alumni, and IESA AI until you resume.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={savingHolidayMode}
+                    onClick={() => saveHolidayMode(!academicMode?.holidayMode)}
+                    className={`shrink-0 px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] border cursor-pointer disabled:opacity-50 transition-colors ${
+                      academicMode?.holidayMode
+                        ? "border-white/30 bg-white text-[#070707] hover:bg-[#84CC3D]"
+                        : "border-[#E0B434]/70 bg-[#E0B434]/15 text-[#F5D66F] hover:bg-[#E0B434] hover:text-[#070707]"
+                    }`}
+                  >
+                    {savingHolidayMode
+                      ? "Saving..."
+                      : academicMode?.holidayMode
+                        ? "Exit Holiday Mode"
+                        : "Enter Holiday Mode"}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-dashed border-white/10">
+                  <div>
+                    <label className={ADMIN_LABEL}>Break Label</label>
+                    <input
+                      value={holidayLabelDraft}
+                      onChange={(e) => setHolidayLabelDraft(e.target.value)}
+                      placeholder="Session Break"
+                      className={ADMIN_INPUT}
+                    />
+                  </div>
+                  <div>
+                    <label className={ADMIN_LABEL}>Expected Resumption (Optional)</label>
+                    <input
+                      type="date"
+                      value={resumptionDraft}
+                      onChange={(e) => setResumptionDraft(e.target.value)}
+                      className={ADMIN_INPUT}
+                    />
+                  </div>
+                  <div className="flex items-end">
+                    <button
+                      type="button"
+                      disabled={savingHolidayMode}
+                      onClick={() => saveHolidayMode(Boolean(academicMode?.holidayMode))}
+                      className={`${TACTILE_GHOST} w-full py-2.5 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer disabled:opacity-50`}
+                    >
+                      Save Break Notice
+                    </button>
+                  </div>
+                </div>
+                <div>
+                  <label className={ADMIN_LABEL}>Notice Message</label>
+                  <input
+                    value={holidayMessageDraft}
+                    onChange={(e) => setHolidayMessageDraft(e.target.value)}
+                    placeholder="Academic session break is active..."
+                    className={ADMIN_INPUT}
+                  />
+                </div>
+              </div>
+            </PermissionGate>
+
             {/* Featured Active Session */}
             {activeSession && (
               <div className="bg-[#0B0B0E] border border-white/15 border-l-[3px] border-l-[#84CC3D] p-5 sm:p-7 flex flex-col lg:flex-row lg:items-center justify-between gap-5">
@@ -765,6 +998,47 @@ function AdminSessionsPage() {
               </label>
             </div>
 
+            {/* Pre-Wrap-Up Readiness Check */}
+            {rolloverPreview.readiness &&
+              (rolloverPreview.readiness.pendingBankTransfers500L > 0 ||
+                rolloverPreview.readiness.pendingPressReviews > 0 ||
+                rolloverPreview.readiness.pendingTeamApplications500L > 0 ||
+                rolloverPreview.readiness.activeTimpPairs > 0 ||
+                rolloverPreview.readiness.oldSessionClassRepRoles > 0) && (
+                <div className="border border-white/15 bg-[#0B0B0E] p-3.5 space-y-2">
+                  <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#7EE0D0]">
+                    Pre-Wrap-Up Readiness Check
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 text-xs text-white/80">
+                    {rolloverPreview.readiness.pendingBankTransfers500L > 0 && (
+                      <a href="/admin/payments" className="hover:text-[#F5D66F] underline underline-offset-2">
+                        {rolloverPreview.readiness.pendingBankTransfers500L} pending 500L bank transfer(s)
+                      </a>
+                    )}
+                    {rolloverPreview.readiness.pendingPressReviews > 0 && (
+                      <span className="text-white/75">
+                        {rolloverPreview.readiness.pendingPressReviews} pending Press article review(s)
+                      </span>
+                    )}
+                    {rolloverPreview.readiness.pendingTeamApplications500L > 0 && (
+                      <a href="/admin/applications" className="hover:text-[#F5D66F] underline underline-offset-2">
+                        {rolloverPreview.readiness.pendingTeamApplications500L} pending 500L team app(s) (auto-closed)
+                      </a>
+                    )}
+                    {rolloverPreview.readiness.activeTimpPairs > 0 && (
+                      <a href="/admin/timp" className="hover:text-[#F5D66F] underline underline-offset-2">
+                        {rolloverPreview.readiness.activeTimpPairs} active TIMP pair(s) (marked completed)
+                      </a>
+                    )}
+                    {rolloverPreview.readiness.oldSessionClassRepRoles > 0 && (
+                      <span className="text-white/75">
+                        {rolloverPreview.readiness.oldSessionClassRepRoles} old-session Class Rep role(s)
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
+
             <div className="space-y-2">
               <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
                 <input
@@ -784,18 +1058,156 @@ function AdminSessionsPage() {
                 />
                 <span>Promote 100L–400L up one level ({rolloverPreview.totalWillPromote} accounts)</span>
               </label>
+              {promoteUndergrads && (
+                <label className="flex items-center gap-2.5 pl-6 text-xs text-white/70 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={revokeOldClassRepsOnPromote}
+                    onChange={(e) => setRevokeOldClassRepsOnPromote(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-[#3EA898]"
+                  />
+                  <span>Archive old-session Class Rep roles (prevents off-by-1 level mismatch)</span>
+                </label>
+              )}
+              <label className="flex items-center gap-2.5 text-xs text-white/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={closeConcludedTimpPairs}
+                  onChange={(e) => setCloseConcludedTimpPairs(e.target.checked)}
+                  className="h-3.5 w-3.5 accent-[#3EA898]"
+                />
+                <span>Mark active concluded-session TIMP mentorship pairs as completed</span>
+              </label>
             </div>
 
-            {/* Target Session Auto-Enrollment & Activation */}
+            {/* Roles to auto-revoke summary */}
+            {(rolloverPreview.graduatingRolesToRevoke?.length ?? 0) > 0 && (
+              <div className="border border-[#F02B42]/40 bg-[#F02B42]/10 p-3.5 space-y-2">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#FF8C9B]">
+                  Roles Auto-Revoked on Graduation ({rolloverPreview.graduatingRolesToRevoke!.length})
+                </p>
+                <div className="max-h-28 overflow-y-auto space-y-1 text-xs text-white/80">
+                  {rolloverPreview.graduatingRolesToRevoke!.map((r) => (
+                    <div key={r.userId} className="flex justify-between gap-2">
+                      <span className="truncate">{r.name}</span>
+                      <span className="font-mono text-[10px] text-white/55 shrink-0">
+                        {r.positions.join(", ")}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <p className="text-[11px] text-white/60">
+                  These accounts will lose Student/Admin portal access immediately and route only to the Alumni Desk.
+                </p>
+              </div>
+            )}
+
+            {/* Zero-Lockout Super Admin Safeguard */}
+            {(rolloverPreview.graduatingSuperAdmins?.length ?? 0) > 0 && (
+              <div className="border border-[#E0B434]/50 bg-[#E0B434]/10 p-3.5 space-y-2">
+                <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#F5D66F]">
+                  Super Admin Zero-Lockout Safeguard
+                </p>
+                {rolloverPreview.superAdminLockoutWarning ? (
+                  <p className="text-xs text-white/80">
+                    All active Super Admins are in the graduating 500L cohort. To prevent permanent platform lockout, their{" "}
+                    <code className="font-mono text-[#F5D66F]">super_admin</code> console access will remain active until a new undergraduate Super Admin is assigned.
+                  </p>
+                ) : (
+                  <label className="flex items-center gap-2.5 text-xs text-white/85 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={revokeSuperAdminOnGrad}
+                      onChange={(e) => setRevokeSuperAdminOnGrad(e.target.checked)}
+                      className="h-4 w-4 accent-[#E0B434]"
+                    />
+                    <span>
+                      Also revoke Super Admin from graduating 500L ({rolloverPreview.remainingUndergraduateSuperAdmins} other active Super Admin(s) remain)
+                    </span>
+                  </label>
+                )}
+              </div>
+            )}
+
+            {/* Carryover / Spillover exclusion picker */}
+            {(rolloverPreview.graduatingStudents?.length ?? 0) > 0 && (
+              <div className="border border-white/12 bg-[#0B0B0E]">
+                <button
+                  type="button"
+                  onClick={() => setShowExcludeList((v) => !v)}
+                  className="w-full px-4 py-2.5 flex items-center justify-between text-xs font-mono uppercase tracking-[0.1em] text-white/75 hover:text-white cursor-pointer"
+                >
+                  <span>
+                    Exclude Carryover / Extra-Year 500L ({excludeUserIds.length} excluded)
+                  </span>
+                  <span>{showExcludeList ? "−" : "+"}</span>
+                </button>
+                {showExcludeList && (
+                  <div className="px-4 pb-3 space-y-2 border-t border-white/10 pt-2.5">
+                    <input
+                      value={excludeSearch}
+                      onChange={(e) => setExcludeSearch(e.target.value)}
+                      placeholder="Filter 500L by name or matric..."
+                      className={ADMIN_INPUT}
+                    />
+                    <div className="max-h-40 overflow-y-auto divide-y divide-white/[0.06]">
+                      {rolloverPreview.graduatingStudents!
+                        .filter((s) => {
+                          const q = excludeSearch.trim().toLowerCase();
+                          if (!q) return true;
+                          return (
+                            s.name.toLowerCase().includes(q) ||
+                            s.matricNumber.toLowerCase().includes(q) ||
+                            s.email.toLowerCase().includes(q)
+                          );
+                        })
+                        .map((s) => {
+                          const checked = excludeUserIds.includes(s.id);
+                          return (
+                            <label
+                              key={s.id}
+                              className="py-1.5 flex items-center justify-between gap-2 text-xs text-white/80 cursor-pointer"
+                            >
+                              <span className="inline-flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() =>
+                                    setExcludeUserIds((prev) =>
+                                      checked
+                                        ? prev.filter((id) => id !== s.id)
+                                        : [...prev, s.id],
+                                    )
+                                  }
+                                  className="h-3.5 w-3.5 accent-[#E0B434]"
+                                />
+                                <span className="truncate">{s.name}</span>
+                              </span>
+                              <span className="font-mono text-[10px] text-white/45 shrink-0">
+                                {s.matricNumber || s.email}
+                              </span>
+                            </label>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Target Session Auto-Enrollment & Holiday Mode Coordination */}
             <div className="border-t border-dashed border-white/15 pt-4 space-y-3">
               <div>
                 <label className={ADMIN_LABEL}>Next Session for Roster Sync (Optional)</label>
                 <select
                   value={targetSessionId}
-                  onChange={(e) => setTargetSessionId(e.target.value)}
+                  onChange={(e) => {
+                    setTargetSessionId(e.target.value);
+                    if (!e.target.value) setActivateTarget(false);
+                  }}
                   className={ADMIN_INPUT}
                 >
-                  <option value="">Do not enroll into a new session yet</option>
+                  <option value="">Wrap up into Holiday Mode (migrate later)</option>
                   {sessions
                     .filter((s) => s.id !== rolloverTarget?.id)
                     .map((s) => (
@@ -805,7 +1217,7 @@ function AdminSessionsPage() {
                     ))}
                 </select>
               </div>
-              {targetSessionId && (
+              {targetSessionId ? (
                 <div className="space-y-2">
                   <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
                     <input
@@ -823,8 +1235,43 @@ function AdminSessionsPage() {
                       onChange={(e) => setActivateTarget(e.target.checked)}
                       className="h-4 w-4 accent-[#E0B434]"
                     />
-                    <span>Switch active session to the selected session when done</span>
+                    <span>Switch active session to the selected session immediately</span>
                   </label>
+                </div>
+              ) : null}
+
+              {!(targetSessionId && activateTarget) && (
+                <div className="p-3.5 border border-[#E0B434]/35 bg-[#E0B434]/[0.06] space-y-3">
+                  <label className="flex items-center gap-2.5 text-sm text-white/90 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={enterHolidayMode}
+                      onChange={(e) => setEnterHolidayMode(e.target.checked)}
+                      className="h-4 w-4 accent-[#E0B434]"
+                    />
+                    <span>Enter Holiday / Session Break Mode after wrap-up (Recommended)</span>
+                  </label>
+                  {enterHolidayMode && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className={ADMIN_LABEL}>Break Label</label>
+                        <input
+                          value={rolloverHolidayLabel}
+                          onChange={(e) => setRolloverHolidayLabel(e.target.value)}
+                          className={ADMIN_INPUT}
+                        />
+                      </div>
+                      <div>
+                        <label className={ADMIN_LABEL}>Expected Resumption (Optional)</label>
+                        <input
+                          type="date"
+                          value={rolloverResumption}
+                          onChange={(e) => setRolloverResumption(e.target.value)}
+                          className={ADMIN_INPUT}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -832,19 +1279,73 @@ function AdminSessionsPage() {
         )}
       </AdminModal>
 
-      <AdminConfirmModal
+      <AdminModal
         isOpen={activateConfirm.isOpen}
         onClose={() => !activating && setActivateConfirm({ isOpen: false, id: "", name: "" })}
-        onConfirm={async () => {
-          await toggleActive(activateConfirm.id);
-          setActivateConfirm({ isOpen: false, id: "", name: "" });
-        }}
-        title="Activate Session"
-        message={`Set "${activateConfirm.name}" as the active session? This deactivates the current active session.`}
-        confirmLabel="Activate"
-        variant="warning"
-        isLoading={activating}
-      />
+        kicker="DEFERRED SESSION ACTIVATION"
+        title={`Activate ${activateConfirm.name}`}
+        accentColor="#84CC3D"
+        size="sm"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={activating}
+              onClick={() => setActivateConfirm({ isOpen: false, id: "", name: "" })}
+              className={`${TACTILE_GHOST} nd-tactile-join-left px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] cursor-pointer`}
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={activating}
+              onClick={async () => {
+                await toggleActive(activateConfirm.id);
+                setActivateConfirm({ isOpen: false, id: "", name: "" });
+              }}
+              className={`${TACTILE_LIME} nd-tactile-join-right px-5 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] inline-flex items-center gap-2 cursor-pointer`}
+            >
+              {activating && <GearSpinner size={13} label="Activating" />}
+              <span>{activating ? "Activating..." : "Activate Session"}</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-white/75">
+            Set <strong className="text-white">{activateConfirm.name}</strong> as the live active session across the platform.
+          </p>
+          <div className="space-y-2.5 border-t border-dashed border-white/15 pt-3">
+            <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={activateAutoEnroll}
+                onChange={(e) => setActivateAutoEnroll(e.target.checked)}
+                className="h-4 w-4 accent-[#3EA898]"
+              />
+              <span>Auto-enroll all active 100L–500L students into {activateConfirm.name}</span>
+            </label>
+            <label className="flex items-center gap-2.5 text-sm text-white/85 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={activateExitHoliday}
+                onChange={(e) => setActivateExitHoliday(e.target.checked)}
+                className="h-4 w-4 accent-[#84CC3D]"
+              />
+              <span>Exit Holiday / Session Break Mode</span>
+            </label>
+          </div>
+          <div className="border border-white/12 bg-[#0B0B0E] p-3 space-y-1 text-[11px] text-white/65">
+            <p className="font-mono text-[9.5px] font-bold uppercase tracking-[0.14em] text-[#7EE0D0]">
+              Day-1 Launch Checklist (After Activation)
+            </p>
+            <p>1. Assign new Exco, Class Rep &amp; Unit Head roles in Roles</p>
+            <p>2. Create the new session&apos;s Basic Dues in Payments</p>
+            <p>3. Add Academic Calendar lecture/holiday dates</p>
+            <p>4. Publish the new semester Timetable</p>
+          </div>
+        </div>
+      </AdminModal>
 
       <AdminConfirmModal
         isOpen={deleteConfirm.isOpen}

@@ -795,6 +795,55 @@ export default function StudentDashboardPage() {
           </div>
         )}
 
+        {/* ── Calm Session Break / Holiday Mode Banner ── */}
+        {!loading && (data?.academicContext?.isSessionBreak || data?.academicContext?.isHoliday) && (
+          <div className="mb-6 bg-[#070707] text-white border-2 border-[#070707] border-l-[6px] border-l-[#E0B434] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="space-y-1.5 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#E0B434] text-[#070707] font-mono text-[9.5px] font-bold uppercase tracking-[0.14em]">
+                  Holiday / Session Break
+                </span>
+                {data.academicContext.expectedResumptionDate && (
+                  <span className="font-mono text-[10px] uppercase tracking-[0.12em] text-white/60">
+                    Expected resumption: {data.academicContext.expectedResumptionDate}
+                  </span>
+                )}
+              </div>
+              <h3 className="font-display font-bold text-lg sm:text-xl text-white">
+                {data.academicContext.holidayLabel || data.academicContext.currentEventTitle || "Academic Break Active"}
+              </h3>
+              <p className="text-xs sm:text-sm text-white/65">
+                {data.academicContext.holidayMessage ||
+                  "Regular lectures and timetable alerts are paused until the next session resumes."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+              {!external && (
+                <>
+                  <Link
+                    href="/dashboard/placements"
+                    className="px-3.5 py-2 border border-white/25 bg-white/[0.06] font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white hover:bg-[#3EA898] hover:text-[#070707] hover:border-[#3EA898] transition-colors"
+                  >
+                    IT / SIWES Directory →
+                  </Link>
+                  <Link
+                    href="/dashboard/resources"
+                    className="px-3.5 py-2 border border-white/25 bg-white/[0.06] font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-white hover:bg-white hover:text-[#070707] transition-colors"
+                  >
+                    Study Vault
+                  </Link>
+                  <Link
+                    href="/dashboard/payments"
+                    className="px-3.5 py-2 border border-[#E0B434]/50 bg-[#E0B434]/12 font-mono text-[10px] font-bold uppercase tracking-[0.12em] text-[#F5D66F] hover:bg-[#E0B434] hover:text-[#070707] transition-colors"
+                  >
+                    Dues Check
+                  </Link>
+                </>
+              )}
+            </div>
+          </div>
+        )}
+
         {/* ══════════════════════════════════════════════════════════
             3. MAIN WORKSPACE: SCHEDULE + ANNOUNCEMENTS (8) | DUES + EVENTS (4)
            ══════════════════════════════════════════════════════════ */}

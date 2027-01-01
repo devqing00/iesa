@@ -67,9 +67,16 @@ async def create_payment(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid session reference: {payment_data.sessionId}"
         )
+
+    # Guard against stale admin tabs accidentally creating new non-Basic-Dues payments on a concluded session
+    payment_dict = payment_data.model_dump()
+    if session.get("concludedAt") and not _is_basic_dues_doc(payment_dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Session {session.get('name', '')} has concluded. Activate the next session before creating new dues or event payments.",
+        )
     
     # Create payment document
-    payment_dict = payment_data.model_dump()
     payment_dict["sessionId"] = str(session["_id"])
     payment_dict["paidBy"] = []
     payment_dict["createdAt"] = datetime.now(timezone.utc)
@@ -131,24 +138,247 @@ async def _is_payment_admin(db, user: dict) -> bool:
         return False
 
 
+def _parse_session_start_year(session_doc: dict) -> Optional[int]:
+    name = str(session_doc.get("name") or "")
+    parts = name.split("/")
+    if len(parts) == 2 and parts[0].isdigit():
+        return int(parts[0])
+    start = session_doc.get("semester1StartDate") or session_doc.get("startDate")
+    if isinstance(start, datetime):
+        return start.year
+    return None
+
+
+async def _get_alumni_applicable_session_ids(db, user: dict, all_sessions: list[dict]) -> set[str]:
+    """
+    Determine which academic sessions apply to a graduated Alumni for Basic Dues clearance.
+    Strictly excludes sessions after graduation or before admission.
+    """
+    user_id = str(user.get("_id") or user.get("id") or "")
+    applicable: set[str] = set()
+
+    grad_sid = str(user.get("graduatedFromSessionId") or "").strip()
+    if grad_sid:
+        applicable.add(grad_sid)
+
+    # Sessions where the user has an enrollment record
+    enroll_docs = await db["enrollments"].find(
+        {"studentId": user_id}, {"sessionId": 1}
+    ).to_list(length=50)
+    for e in enroll_docs:
+        sid = str(e.get("sessionId") or "")
+        if sid:
+            applicable.add(sid)
+
+    # Sessions where the user already paid or submitted a transfer
+    tx_docs = await db["transactions"].find(
+        {"studentId": user_id}, {"sessionId": 1, "academicSessionId": 1, "paymentId": 1}
+    ).to_list(length=200)
+    tx_payment_ids = []
+    for t in tx_docs:
+        for k in ("academicSessionId", "sessionId"):
+            sid = str(t.get(k) or "")
+            if sid:
+                applicable.add(sid)
+        if t.get("paymentId") and ObjectId.is_valid(str(t["paymentId"])):
+            tx_payment_ids.append(ObjectId(str(t["paymentId"])))
+    if tx_payment_ids:
+        linked_payments = await db["payments"].find(
+            {"_id": {"$in": tx_payment_ids}}, {"sessionId": 1}
+        ).to_list(length=200)
+        for lp in linked_payments:
+            sid = str(lp.get("sessionId") or "")
+            if sid:
+                applicable.add(sid)
+
+    bt_docs = await db["bankTransfers"].find(
+        {"studentId": user_id}, {"sessionId": 1}
+    ).to_list(length=100)
+    for bt in bt_docs:
+        sid = str(bt.get("sessionId") or "")
+        if sid:
+            applicable.add(sid)
+
+    # Year-range check: [admissionYear, graduationYear - 1]
+    adm_raw = user.get("admissionYear")
+    grad_raw = user.get("graduationYear")
+    adm_year = int(adm_raw) if str(adm_raw or "").isdigit() else None
+    grad_year = int(grad_raw) if str(grad_raw or "").isdigit() else None
+
+    # Infer graduation cutoff from graduatedFromSessionId when explicit graduationYear missing
+    if grad_year is None and grad_sid:
+        g_doc = next((s for s in all_sessions if str(s["_id"]) == grad_sid), None)
+        if g_doc:
+            parts = str(g_doc.get("name") or "").split("/")
+            if len(parts) == 2 and parts[1].isdigit():
+                grad_year = int(parts[1])
+
+    for s in all_sessions:
+        sid = str(s["_id"])
+        if sid in applicable:
+            continue
+        sy = _parse_session_start_year(s)
+        if sy is None:
+            continue
+        if grad_year is not None and sy >= grad_year:
+            continue
+        if adm_year is not None and sy < adm_year:
+            continue
+        # Only include year-matched sessions when at least one bound is known
+        if adm_year is not None or grad_year is not None:
+            applicable.add(sid)
+
+    return applicable
+
+
+@router.get("/alumni/clearance")
+async def get_alumni_dues_clearance(user: dict = Depends(get_current_user)):
+    """
+    Consolidated Basic Dues clearance & historical receipts endpoint for Alumni.
+    Only includes sessions applicable to the alumnus (never post-graduation sessions).
+    """
+    db = get_database()
+    from app.core.permissions import is_alumni_level
+
+    user_id = str(user.get("_id") or user.get("id") or "")
+    user_is_alumni = is_alumni_level(user.get("currentLevel"))
+
+    all_sessions = await db["sessions"].find({}).sort("name", -1).to_list(length=50)
+    session_name_map = {str(s["_id"]): s.get("name", "") for s in all_sessions}
+
+    if user_is_alumni:
+        applicable_sids = await _get_alumni_applicable_session_ids(db, user, all_sessions)
+        scoped_sessions = [s for s in all_sessions if str(s["_id"]) in applicable_sids]
+    else:
+        scoped_sessions = all_sessions
+
+    scoped_ids = [str(s["_id"]) for s in scoped_sessions]
+    all_payments = (
+        await db["payments"].find({"sessionId": {"$in": scoped_ids}}).to_list(length=500)
+        if scoped_ids
+        else []
+    )
+    basic_payments = [p for p in all_payments if _is_basic_dues_doc(p)]
+
+    pending_transfers = await db["bankTransfers"].find(
+        {"studentId": user_id, "status": "pending"},
+        {"_id": 1, "paymentId": 1, "transactionReference": 1},
+    ).to_list(length=200)
+    pending_by_payment = {str(t.get("paymentId")): t for t in pending_transfers if t.get("paymentId")}
+
+    tx_docs = await db["transactions"].find(
+        {"studentId": user_id, "status": {"$in": ["success", "successful", "completed", "verified"]}},
+    ).sort("paidAt", -1).to_list(length=200)
+    tx_by_payment: dict[str, dict] = {}
+    for t in tx_docs:
+        pid = str(t.get("paymentId") or "")
+        if pid and pid not in tx_by_payment:
+            tx_by_payment[pid] = t
+
+    dues = []
+    outstanding_count = 0
+    outstanding_total = 0.0
+    paid_count = 0
+    pending_count = 0
+
+    for p in basic_payments:
+        pid = str(p["_id"])
+        sid = str(p.get("sessionId") or "")
+        paid_by_clean = {str(uid) for uid in (p.get("paidBy") or []) if uid is not None}
+        tx = tx_by_payment.get(pid)
+        pt = pending_by_payment.get(pid)
+        amt = float(p.get("amount", 0))
+
+        if user_id in paid_by_clean or tx:
+            st = "paid"
+            paid_count += 1
+        elif pt:
+            st = "pending"
+            pending_count += 1
+            outstanding_count += 1
+            outstanding_total += amt
+        else:
+            st = "unpaid"
+            outstanding_count += 1
+            outstanding_total += amt
+
+        paid_at_val = tx.get("paidAt") if tx else None
+        dl = p.get("deadline")
+        dues.append({
+            "paymentId": pid,
+            "sessionId": sid,
+            "sessionName": session_name_map.get(sid, ""),
+            "title": p.get("title", "Basic Dues"),
+            "amount": amt,
+            "deadline": dl.isoformat() if hasattr(dl, "isoformat") else str(dl) if dl else None,
+            "status": st,
+            "transactionReference": tx.get("reference") if tx else None,
+            "paidAt": paid_at_val.isoformat() if hasattr(paid_at_val, "isoformat") else str(paid_at_val) if paid_at_val else None,
+            "pendingTransferId": str(pt["_id"]) if pt else None,
+        })
+
+    # Sort newest session first
+    dues.sort(key=lambda d: d.get("sessionName") or "", reverse=True)
+
+    receipts = []
+    for t in tx_docs:
+        if t.get("type") == "alumni_donation":
+            continue
+        p_id = str(t.get("paymentId") or "")
+        sid = str(t.get("academicSessionId") or t.get("sessionId") or "")
+        paid_at_val = t.get("paidAt") or t.get("createdAt")
+        receipts.append({
+            "transactionId": str(t["_id"]),
+            "reference": t.get("reference", ""),
+            "paymentId": p_id,
+            "paymentTitle": t.get("paymentTitle") or t.get("description") or "Departmental Payment",
+            "sessionName": t.get("sessionName") or session_name_map.get(sid, ""),
+            "amount": float(t.get("amount", 0)),
+            "channel": t.get("channel") or t.get("paymentMethod") or "Online Payment",
+            "category": t.get("paymentCategory") or "Departmental Dues",
+            "paidAt": paid_at_val.isoformat() if hasattr(paid_at_val, "isoformat") else str(paid_at_val) if paid_at_val else None,
+        })
+
+    return {
+        "isAlumni": user_is_alumni,
+        "outstandingCount": outstanding_count,
+        "outstandingTotal": outstanding_total,
+        "paidCount": paid_count,
+        "pendingCount": pending_count,
+        "dues": dues,
+        "receipts": receipts,
+    }
+
+
 @router.get("/sessions")
 async def list_payment_sessions(user: dict = Depends(get_current_user)):
     """
     List academic sessions available for dues payment.
-    - Default/first: active session (all dues counted).
+    - Default/first: active session (all dues counted for students; Basic Dues only for Alumni).
     - Past sessions: included if they have a Basic Dues item, showing paid/pending/unpaid status.
     """
     db = get_database()
+    from app.core.permissions import is_alumni_level
+    user_is_alumni = is_alumni_level(user.get("currentLevel"))
+
     if (
-        user.get("role") == "student"
+        not user_is_alumni
+        and user.get("role") == "student"
         and user.get("department", "Industrial Engineering") != "Industrial Engineering"
     ):
-        return {"activeSessionId": None, "sessions": []}
+        return {"activeSessionId": None, "sessions": [], "isAlumni": False}
 
     user_id = str(user.get("_id") or user.get("id") or "")
     all_sessions = await db["sessions"].find({}).sort("name", -1).to_list(length=50)
     if not all_sessions:
-        return {"activeSessionId": None, "sessions": []}
+        return {"activeSessionId": None, "sessions": [], "isAlumni": user_is_alumni}
+
+    # For Alumni: strictly restrict to sessions during their studentship
+    applicable_sids = (
+        await _get_alumni_applicable_session_ids(db, user, all_sessions)
+        if user_is_alumni
+        else None
+    )
 
     # Sort active session first, then newest name descending
     all_sessions.sort(key=lambda s: (0 if s.get("isActive") else 1, ""), reverse=False)
@@ -169,16 +399,20 @@ async def list_payment_sessions(user: dict = Depends(get_current_user)):
         payments_by_session.setdefault(sid, []).append(p)
 
     result_sessions = []
+    outstanding_basic_count = 0
+    outstanding_basic_total = 0.0
     for s in all_sessions:
         sid = str(s["_id"])
+        if applicable_sids is not None and sid not in applicable_sids:
+            continue
         is_active = bool(s.get("isActive"))
         sess_payments = payments_by_session.get(sid, [])
         basic_doc = next((p for p in sess_payments if _is_basic_dues_doc(p)), None)
 
-        if not is_active and not basic_doc:
+        if (user_is_alumni or not is_active) and not basic_doc:
             continue
 
-        relevant = sess_payments if is_active else ([basic_doc] if basic_doc else [])
+        relevant = (sess_payments if (is_active and not user_is_alumni) else ([basic_doc] if basic_doc else []))
         total_count = len(relevant)
         unpaid_count = 0
         for p in relevant:
@@ -190,12 +424,17 @@ async def list_payment_sessions(user: dict = Depends(get_current_user)):
         if basic_doc:
             bid = str(basic_doc["_id"])
             paid_by_clean = {str(uid) for uid in (basic_doc.get("paidBy") or []) if uid is not None}
+            has_paid_basic = user_id in paid_by_clean
             dl = basic_doc.get("deadline")
+            amt = float(basic_doc.get("amount", 0))
+            if not has_paid_basic:
+                outstanding_basic_count += 1
+                outstanding_basic_total += amt
             basic_info = {
                 "id": bid,
                 "title": basic_doc.get("title", "Basic Dues"),
-                "amount": float(basic_doc.get("amount", 0)),
-                "hasPaid": user_id in paid_by_clean,
+                "amount": amt,
+                "hasPaid": has_paid_basic,
                 "pendingTransfer": bid in pending_payment_ids,
                 "deadline": dl.isoformat() if hasattr(dl, "isoformat") else str(dl) if dl else None,
             }
@@ -210,7 +449,13 @@ async def list_payment_sessions(user: dict = Depends(get_current_user)):
             "basicDues": basic_info,
         })
 
-    return {"activeSessionId": active_id, "sessions": result_sessions}
+    return {
+        "activeSessionId": active_id,
+        "sessions": result_sessions,
+        "isAlumni": user_is_alumni,
+        "outstandingBasicDuesCount": outstanding_basic_count,
+        "outstandingBasicDuesTotal": outstanding_basic_total,
+    }
 
 
 @router.get("/")
@@ -271,10 +516,13 @@ async def list_payments(
         is_active_session = bool(session.get("isActive", False))
         session_name_map[resolved_sid] = session.get("name", "")
 
+        from app.core.permissions import is_alumni_level
+        user_is_alumni = is_alumni_level(user.get("currentLevel"))
+
         payment_list = await payments.find({"sessionId": resolved_sid}).sort("deadline", 1).skip(skip).limit(limit).to_list(length=limit)
-        if basic_dues_only or (not is_active_session and not is_admin):
+        if basic_dues_only or (not is_admin and (not is_active_session or user_is_alumni)):
             payment_list = [p for p in payment_list if _is_basic_dues_doc(p)]
-        total = len(payment_list) if (basic_dues_only or (not is_active_session and not is_admin)) else await payments.count_documents({"sessionId": resolved_sid})
+        total = len(payment_list) if (basic_dues_only or (not is_admin and (not is_active_session or user_is_alumni))) else await payments.count_documents({"sessionId": resolved_sid})
 
     # Batch-fetch user's transactions for paid items (eliminates N+1)
     user_id = str(user.get("_id", ""))

@@ -704,6 +704,12 @@ async def _auto_enroll(db, user_id: str, level: str | None = "100L") -> None:
     if not active:
         return
 
+    # During Holiday / Session Break after concluding a session, do NOT enroll
+    # newly registered incoming students into the concluded session (avoids
+    # billing them for last session's Basic Dues).
+    if active.get("concludedAt"):
+        return
+
     session_id = str(active["_id"])
 
     # If level is unknown (e.g. Google sign-up before onboarding), defer enrollment

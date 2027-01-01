@@ -32,6 +32,7 @@ export interface Session {
   currentSemester: 1 | 2;
   startDate: string;
   endDate: string;
+  concludedAt?: string | null;
 }
 
 export interface SessionSummary {
@@ -259,26 +260,10 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
         const token = await getAccessToken();
         if (!token) return;
 
-        // Check if user had a preferred session stored
-        const rawStoredId = localStorage.getItem("currentSessionId");
-        // Guard against stale "undefined" / "null" strings saved in a previous bad state
-        const storedSessionId =
-          rawStoredId && rawStoredId !== "undefined" && rawStoredId !== "null"
-            ? rawStoredId
-            : null;
-
-        if (storedSessionId) {
-          // Try to load stored session first; fall back to active if it fails
-          const ok = await switchSession(storedSessionId);
-          if (!ok) {
-            await fetchActiveSession(token);
-          }
-        } else {
-          // Clear any stale value
-          if (rawStoredId) localStorage.removeItem("currentSessionId");
-          // No stored preference, load active session
-          await fetchActiveSession(token);
-        }
+        // Always boot onto the backend's real active session so stale browser tabs
+        // or previous-session localStorage values never trap admins/students on a
+        // concluded session after rollover.
+        await fetchActiveSession(token);
 
         // Load all sessions for dropdown
         await fetchSessions(token);
@@ -289,7 +274,37 @@ export const SessionProvider: React.FC<SessionProviderProps> = ({
     };
 
     initializeSessions();
-  }, [user, authLoading, fetchActiveSession, fetchSessions, switchSession]);
+  }, [user, authLoading, fetchActiveSession, fetchSessions]);
+
+  // Throttled focus sync: if another admin switches/activates a new session while
+  // this tab sits open, automatically sync currentSession + allSessions on focus.
+  useEffect(() => {
+    if (!user || authLoading) return;
+    let lastChecked = Date.now();
+    const onFocus = async () => {
+      if (Date.now() - lastChecked < 45_000) return;
+      lastChecked = Date.now();
+      try {
+        const token = await getAccessToken();
+        if (!token) return;
+        const res = await fetch(getApiUrl("/api/v1/sessions/active"), {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        if (!res.ok) return;
+        const liveActive = (await res.json()) as Session & { _id?: string };
+        const liveId = liveActive.id || liveActive._id || "";
+        if (liveId && currentSession?.id && liveId !== currentSession.id) {
+          setCurrentSession({ ...liveActive, id: liveId });
+          localStorage.setItem("currentSessionId", liveId);
+          await fetchSessions(token);
+        }
+      } catch {
+        /* non-fatal background sync */
+      }
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [user, authLoading, getAccessToken, currentSession?.id, fetchSessions]);
 
   // Wire session ID getter for API service layer
   useEffect(() => {

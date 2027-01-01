@@ -136,10 +136,22 @@ async def get_my_permissions(user: dict = Depends(get_current_user)):
             "session_name": "2024/2025"
         }
     """
-    from app.core.permissions import get_user_permissions
+    from app.core.permissions import get_user_permissions, is_alumni_level
     
     db = get_database()
     sessions = db["sessions"]
+    uid_str = str(user["_id"])
+    uid_candidates: list = [uid_str]
+    if ObjectId.is_valid(uid_str):
+        uid_candidates.append(ObjectId(uid_str))
+    is_super_admin = bool(
+        await db["roles"].find_one({
+            "userId": {"$in": uid_candidates},
+            "position": "super_admin",
+            "isActive": True,
+        })
+    )
+    user_is_alumni = is_alumni_level(user.get("currentLevel"))
     
     # Get active session
     active_session = await sessions.find_one({"isActive": True})
@@ -149,14 +161,15 @@ async def get_my_permissions(user: dict = Depends(get_current_user)):
             "permissions": [],
             "session_id": None,
             "session_name": None,
+            "is_admin": False,
+            "isSuperAdmin": is_super_admin,
+            "isAlumni": user_is_alumni,
             "message": "No active session"
         }
     
     # Get actual permissions for the user's assigned role in this session.
-    # This respects the RBAC system: super_admin gets all, admin/exco get
-    # only the permissions their position grants via DEFAULT_PERMISSIONS + overrides.
     permissions = await get_user_permissions(
-        str(user["_id"]),
+        uid_str,
         str(active_session["_id"])
     )
     
@@ -164,7 +177,9 @@ async def get_my_permissions(user: dict = Depends(get_current_user)):
         "permissions": permissions,
         "session_id": str(active_session["_id"]),
         "session_name": active_session.get("name"),
-        "is_admin": user.get("role") in ("admin", "exco")
+        "is_admin": bool("admin:dashboard" in permissions),
+        "isSuperAdmin": is_super_admin,
+        "isAlumni": user_is_alumni,
     }
 
 
@@ -235,6 +250,18 @@ async def update_my_profile(
     
     update_data["updatedAt"] = datetime.now(timezone.utc)
     
+    # Prevent graduated alumni from self-demoting back to an undergraduate level
+    from app.core.permissions import is_alumni_level
+    if (
+        "currentLevel" in update_data
+        and is_alumni_level(user.get("currentLevel"))
+        and not is_alumni_level(update_data.get("currentLevel"))
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Graduated alumni accounts cannot revert their academic level. Contact an administrator if this was in error.",
+        )
+
     # Sync isExternalStudent when department changes
     if "department" in update_data:
         update_data["isExternalStudent"] = update_data["department"] != "Industrial Engineering"
@@ -1096,11 +1123,26 @@ async def update_user_academic_info(
         )
     
     update_data["updatedAt"] = datetime.now(timezone.utc)
+    update_ops: dict = {"$set": update_data}
+
+    # When reverting a graduated Alumni back to an undergraduate level (e.g. carryover correction),
+    # clear graduation stamps and bust permission cache cleanly.
+    from app.core.permissions import is_alumni_level, invalidate_permissions_cache
+    if (
+        current_level is not None
+        and is_alumni_level(target_user.get("currentLevel"))
+        and not is_alumni_level(current_level)
+    ):
+        update_ops["$unset"] = {
+            "graduatedFromSessionId": "",
+            "graduationYear": "",
+        }
     
     result = await users.update_one(
         {"_id": ObjectId(user_id)},
-        {"$set": update_data}
+        update_ops,
     )
+    invalidate_permissions_cache(user_id)
     
     if result.matched_count == 0:
         raise HTTPException(

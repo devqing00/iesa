@@ -108,6 +108,19 @@ async def create_role(
     session = await sessions.find_one({"_id": ObjectId(role.sessionId)})
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
+
+    # Block assigning undergraduate or executive roles to graduated Alumni accounts
+    from app.core.permissions import is_alumni_level
+    target_user_doc = await users.find_one({"_id": ObjectId(role.userId)}, {"currentLevel": 1}) if ObjectId.is_valid(role.userId) else None
+    if (
+        target_user_doc
+        and is_alumni_level(target_user_doc.get("currentLevel"))
+        and role.position not in {"alumni", "relations_committee", "super_admin"}
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Cannot assign undergraduate or executive role to a graduated Alumni account",
+        )
     
     # C3: Prevent self-assignment unless user is bootstrapping super_admin
     # or already holds super_admin (can self-manage additional roles).
@@ -825,9 +838,17 @@ async def get_public_executives():
         "director_of_welfare": {"director_of_welfare", "welfare_director"},
     }
 
+    session_concluded = bool(active_session.get("concludedAt"))
+    role_visibility_filter = (
+        {"$or": [{"isActive": {"$ne": False}}, {"revokedReason": {"$in": ["graduated_to_alumni", "session_promoted"]}}]}
+        if session_concluded
+        else {"isActive": {"$ne": False}}
+    )
     cursor = roles_collection.find({
-        "$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}],
-        "isActive": {"$ne": False},
+        "$and": [
+            {"$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}]},
+            role_visibility_filter,
+        ],
     })
     roles_list = await cursor.to_list(length=None)
 
@@ -849,6 +870,7 @@ async def get_public_executives():
             executives[canonical_position] = {
                 "position": canonical_position,
                 "user": info,
+                "isOutgoing": session_concluded and role.get("isActive") is False,
             }
 
     return [executives[p] for p in exec_positions if p in executives]
@@ -909,11 +931,21 @@ async def get_public_teams_leads():
     session_id = str(active_session["_id"])
 
     head_positions = [pos for pos in TEAM_TO_HEAD_POSITION.values() if pos]
-    lead_roles = await roles_collection.find({
-        "sessionId": session_id,
-        "isActive": True,
-        "position": {"$in": head_positions},
-    }).to_list(length=500)
+    session_concluded = bool(active_session.get("concludedAt"))
+    lead_query = (
+        {
+            "sessionId": session_id,
+            "position": {"$in": head_positions},
+            "$or": [{"isActive": True}, {"revokedReason": {"$in": ["graduated_to_alumni", "session_promoted"]}}],
+        }
+        if session_concluded
+        else {
+            "sessionId": session_id,
+            "isActive": True,
+            "position": {"$in": head_positions},
+        }
+    )
+    lead_roles = await roles_collection.find(lead_query).to_list(length=500)
 
     role_by_position = {r["position"]: r for r in lead_roles}
 
@@ -980,9 +1012,17 @@ async def get_public_class_reps():
         return []
     session_id = str(active_session["_id"])
 
+    session_concluded = bool(active_session.get("concludedAt"))
+    rep_visibility = (
+        {"$or": [{"isActive": {"$ne": False}}, {"revokedReason": {"$in": ["graduated_to_alumni", "session_promoted"]}}]}
+        if session_concluded
+        else {"isActive": {"$ne": False}}
+    )
     cursor = roles_collection.find({
-        "$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}],
-        "isActive": {"$ne": False},
+        "$and": [
+            {"$or": [{"sessionId": session_id}, {"sessionId": active_session["_id"]}]},
+            rep_visibility,
+        ],
     })
     roles_list = await cursor.to_list(length=None)
 
@@ -996,6 +1036,7 @@ async def get_public_class_reps():
             result.append({
                 "position": role["position"],
                 "user": info,
+                "isOutgoing": session_concluded and role.get("isActive") is False,
             })
 
     return result

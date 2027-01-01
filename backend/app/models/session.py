@@ -43,6 +43,8 @@ class SessionUpdate(BaseModel):
     semester2StartDate: Optional[datetime] = None
     semester2EndDate: Optional[datetime] = None
     isActive: Optional[bool] = None
+    autoEnrollUndergrads: Optional[bool] = None
+    exitHolidayMode: Optional[bool] = None
 
     @model_validator(mode="after")
     def check_dates(self) -> "SessionUpdate":

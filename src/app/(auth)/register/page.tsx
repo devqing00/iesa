@@ -65,6 +65,19 @@ function RegisterContent() {
   >([]);
   const [similarDismissed, setSimilarDismissed] = useState(false);
   const [checkingEmail, setCheckingEmail] = useState(false);
+  const [holidayBanner, setHolidayBanner] = useState<{
+    isHolidayMode: boolean;
+    holidayLabel?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    fetch(getApiUrl("/api/v1/settings/academic-mode"))
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d?.isHolidayMode) setHolidayBanner(d);
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -1053,6 +1066,15 @@ function RegisterContent() {
                         )}
                       </div>
                     </div>
+
+                    {holidayBanner?.isHolidayMode && (
+                      <div className="p-3 border border-[#E0B434]/60 bg-[#E0B434]/10 text-[11px] text-black/80">
+                        <span className="font-mono font-bold uppercase tracking-[0.08em] text-[#8A6A0A]">
+                          {holidayBanner.holidayLabel || "Session Break"}:
+                        </span>{" "}
+                        Confirm the level you are entering for the upcoming session.
+                      </div>
+                    )}
 
                     {admittedSession &&
                       !sessionsLoading &&

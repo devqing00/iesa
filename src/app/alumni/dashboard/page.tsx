@@ -171,6 +171,15 @@ function AlumniDashboardInner() {
   const [bankTransfers, setBankTransfers] = useState<BankTransferInfo[]>([]);
   const [onlineCheckoutReady, setOnlineCheckoutReady] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [clearanceInfo, setClearanceInfo] = useState<{
+    outstandingCount: number;
+    outstandingTotal: number;
+  }>({ outstandingCount: 0, outstandingTotal: 0 });
+  const [academicMode, setAcademicMode] = useState<{
+    isHolidayMode: boolean;
+    holidayLabel?: string | null;
+    expectedResumptionDate?: string | null;
+  } | null>(null);
 
   const [activeFund, setActiveFund] = useState<SupportFund | null>(null);
   const [donationAmount, setDonationAmount] = useState("10000");
@@ -228,13 +237,26 @@ function AlumniDashboardInner() {
       const token = await getAccessToken();
       const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
 
-      const [pulseRes, reqRes, supportRes, offerRes, lbRes] = await Promise.all([
+      const [pulseRes, reqRes, supportRes, offerRes, lbRes, clearRes, modeRes] = await Promise.all([
         fetch(getApiUrl("/api/v1/alumni/campus-pulse"), { headers }),
         fetch(getApiUrl("/api/v1/alumni/mentorship-requests"), { headers }),
         fetch(getApiUrl("/api/v1/bachs/support-funds"), { headers }),
         fetch(getApiUrl("/api/v1/alumni/contribute-offer"), { headers }),
         fetch(getApiUrl("/api/v1/alumni/class-leaderboard"), { headers }),
+        fetch(getApiUrl("/api/v1/payments/alumni/clearance"), { headers }),
+        fetch(getApiUrl("/api/v1/settings/academic-mode")),
       ]);
+
+      if (clearRes.ok) {
+        const cData = await clearRes.json();
+        setClearanceInfo({
+          outstandingCount: Number(cData?.outstandingCount || 0),
+          outstandingTotal: Number(cData?.outstandingTotal || 0),
+        });
+      }
+      if (modeRes.ok) {
+        setAcademicMode(await modeRes.json());
+      }
 
       if (!pulseRes.ok && !reqRes.ok && !supportRes.ok) {
         setLoadError("Could not load your alumni dashboard right now.");
@@ -529,7 +551,7 @@ function AlumniDashboardInner() {
             <div className="lg:col-span-8 space-y-6">
               <FestiveCelebrationBurst audience="alumni" />
               <ChevronEyebrow
-                tag={`ALUMNI HOME · ${pulse?.activeSession?.name || "2025/2026"}`}
+                tag={`ALUMNI HOME · ${pulse?.activeSession?.name || "2025/2026"}${academicMode?.isHolidayMode ? " · SESSION BREAK" : ""}`}
                 sub="UI IPE"
                 dark
               />
@@ -564,6 +586,48 @@ function AlumniDashboardInner() {
 
               {/* Tapered-Shadow Keycap Actions */}
               <div className="flex flex-wrap items-center gap-4 pt-2 pb-2">
+                {academicMode?.isHolidayMode && (
+                  <div className="w-full max-w-2xl mb-1 border border-[#3EA898]/60 bg-[#3EA898]/12 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#7EE0D0]">
+                        {academicMode.holidayLabel || "Session Break"} · Peak Placement Window
+                      </p>
+                      <p className="text-xs sm:text-sm text-white/90">
+                        200L SWEP, 300L SIWES &amp; 400L IT students are looking for placements right now.
+                      </p>
+                    </div>
+                    <Link
+                      href="/alumni/opportunities"
+                      className="shrink-0 inline-flex items-center gap-2 bg-[#3EA898] text-[#070707] px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] hover:bg-white transition-colors"
+                    >
+                      <span>Post Opening</span>
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  </div>
+                )}
+                {clearanceInfo.outstandingCount > 0 && (
+                  <div className="w-full max-w-2xl mb-1 border border-[#E0B434]/60 bg-[#E0B434]/12 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="space-y-0.5">
+                      <p className="font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-[#F5D66F]">
+                        Departmental Dues Clearance
+                      </p>
+                      <p className="text-xs sm:text-sm text-white/90">
+                        {clearanceInfo.outstandingCount} outstanding Basic Due
+                        {clearanceInfo.outstandingCount === 1 ? "" : "s"} ·{" "}
+                        <span className="font-bold">
+                          ₦{clearanceInfo.outstandingTotal.toLocaleString("en-NG")}
+                        </span>
+                      </p>
+                    </div>
+                    <Link
+                      href="/alumni/dues"
+                      className="shrink-0 inline-flex items-center gap-2 bg-[#E0B434] text-[#070707] px-4 py-2 font-mono text-[10.5px] font-bold uppercase tracking-[0.12em] hover:bg-white transition-colors"
+                    >
+                      <span>Settle &amp; Download Receipt</span>
+                      <span aria-hidden="true">→</span>
+                    </Link>
+                  </div>
+                )}
                 <Link
                   href="/alumni/opportunities"
                   data-cursor="button"

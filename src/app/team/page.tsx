@@ -119,6 +119,7 @@ export default function PublicTeamPage() {
   const [teamsAndLeads, setTeamsAndLeads] = useState<TeamLead[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [outgoingSessionName, setOutgoingSessionName] = useState<string | null>(null);
 
   const loadCouncil = React.useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -129,7 +130,7 @@ export default function PublicTeamPage() {
     const timer = setTimeout(() => controller.abort(), 12000);
 
     try {
-      const [execRes, repsRes, teamsRes] = await Promise.all([
+      const [execRes, repsRes, teamsRes, modeRes] = await Promise.all([
         fetch(getApiUrl("/api/v1/roles/public/executives"), {
           signal: controller.signal,
           cache: "no-store",
@@ -142,10 +143,18 @@ export default function PublicTeamPage() {
           signal: controller.signal,
           cache: "no-store",
         }),
+        fetch(getApiUrl("/api/v1/settings/academic-mode"), {
+          signal: controller.signal,
+          cache: "no-store",
+        }).catch(() => null),
       ]);
       const ex = execRes.ok ? await execRes.json() : [];
       const rp = repsRes.ok ? await repsRes.json() : [];
       const tm = teamsRes.ok ? await teamsRes.json() : [];
+      if (modeRes?.ok) {
+        const mode = await modeRes.json().catch(() => null);
+        setOutgoingSessionName(mode?.sessionConcluded ? mode?.sessionName || "Session" : null);
+      }
 
       if (!execRes.ok && !repsRes.ok && !teamsRes.ok) {
         setLoadError(true);
@@ -250,10 +259,13 @@ export default function PublicTeamPage() {
               {/* Col 1: Sticky Section Heading & Directory Switcher */}
               <div className="lg:pr-10 lg:sticky lg:top-20 self-start space-y-6">
                 <div>
-                  <ChevronEyebrow tag="DIRECTORY" sub="COUNCIL" />
+                  <ChevronEyebrow
+                    tag={outgoingSessionName ? `OUTGOING · ${outgoingSessionName}` : "DIRECTORY"}
+                    sub="COUNCIL"
+                  />
                   <TextReveal
                     as="h2"
-                    text="Active Council"
+                    text={outgoingSessionName ? "Outgoing Council" : "Active Council"}
                     revealColor="#E0B434"
                     revealColor2="#111111"
                     beforeColor="rgba(17,17,17,0.14)"

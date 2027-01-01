@@ -1244,7 +1244,19 @@ async def get_user_context(user_id: str, db: AsyncIOMotorDatabase) -> dict:
             })
         context["weekly_timetable"] = {d: week_schedule[d] for d in day_order if d in week_schedule}
 
-    # ── Process academic calendar ──
+    # ── Process academic calendar & holiday mode ──
+    try:
+        from app.core.academic_context import get_academic_context
+        _active_sess = await db["sessions"].find_one({"isActive": True})
+        if _active_sess:
+            _ctx = await get_academic_context(db, _active_sess)
+            context["academic_mode"] = {
+                "isHolidayMode": bool(_ctx.get("isSessionBreak") or _ctx.get("isHoliday")),
+                "holidayLabel": _ctx.get("holidayLabel") or _ctx.get("currentEventTitle"),
+                "expectedResumptionDate": _ctx.get("expectedResumptionDate"),
+            }
+    except Exception:
+        pass
     if academic_events_list:
         context["academic_calendar"] = [
             {
@@ -1589,6 +1601,15 @@ IMPORTANT: You MUST maintain Yoruba style throughout ALL responses in this conve
                 user_data_section += f"\n- {e['course']} ({e['title']}): {e['status']}"
         
         # Academic Calendar
+        if user_context.get('academic_mode', {}).get('isHolidayMode'):
+            am = user_context['academic_mode']
+            user_data_section += (
+                f"\n\n## CURRENT ACADEMIC STATUS\n"
+                f"- SESSION BREAK / HOLIDAY MODE ACTIVE: {am.get('holidayLabel') or 'Session Break'}"
+            )
+            if am.get('expectedResumptionDate'):
+                user_data_section += f" (expected resumption: {am['expectedResumptionDate']})"
+            user_data_section += "\n- Regular lectures and timetable alerts are paused during the break."
         if user_context.get('academic_calendar'):
             user_data_section += "\n\n## ACADEMIC CALENDAR"
             for ac in user_context['academic_calendar']:

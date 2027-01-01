@@ -208,12 +208,18 @@ async def initialize_payment(
         # Resolve the due's own academic session (supports paying past-session Basic Dues)
         due_session_id, due_session_name = await _resolve_payment_session_info(db, payment)
 
+        from app.core.permissions import is_alumni_level
+        payment_return_path = (
+            "/alumni/dues"
+            if is_alumni_level(current_user.get("currentLevel"))
+            else "/dashboard/payments"
+        )
         # Prepare Paystack request
         paystack_data = {
             "email": current_user.get("email", "student@example.com"),
             "amount": amount_kobo,
             "reference": reference,
-            "callback_url": f"{os.getenv('FRONTEND_URL', 'http://localhost:3000')}/dashboard/payments?reference={reference}",
+            "callback_url": f"{os.getenv('FRONTEND_URL', 'http://localhost:3000').rstrip('/')}{payment_return_path}?reference={reference}&gateway=paystack",
             "metadata": {
                 "studentId": current_user["_id"],
                 "studentName": _student_name,

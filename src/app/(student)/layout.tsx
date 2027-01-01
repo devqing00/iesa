@@ -50,8 +50,18 @@ function DashboardLayoutInner({
   useEffect(() => {
     if (loading || !user || !userProfile) return;
     
-    // Redirect Alumni to their ecosystem
+    // Redirect Alumni to their ecosystem (preserving receipt QR & payment return links)
     if (isAlumni(userProfile.currentLevel)) {
+      const qs = searchParams?.toString();
+      const suffix = qs ? `?${qs}` : "";
+      if (pathname === "/dashboard/receipt") {
+        router.replace(`/alumni/receipt${suffix}`);
+        return;
+      }
+      if (pathname === "/dashboard/payments") {
+        router.replace(`/alumni/dues${suffix}`);
+        return;
+      }
       router.replace("/alumni/dashboard");
       return;
     }
@@ -59,7 +69,7 @@ function DashboardLayoutInner({
     if (isExternalStudent(userProfile.department, userProfile.isExternalStudent) && !isRouteAllowedForExternal(pathname)) {
       router.replace("/dashboard");
     }
-  }, [loading, user, userProfile, pathname, router]);
+  }, [loading, user, userProfile, pathname, searchParams, router]);
 
   if (loading || !user || !userProfile) {
     return <FullScreenLoader size="sm" ecosystem="student" label="Student Hub" />;

@@ -45,6 +45,24 @@ class FestiveSettingsPayload(BaseModel):
     confetti: bool = False
     showInEmails: bool = True
 
+_ACADEMIC_MODE_CACHE_KEY = "platform_settings:academic_mode"
+_ACADEMIC_MODE_DEFAULTS = {
+    "holidayMode": False,
+    "holidayLabel": "Session Break",
+    "holidayMessage": "Academic session break is active. Regular lectures and timetable alerts are paused.",
+    "expectedResumptionDate": None,
+    "reason": "manual",
+}
+
+
+class AcademicModePayload(BaseModel):
+    holidayMode: bool = False
+    holidayLabel: str | None = Field(default="Session Break", max_length=60)
+    holidayMessage: str | None = Field(default=None, max_length=240)
+    expectedResumptionDate: str | None = Field(default=None, max_length=20)
+    reason: str = Field(default="manual", pattern="^(manual|post_session|mid_semester)$")
+
+
 _DEFAULTS = {
     "onlinePaymentEnabled": True,
     "activePaymentGateway": "bachs",  # "bachs" or "paystack"
@@ -360,3 +378,120 @@ async def update_festive_settings(
         "config": new_cfg,
         "active": resolve_festive_season(new_cfg),
     }
+
+
+@router.get("/academic-mode")
+async def get_academic_mode():
+    """
+    Public lightweight academic/holiday mode endpoint so Public, Student,
+    Alumni, and Admin interfaces can all reflect session breaks accurately.
+    """
+    cached = await cache_get(_ACADEMIC_MODE_CACHE_KEY)
+    if isinstance(cached, dict):
+        return cached
+
+    db = get_database()
+    mode_doc = await db.platformSettings.find_one({"_id": "academicMode"})
+    active_session = await db.sessions.find_one({"isActive": True})
+
+    cfg = {
+        **_ACADEMIC_MODE_DEFAULTS,
+        **{k: (mode_doc or {}).get(k, v) for k, v in _ACADEMIC_MODE_DEFAULTS.items()},
+    }
+
+    now = datetime.now(timezone.utc)
+    session_name = active_session.get("name") if active_session else None
+    session_concluded = bool(active_session and active_session.get("concludedAt"))
+    sem2_end = active_session.get("semester2EndDate") if active_session else None
+    if sem2_end and getattr(sem2_end, "tzinfo", None) is None:
+        sem2_end = sem2_end.replace(tzinfo=timezone.utc)
+    past_sem2_end = bool(sem2_end and now > sem2_end)
+
+    manual_holiday = bool(cfg.get("holidayMode"))
+    is_holiday_mode = manual_holiday or session_concluded or past_sem2_end
+
+    reason = cfg.get("reason") or "manual"
+    if not manual_holiday:
+        if session_concluded:
+            reason = "post_session"
+        elif past_sem2_end:
+            reason = "post_session"
+
+    label = (cfg.get("holidayLabel") or "").strip() or (
+        f"Session Break · {session_name} Concluded"
+        if session_concluded and session_name
+        else "Session Break"
+    )
+    message = (cfg.get("holidayMessage") or "").strip() or _ACADEMIC_MODE_DEFAULTS["holidayMessage"]
+
+    result = {
+        "holidayMode": manual_holiday,
+        "isHolidayMode": is_holiday_mode,
+        "sessionName": session_name,
+        "sessionConcluded": session_concluded,
+        "holidayLabel": label,
+        "holidayMessage": message,
+        "expectedResumptionDate": cfg.get("expectedResumptionDate") or None,
+        "reason": reason,
+    }
+    await cache_set(_ACADEMIC_MODE_CACHE_KEY, result, ttl=120)
+    return result
+
+
+@router.patch(
+    "/academic-mode",
+    dependencies=[Depends(require_permission("session:edit"))],
+)
+async def update_academic_mode(
+    body: AcademicModePayload,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    """Toggle platform-wide Holiday / Session Break mode and bust academic caches."""
+    db = get_database()
+    old_doc = await db.platformSettings.find_one({"_id": "academicMode"})
+
+    resumption = (body.expectedResumptionDate or "").strip() or None
+    if resumption and not re.match(r"^\d{4}-\d{2}-\d{2}$", resumption):
+        raise HTTPException(
+            status_code=400,
+            detail="expectedResumptionDate must be formatted as YYYY-MM-DD",
+        )
+
+    new_doc = {
+        "holidayMode": bool(body.holidayMode),
+        "holidayLabel": (body.holidayLabel or "").strip() or "Session Break",
+        "holidayMessage": (body.holidayMessage or "").strip() or _ACADEMIC_MODE_DEFAULTS["holidayMessage"],
+        "expectedResumptionDate": resumption,
+        "reason": body.reason,
+        "updatedAt": datetime.now(timezone.utc),
+        "updatedBy": current_user.get("_id"),
+    }
+
+    await db.platformSettings.update_one(
+        {"_id": "academicMode"},
+        {"$set": new_doc},
+        upsert=True,
+    )
+
+    from app.core.cache import cache_delete_pattern
+    await cache_delete(_ACADEMIC_MODE_CACHE_KEY)
+    await cache_delete("admin_stats")
+    await cache_delete_pattern("academic_context:*")
+    await cache_delete_pattern("student_dashboard:*")
+
+    await AuditLogger.log(
+        action="academic_mode.updated",
+        actor_id=str(current_user.get("_id")),
+        actor_email=current_user.get("email", "unknown"),
+        resource_type="platform_settings",
+        resource_id="academicMode",
+        details={
+            "old": {k: (old_doc or {}).get(k) for k in ("holidayMode", "holidayLabel", "expectedResumptionDate", "reason")},
+            "new": {k: new_doc[k] for k in ("holidayMode", "holidayLabel", "expectedResumptionDate", "reason")},
+        },
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    return await get_academic_mode()

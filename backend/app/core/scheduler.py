@@ -407,15 +407,23 @@ async def payment_deadline_reminders() -> None:
         )
         tomorrow_end = tomorrow_start + timedelta(days=1)
 
-        # Fetch the active session(s) to scope the query
+        # Fetch the active non-concluded session(s) to scope the query
         active_sessions = await db["sessions"].find(
-            {"isActive": True}, {"_id": 1}
+            {"isActive": True, "concludedAt": None}, {"_id": 1, "name": 1, "semester1StartDate": 1, "semester1EndDate": 1, "semester2StartDate": 1, "semester2EndDate": 1, "concludedAt": 1}
         ).to_list(length=5)
-        session_ids = [str(s["_id"]) for s in active_sessions]
 
-        if not session_ids:
-            logger.info("[Scheduler] payment_deadline_reminders: no active sessions")
+        if not active_sessions:
+            logger.info("[Scheduler] payment_deadline_reminders: no open active sessions (concluded or missing)")
             return
+
+        # Pause routine payment-deadline nags while Holiday / Session Break Mode is active
+        from app.core.academic_context import get_academic_context
+        ctx = await get_academic_context(db, active_sessions[0])
+        if ctx.get("isSessionBreak"):
+            logger.info("[Scheduler] payment_deadline_reminders: paused during session break (%s)", ctx.get("holidayLabel"))
+            return
+
+        session_ids = [str(s["_id"]) for s in active_sessions]
 
         payments_due = await db["payments"].find(
             {
@@ -506,6 +514,20 @@ async def planner_deadline_alerts() -> None:
         db = get_database()
         now = datetime.now(timezone.utc)
         tomorrow_str = (now + timedelta(days=1)).strftime("%Y-%m-%d")
+
+        # Pause academic planner deadline alerts during Holiday / Session Break Mode
+        active_sess = await db["sessions"].find_one({"isActive": True})
+        if active_sess:
+            from app.core.academic_context import get_academic_context
+            ctx = await get_academic_context(db, active_sess)
+            if ctx.get("isSessionBreak") or ctx.get("isHoliday"):
+                logger.info("[Scheduler] planner_deadline_alerts: paused during holiday/session break")
+                return
+        else:
+            mode_doc = await db["platformSettings"].find_one({"_id": "academicMode"})
+            if (mode_doc or {}).get("holidayMode"):
+                logger.info("[Scheduler] planner_deadline_alerts: paused during manual holiday mode")
+                return
 
         # Fetch all planner data documents
         planner_docs = await db["growth_data"].find(

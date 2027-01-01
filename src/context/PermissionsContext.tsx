@@ -12,8 +12,11 @@ import {
 import { useAuth } from "./AuthContext";
 import { getApiUrl } from "@/lib/api";
 
+import { isAlumni } from "@/lib/studentAccess";
+
 interface PermissionsContextType {
   permissions: string[];
+  isSuperAdmin: boolean;
   loaded: boolean;
   hasPermission: (permission: string) => boolean;
   hasAnyPermission: (permissions: string[]) => boolean;
@@ -24,6 +27,7 @@ interface PermissionsContextType {
 
 const PermissionsContext = createContext<PermissionsContextType>({
   permissions: [],
+  isSuperAdmin: false,
   loaded: false,
   hasPermission: () => false,
   hasAnyPermission: () => false,
@@ -37,6 +41,7 @@ export const usePermissions = () => useContext(PermissionsContext);
 export function PermissionsProvider({ children }: { children: ReactNode }) {
   const { user, userProfile, getAccessToken } = useAuth();
   const [permissions, setPermissions] = useState<string[]>([]);
+  const [isSuperAdmin, setIsSuperAdmin] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
 
@@ -47,6 +52,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
 
     if (!user || !userProfile) {
       setPermissions([]);
+      setIsSuperAdmin(false);
       setLoading(false);
       setLoaded(false);
       return;
@@ -56,6 +62,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       const token = await getAccessToken();
       if (!token) {
         setPermissions([]);
+        setIsSuperAdmin(false);
         setLoading(false);
         setLoaded(false);
         return;
@@ -68,7 +75,11 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
         },
       });
 
+      const userIsAlumni = isAlumni(userProfile.currentLevel);
+
       const ensureAdminDashboardAccess = async (currentPermissions: string[]) => {
+        // Hard post-graduation lockout: NEVER elevate Alumni accounts via client fallback
+        if (userIsAlumni) return currentPermissions;
         if (currentPermissions.includes("admin:dashboard")) return currentPermissions;
 
         try {
@@ -115,16 +126,20 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       if (response.ok) {
         const data = await response.json();
         const perms = data.permissions || [];
-        // Trust the backend — it uses get_user_permissions() which checks
-        // actual role assignments. super_admin gets all perms at the DB level,
-        // regular admin/exco get only their position's defaults + overrides.
-        setPermissions(await ensureAdminDashboardAccess(perms));
+        const superFlag = Boolean(data.isSuperAdmin);
+        setIsSuperAdmin(superFlag);
+        // Trust the backend strictly for graduated Alumni accounts (only super_admin keeps console access)
+        if (userIsAlumni && !superFlag) {
+          setPermissions([]);
+        } else {
+          setPermissions(await ensureAdminDashboardAccess(perms));
+        }
       } else {
-        // Backend failed to respond — give no permissions.
-        // The user can retry by refreshing.  Never grant a wildcard as fallback.
-        setPermissions(await ensureAdminDashboardAccess([]));
+        setIsSuperAdmin(false);
+        setPermissions(userIsAlumni ? [] : await ensureAdminDashboardAccess([]));
       }
     } catch {
+      setIsSuperAdmin(false);
       setPermissions([]);
     } finally {
       setLoading(false);
@@ -135,6 +150,20 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     fetchPermissions();
   }, [fetchPermissions]);
+
+  // Throttled focus refresh so an already-open tab of a newly graduated executive
+  // loses admin permissions cleanly without requiring manual reload.
+  useEffect(() => {
+    if (!user || !userProfile) return;
+    let lastCheck = Date.now();
+    const onFocus = () => {
+      if (Date.now() - lastCheck < 30_000) return;
+      lastCheck = Date.now();
+      void fetchPermissions();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [user, userProfile, fetchPermissions]);
 
   // Safety timeout: if permissions never load (e.g. old Safari where Firebase
   // or fetch silently hangs), unblock withAuth after 10 seconds.
@@ -173,6 +202,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
   const contextValue = useMemo(
     () => ({
       permissions,
+      isSuperAdmin,
       loaded,
       hasPermission,
       hasAnyPermission,
@@ -180,7 +210,7 @@ export function PermissionsProvider({ children }: { children: ReactNode }) {
       loading,
       refetch: fetchPermissions,
     }),
-    [permissions, loaded, hasPermission, hasAnyPermission, hasAllPermissions, loading, fetchPermissions]
+    [permissions, isSuperAdmin, loaded, hasPermission, hasAnyPermission, hasAllPermissions, loading, fetchPermissions]
   );
 
   return (

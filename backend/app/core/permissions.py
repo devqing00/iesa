@@ -732,6 +732,20 @@ async def get_current_session(
     return session
 
 
+def is_alumni_level(level: Optional[str]) -> bool:
+    """Return True when level represents a graduated Alumni account (parity with frontend isAlumni)."""
+    if not level:
+        return False
+    normalized = str(level).strip().upper()
+    if normalized in {"ALUMNI", "GRADUATED"}:
+        return True
+    import re
+    m = re.search(r"\d+", normalized)
+    if m:
+        return int(m.group(0)) > 500
+    return False
+
+
 async def get_user_permissions(
     user_id: str,
     session_id: str
@@ -753,10 +767,14 @@ async def get_user_permissions(
 
     db = get_database()
     roles_collection = db["roles"]
+
+    user_id_candidates: list = [user_id]
+    if ObjectId.is_valid(user_id):
+        user_id_candidates.append(ObjectId(user_id))
     
-    # Super admin check — if user has super_admin position in ANY session, they have ALL permissions
+    # Super admin check — ONLY active super_admin retains full platform permissions
     super_admin_role = await roles_collection.find_one({
-        "userId": user_id,
+        "userId": {"$in": user_id_candidates},
         "position": "super_admin",
         "isActive": True
     })
@@ -764,10 +782,21 @@ async def get_user_permissions(
         result = list(PERMISSIONS.keys())
         _permissions_cache[cache_key] = (result, time.monotonic())
         return result
+
+    # Hard post-graduation lockout: graduated Alumni accounts without active
+    # super_admin NEVER inherit executive, admin, class-rep, or unit permissions
+    # even if a stale role document exists in MongoDB.
+    if ObjectId.is_valid(user_id):
+        user_doc = await db["users"].find_one(
+            {"_id": ObjectId(user_id)},
+            {"currentLevel": 1},
+        )
+        if user_doc and is_alumni_level(user_doc.get("currentLevel")):
+            return []
     
     # Get user's roles for this session
     cursor = roles_collection.find({
-        "userId": user_id,
+        "userId": {"$in": user_id_candidates},
         "sessionId": session_id,
         "isActive": True
     })

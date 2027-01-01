@@ -266,8 +266,14 @@ async def initialize_bachs_payment(
                 status_code=400,
                 detail="Online checkout requires a public HTTPS redirect URL (live Bachs rejects localhost). Use Direct Bank Transfer locally, or set BACHS_PUBLIC_URL / BACHS_ENV=sandbox.",
             )
-        success_url = f"{frontend_url}/dashboard/payments?reference={reference}&gateway=bachs"
-        cancel_url = f"{frontend_url}/dashboard/payments?status=cancelled&gateway=bachs"
+        from app.core.permissions import is_alumni_level
+        payment_return_path = (
+            "/alumni/dues"
+            if is_alumni_level(current_user.get("currentLevel"))
+            else "/dashboard/payments"
+        )
+        success_url = f"{frontend_url}{payment_return_path}?reference={reference}&gateway=bachs"
+        cancel_url = f"{frontend_url}{payment_return_path}?status=cancelled&gateway=bachs"
 
         # Build student display name
         first_name = current_user.get("firstName", "")

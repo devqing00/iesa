@@ -67,6 +67,11 @@ async def get_academic_context(db: AsyncIOMotorDatabase, session: dict) -> Dict[
         "currentSemester": current_semester,
         "isExamPeriod": False,
         "isHoliday": False,
+        "isSessionBreak": False,
+        "sessionConcluded": False,
+        "holidayLabel": None,
+        "holidayMessage": None,
+        "expectedResumptionDate": None,
         "isResumptionWeek": False,
         "isEndOfSemester": False,
         "isLecturePeriod": False,
@@ -83,10 +88,11 @@ async def get_academic_context(db: AsyncIOMotorDatabase, session: dict) -> Dict[
         if days_since_start >= 0:
             context["currentWeek"] = max(1, days_since_start // 7 + 1)
 
-    # 2. Fetch all academicEvents for this session in ONE query
+    # 2. Fetch academicEvents + explicit global academic/holiday mode in parallel-friendly single queries
     all_events = await db["academicEvents"].find(
         {"sessionId": session_id}
     ).sort("startDate", 1).to_list(length=200)
+    mode_doc = await db["platformSettings"].find_one({"_id": "academicMode"})
 
     active_events: list[dict] = []
     upcoming_events: list[dict] = []
@@ -108,14 +114,34 @@ async def get_academic_context(db: AsyncIOMotorDatabase, session: dict) -> Dict[
         elif ev_start > now:
             upcoming_events.append(ev)
 
-    # 3. Classify current period strictly from active calendar events
+    # 3. Classify current period strictly from active calendar events + session break state
     is_exam = any(ev.get("eventType") == "exam_period" for ev in active_events)
-    is_holiday = any(ev.get("eventType") in ("holiday", "break_period") for ev in active_events)
+    is_calendar_holiday = any(ev.get("eventType") in ("holiday", "break_period") for ev in active_events)
 
-    context["isExamPeriod"] = is_exam
+    session_concluded = bool(session.get("concludedAt"))
+    past_sem2_end = bool(sem2_end and now > sem2_end)
+    manual_holiday = bool((mode_doc or {}).get("holidayMode", False))
+    is_session_break = manual_holiday or session_concluded or past_sem2_end
+    is_holiday = is_calendar_holiday or is_session_break
+
+    context["isExamPeriod"] = is_exam and not is_session_break
     context["isHoliday"] = is_holiday
+    context["isSessionBreak"] = is_session_break
+    context["sessionConcluded"] = session_concluded
 
-    if ranged_lecture_events:
+    if is_session_break:
+        default_label = (
+            f"Session Break · {session.get('name', '')} Concluded"
+            if session_concluded and session.get("name")
+            else "Session Break"
+        )
+        context["holidayLabel"] = (mode_doc or {}).get("holidayLabel") or default_label
+        context["holidayMessage"] = (mode_doc or {}).get("holidayMessage") or (
+            "Academic session break is active. Regular lectures and timetable alerts are paused."
+        )
+        context["expectedResumptionDate"] = (mode_doc or {}).get("expectedResumptionDate") or None
+        context["isLecturePeriod"] = False
+    elif ranged_lecture_events:
         # Session defines explicit teaching/lecture date windows in academicEvents
         in_lecture_window = any(
             ev.get("eventType") == "lecture_start"
@@ -132,7 +158,9 @@ async def get_academic_context(db: AsyncIOMotorDatabase, session: dict) -> Dict[
             if 0 <= days_since_start <= 77 and within_sem_end:
                 context["isLecturePeriod"] = True
 
-    if active_events:
+    if is_session_break:
+        context["currentEventTitle"] = context["holidayLabel"]
+    elif active_events:
         best_event = max(
             active_events,
             key=lambda ev: (

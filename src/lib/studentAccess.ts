@@ -98,12 +98,16 @@ export const EXTERNAL_HIDDEN_HREFS = new Set([
 /**
  * Check if a user should see the "Switch to Admin" button.
  * Admin entry is explicitly gated by admin:dashboard permission.
+ * Graduated Alumni accounts NEVER retain admin access unless they are an active super_admin.
  */
 export function hasAdminAccess(
   role?: string | null,
   permissions: string[] = [],
+  currentLevel?: string | null,
+  isSuperAdmin?: boolean,
 ): boolean {
   void role;
+  if (isAlumni(currentLevel) && !isSuperAdmin) return false;
   return permissions.includes("admin:dashboard");
 }
 
@@ -167,6 +171,12 @@ export function resolvePortalReturnTo(
   if (dest.ecosystem === "alumni") {
     if (redirectTo === "/dashboard/alumni") return "/alumni/opportunities";
     if (redirectTo === "/dashboard/profile") return "/alumni/mentorship";
+    if (redirectTo.startsWith("/dashboard/receipt")) {
+      return redirectTo.replace(/^\/dashboard\/receipt/, "/alumni/receipt");
+    }
+    if (redirectTo.startsWith("/dashboard/payments")) {
+      return redirectTo.replace(/^\/dashboard\/payments/, "/alumni/dues");
+    }
     if (
       redirectTo === "/dashboard" ||
       redirectTo.startsWith("/dashboard/") ||

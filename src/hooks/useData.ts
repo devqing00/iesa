@@ -50,6 +50,11 @@ export interface AcademicContext {
   currentSemester: number;
   isExamPeriod: boolean;
   isHoliday: boolean;
+  isSessionBreak?: boolean;
+  sessionConcluded?: boolean;
+  holidayLabel?: string | null;
+  holidayMessage?: string | null;
+  expectedResumptionDate?: string | null;
   isResumptionWeek: boolean;
   isEndOfSemester: boolean;
   isLecturePeriod: boolean;

@@ -68,11 +68,11 @@ const ALUMNI_NAV: AlumniNavLink[] = [
 ];
 
 const PUBLIC_SHORTCUTS = [
-  { num: "05.", label: "IT DIRECTORY", href: "/placements" },
-  { num: "06.", label: "PUBLIC SHOWCASE", href: "/alumni-network" },
-  { num: "06.", label: "HOME", href: "/" },
-  { num: "07.", label: "EVENTS", href: "/events" },
-  { num: "08.", label: "BLOG", href: "/blog" },
+  { num: "05.", label: "DUES & RECEIPTS", href: "/alumni/dues" },
+  { num: "06.", label: "IT DIRECTORY", href: "/placements" },
+  { num: "07.", label: "PUBLIC SHOWCASE", href: "/alumni-network" },
+  { num: "08.", label: "EVENTS", href: "/events" },
+  { num: "09.", label: "BLOG", href: "/blog" },
 ];
 
 const ALUMNI_NAV_DOTS: Record<string, string> = {
@@ -86,8 +86,13 @@ function AlumniShell({ children }: { children: React.ReactNode }) {
   useSSE();
   const pathname = usePathname();
   const { userProfile, signOut } = useAuth();
-  const { permissions } = usePermissions();
-  const canOpenAdmin = hasAdminAccess(userProfile?.role, permissions);
+  const { permissions, isSuperAdmin } = usePermissions();
+  const canOpenAdmin = hasAdminAccess(
+    userProfile?.role,
+    permissions,
+    userProfile?.currentLevel,
+    isSuperAdmin,
+  );
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
@@ -255,6 +260,14 @@ function AlumniShell({ children }: { children: React.ReactNode }) {
                     </div>
 
                     <div className="p-2 space-y-1">
+                      <Link
+                        href="/alumni/dues"
+                        onClick={() => setProfileMenuOpen(false)}
+                        className="flex items-center justify-between px-3 py-2 text-xs font-bold text-[#070707] hover:bg-[#F2F2F2] transition-colors"
+                      >
+                        <span>Dues &amp; Receipts</span>
+                        <span aria-hidden="true">→</span>
+                      </Link>
                       <Link
                         href="/alumni/mentorship"
                         onClick={() => setProfileMenuOpen(false)}
