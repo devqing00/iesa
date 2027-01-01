@@ -619,7 +619,7 @@ export function TeamHeadPortal() {
             * { box-sizing: border-box; border-radius: 0; }
             body { position: relative; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; margin: 0; padding: 24px; color: #070707; background: #fff; }
             .wm { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 0; }
-            .wm img { width: 320px; height: 320px; opacity: 0.045; transform: rotate(-8deg); }
+            .wm img { width: 320px; height: 320px; opacity: 0.075; transform: rotate(-8deg); }
             .head, table, .foot { position: relative; z-index: 1; }
             .head { background: #070707; color: #fff; padding: 16px 20px; border-top: 5px solid #F02B42; display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }
             .brand { font-size: 18px; font-weight: 800; letter-spacing: -0.04em; }

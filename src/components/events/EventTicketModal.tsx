@@ -67,7 +67,7 @@ export function EventTicketModal({ isOpen, onClose, event, userId, reference }: 
             src="/assets/images/logo.png"
             alt=""
             aria-hidden="true"
-            className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-52 h-52 opacity-[0.045]"
+            className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-52 h-52 opacity-[0.075]"
           />
           <div className="relative z-10 bg-white p-3.5 border-2 border-[#070707]">
             <QRCodeSVG value={qrUrl} size={190} level="H" fgColor="#070707" bgColor="#FFFFFF" />
