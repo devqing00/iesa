@@ -64,7 +64,7 @@ export function EventTicketModal({ isOpen, onClose, event, userId, reference }: 
         <div className="relative p-7 flex flex-col items-center space-y-5 bg-white overflow-hidden">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
-            src="/assets/images/logo.svg"
+            src="/assets/images/logo.png"
             alt=""
             aria-hidden="true"
             className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-52 h-52 opacity-[0.045]"

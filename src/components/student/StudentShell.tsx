@@ -21,6 +21,7 @@ import NotificationBell from "@/components/dashboard/NotificationBell";
 import FloatingMessagesWidget from "@/components/dashboard/FloatingMessagesWidget";
 import UrgentBar from "@/components/dashboard/UrgentBar";
 import SignOutConfirmModal from "@/components/ui/SignOutConfirmModal";
+import FestiveLogoTag from "@/components/ui/FestiveLogoTag";
 import {
   ChevronEyebrow,
   FilmGrainOverlay,
@@ -400,7 +401,7 @@ export default function StudentShell({ children }: { children: React.ReactNode }
               <span className="relative h-5 w-5 shrink-0">
                 <Image
                   unoptimized
-                  src="/assets/images/logo.svg"
+                  src="/assets/images/logo.png"
                   alt="IESA Logo"
                   fill
                   className="object-contain"
@@ -410,6 +411,7 @@ export default function StudentShell({ children }: { children: React.ReactNode }
                 iesaui<sup className="text-[11px] font-medium ml-0.5">®</sup>
               </span>
             </Link>
+            <FestiveLogoTag variant="light" />
 
             <span className="hidden sm:inline-flex items-center gap-1.5 bg-[#0E0E0E] px-2.5 py-[3px] text-[11px] font-medium leading-[1.2] tracking-[-0.03em] text-white">
               <span className="h-1.5 w-1.5 bg-[#3EA898]" />

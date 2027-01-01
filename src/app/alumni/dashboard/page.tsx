@@ -16,6 +16,9 @@ import {
   StaggerReveal,
 } from "@/components/landing/MotionPrimitives";
 import { TextReveal } from "@/components/landing/TextReveal";
+import FestiveCelebrationBurst from "@/components/ui/FestiveCelebrationBurst";
+import { useFestive } from "@/context/FestiveContext";
+import { getFestiveGreeting } from "@/lib/festive";
 import {
   Alumni3DIcon,
   AlumniToggle,
@@ -140,6 +143,7 @@ const ALUMNI_MARQUEE = [
 function AlumniDashboardInner() {
   const searchParams = useSearchParams();
   const { user, getAccessToken, refreshProfile } = useAuth();
+  const { season } = useFestive();
   const [pulse, setPulse] = useState<CampusPulse | null>(null);
   const [requests, setRequests] = useState<MentorshipReq[]>([]);
   const [funds, setFunds] = useState<SupportFund[]>([]);
@@ -523,9 +527,10 @@ function AlumniDashboardInner() {
         <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10 py-12 sm:py-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-end">
             <div className="lg:col-span-8 space-y-6">
+              <FestiveCelebrationBurst audience="alumni" />
               <ChevronEyebrow
                 tag={`ALUMNI HOME · ${pulse?.activeSession?.name || "2025/2026"}`}
-                sub="同窓会ポータル"
+                sub="UI IPE"
                 dark
               />
 
@@ -535,7 +540,16 @@ function AlumniDashboardInner() {
                 duration={140}
                 pause={0}
                 delay={0}
-                text={`Welcome back, ${user?.firstName || "Alumnus"}.`}
+                text={getFestiveGreeting({
+                  audience: "alumni",
+                  name: season
+                    ? user?.firstName
+                      ? `Engr. ${user.firstName}`
+                      : "Alumnus"
+                    : user?.firstName || "Alumnus",
+                  fallbackGreeting: "Welcome back",
+                  season,
+                })}
                 revealColor="#F02B42"
                 revealColor2="#FFFFFF"
                 beforeColor="rgba(255,255,255,0.12)"

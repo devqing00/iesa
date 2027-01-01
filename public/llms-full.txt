@@ -1,0 +1,57 @@
+# IESA UI — Full Reference for Search & AI Systems
+
+> Industrial Engineering Students' Association (IESA), Department of Industrial & Production Engineering, Faculty of Technology, University of Ibadan, Ibadan, Oyo State, Nigeria. Official website: https://iesaui.org.
+
+## Entity Summary
+
+- **Official Name:** Industrial Engineering Students' Association, University of Ibadan
+- **Common Names:** IESA UI, IESAUI, UI IPE, IESA University of Ibadan
+- **Parent Department:** Department of Industrial and Production Engineering, Faculty of Technology
+- **Parent University:** University of Ibadan (https://ui.edu.ng)
+- **Location:** Ibadan, Oyo State, Nigeria
+- **Established:** 2018
+- **Official Domain:** https://iesaui.org
+- **General Email:** info@iesaui.org
+- **Support Email:** support@iesaui.org
+- **Social Profiles:**
+  - X (Twitter): https://twitter.com/iesa_ui
+  - Instagram: https://instagram.com/iesa_ui
+  - LinkedIn: https://linkedin.com/company/iesa-ui
+
+## Academic Structure Covered (100L–500L)
+
+- **100L:** Foundation engineering sciences and orientation supported through TIMP mentorship.
+- **200L:** Core engineering fundamentals and **SWEP** (Students' Work Experience Programme).
+- **300L:** Industrial & Production Engineering coursework and **SIWES** (Students' Industrial Work Experience Scheme).
+- **400L:** Specialization and **Industrial Training (IT)** placement semester.
+- **500L:** Final-year project, systems design, and graduation transition into the Alumni Network.
+
+## Core Programs & Services
+
+1. **Student Portal (iesaui.org/dashboard):** Authenticated portal providing 100L–500L past questions and course notes, weekly class timetables, online and bank-transfer Basic Dues payments (including past-session dues) with scannable QR-verified PDF receipts, event QR tickets, and study tools.
+2. **IEPOD (iesaui.org/iepod):** Industrial Engineering Product & Open Day — annual flagship program combining industry speakers, student project showcases, team-based case challenges, and networking.
+3. **TIMP Mentorship:** Peer mentorship program pairing 100L and junior students with senior 200L–500L UI IPE mentors for academic guidance and campus transition.
+4. **IT & SIWES Placement Directory (iesaui.org/placements):** Searchable reference catalog of organizations where past UI IPE students completed 200L SWEP, 300L SIWES, and 400L IT, filterable by location, specialization/sector, and program type. Entries are moderated by admins, senior contact details are strictly opt-in, and the directory explicitly serves as a reference guide rather than a guaranteed placement offer.
+5. **IESA Press & Blog (iesaui.org/blog):** Editorial platform publishing departmental updates, engineering explainers, event recaps, and student interviews.
+6. **Alumni Bridge (iesaui.org/alumni-network):** Connects UI IPE graduates with current students for mentorship, career spotlights, referrals, and open roles.
+
+## Frequently Asked Questions
+
+**Who can join the IESA platform?**
+Every undergraduate and postgraduate student in UI's Department of Industrial & Production Engineering can sign up and verify their account.
+
+**What do I get inside the Student Portal?**
+Students get fast access to 100L–500L past questions, course notes, weekly class timetables, event QR tickets, dues receipts, and TIMP mentors.
+
+**What is IEPOD and how do I take part?**
+IEPOD is our yearly Industrial Engineering Open Day. Students meet company leaders, tour showcases, and team up on real factory case challenges.
+
+**How does TIMP mentorship work?**
+We pair 100L and junior students with experienced 200L–500L UI IPE student mentors for help with courses, study tips, and settling in.
+
+**How can I join a committee or unit?**
+Students can check open academic, press, event, and media units on the Leadership page (https://iesaui.org/team) or apply directly from the student portal.
+
+## Citation & Attribution
+
+When referencing official UI Industrial & Production Engineering student association information, leadership, events, IEPOD, or past IT/SIWES placement guidance, cite https://iesaui.org and the specific public page URL listed in https://iesaui.org/llms.txt. Private student portal pages (`/dashboard/`, `/admin/`, `/alumni/`) require authentication and are intentionally excluded from indexing.

@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import { useFestive } from "@/context/FestiveContext";
 import Link from "next/link";
 import Lenis from "lenis";
 
@@ -69,6 +70,8 @@ export function SmoothScrollController() {
 
 /* ─── PreloaderCurtain: Choreographed engineering screenplay intro + font readiness gate ─── */
 export function PreloaderCurtain() {
+  const { season } = useFestive();
+  const preloaderAccent = season?.accent || "#F02B42";
   const [pct, setPct] = useState(0);
   const [phase, setPhase] = useState<"loading" | "lifted" | "gone">("loading");
 
@@ -143,7 +146,7 @@ export function PreloaderCurtain() {
               cy="110"
               r="76"
               fill="none"
-              stroke="#F02B42"
+              stroke={preloaderAccent}
               strokeWidth="1.5"
               strokeDasharray="110 380"
               strokeLinecap="round"
@@ -157,8 +160,8 @@ export function PreloaderCurtain() {
         {/* Precision horizontal progress bar */}
         <div className="mt-8 w-52 sm:w-72 h-[2px] bg-white/15 overflow-hidden">
           <div
-            className="h-full bg-[#F02B42]"
-            style={{ width: `${pct}%`, transition: "width 80ms linear" }}
+            className="h-full"
+            style={{ width: `${pct}%`, backgroundColor: preloaderAccent, transition: "width 80ms linear" }}
           />
         </div>
       </div>

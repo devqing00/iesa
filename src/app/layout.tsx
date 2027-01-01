@@ -1,8 +1,16 @@
 import { Bricolage_Grotesque, DM_Sans } from "next/font/google";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { Providers } from "./providers";
 import Script from "next/script";
+import { JsonLd } from "@/components/seo/JsonLd";
+import {
+  DEFAULT_KEYWORDS,
+  DEFAULT_OG_IMAGE,
+  SITE_NAME,
+  SITE_URL,
+  getGlobalJsonLd,
+} from "@/lib/seo";
 
 const bricolage = Bricolage_Grotesque({ subsets: ["latin"], variable: '--font-display' });
 const dmSans = DM_Sans({
@@ -13,29 +21,87 @@ const dmSans = DM_Sans({
   variable: "--font-nd-sans",
 });
 
+export const viewport: Viewport = {
+  themeColor: "#070707",
+  width: "device-width",
+  initialScale: 1,
+};
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: "IESA | Industrial Engineering Students' Association",
-    template: "%s | IESA Platform",
+    default: "IESA UI — Industrial Engineering Students' Association, University of Ibadan",
+    template: "%s | IESA UI",
   },
   manifest: "/manifest.webmanifest",
   description:
-    "Official platform of the Industrial Engineering Students' Association, University of Ibadan. Access your dashboard, events, academic resources, and community tools.",
-  keywords: [
-    "IESA",
-    "Industrial Engineering",
-    "University of Ibadan",
-    "Student Association",
-    "Academic Platform",
+    "Official website and student portal of the Industrial Engineering Students' Association (IESA), Department of Industrial & Production Engineering, University of Ibadan.",
+  keywords: DEFAULT_KEYWORDS,
+  authors: [
+    {
+      name: "Industrial Engineering Students' Association, University of Ibadan",
+      url: SITE_URL,
+    },
   ],
+  creator: "IESA UI",
+  publisher: "IESA UI",
+  category: "Education",
+  alternates: {
+    canonical: "/",
+  },
+  icons: {
+    icon: [
+      { url: "/icon.png", type: "image/png" },
+      { url: "/assets/images/logo.png", sizes: "512x512", type: "image/png" },
+    ],
+    apple: [
+      { url: "/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+    ],
+  },
   openGraph: {
-    title: "IESA | Industrial Engineering Students' Association",
+    title: "IESA UI — Industrial Engineering Students' Association, University of Ibadan",
     description:
-      "Official platform of the Industrial Engineering Students' Association, University of Ibadan.",
+      "Official platform of the Industrial Engineering Students' Association, Department of Industrial & Production Engineering, University of Ibadan.",
+    url: SITE_URL,
     type: "website",
     locale: "en_NG",
-    siteName: "IESA Platform",
+    siteName: SITE_NAME,
+    images: [
+      {
+        url: DEFAULT_OG_IMAGE,
+        width: 1200,
+        height: 630,
+        alt: "IESA UI — Industrial Engineering Students' Association, University of Ibadan",
+      },
+    ],
   },
+  twitter: {
+    card: "summary_large_image",
+    site: "@iesa_ui",
+    creator: "@iesa_ui",
+    title: "IESA UI — Industrial Engineering Students' Association, University of Ibadan",
+    description:
+      "Official platform of the Industrial Engineering Students' Association, University of Ibadan.",
+    images: [DEFAULT_OG_IMAGE],
+  },
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      "max-image-preview": "large",
+      "max-snippet": -1,
+      "max-video-preview": -1,
+    },
+  },
+  ...(process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION
+    ? {
+        verification: {
+          google: process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION,
+        },
+      }
+    : {}),
 };
 
 export default function RootLayout({
@@ -60,6 +126,13 @@ export default function RootLayout({
           type="font/woff2"
           crossOrigin="anonymous"
         />
+        <link
+          rel="alternate"
+          type="text/plain"
+          href="/llms.txt"
+          title="IESA UI LLM Documentation"
+        />
+        <JsonLd data={getGlobalJsonLd()} />
       </head>
       <body
         className={`${bricolage.variable} ${dmSans.variable} antialiased`}

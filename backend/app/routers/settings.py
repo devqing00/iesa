@@ -7,14 +7,43 @@ Admin-controlled platform-wide toggles:
 
 from fastapi import APIRouter, Depends, Request, HTTPException
 from datetime import datetime, timezone
+import re
 from pydantic import BaseModel, Field
 from app.db import get_database
 from app.core.security import get_current_user
 from app.core.permissions import require_permission
 from app.core.audit import AuditLogger
 from app.core.email import get_email_service
+from app.core.cache import cache_get, cache_set, cache_delete
+from app.core.festive import resolve_festive_season, set_cached_festive_override
 
 router = APIRouter(prefix="/api/v1/settings", tags=["Settings"])
+
+_FESTIVE_CACHE_KEY = "platform_settings:festive"
+_HEX_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+_FESTIVE_DEFAULTS = {
+    "mode": "auto",
+    "presetId": None,
+    "customLabel": "",
+    "customGreeting": "",
+    "customWish": "",
+    "customAccent": "#E0B434",
+    "customIcon": "spark",
+    "confetti": False,
+    "showInEmails": True,
+}
+
+
+class FestiveSettingsPayload(BaseModel):
+    mode: str = Field("auto", pattern="^(auto|preset|custom|off)$")
+    presetId: str | None = Field(default=None, max_length=40)
+    customLabel: str | None = Field(default=None, max_length=24)
+    customGreeting: str | None = Field(default=None, max_length=80)
+    customWish: str | None = Field(default=None, max_length=140)
+    customAccent: str | None = Field(default=None, max_length=16)
+    customIcon: str | None = Field(default=None, max_length=24)
+    confetti: bool = False
+    showInEmails: bool = True
 
 _DEFAULTS = {
     "onlinePaymentEnabled": True,
@@ -248,3 +277,86 @@ async def update_email_limit_settings(
     )
 
     return await get_email_limit_settings(current_user)
+
+
+@router.get("/festive")
+async def get_festive_settings():
+    """Public endpoint returning active festive season and admin override config."""
+    cached = await cache_get(_FESTIVE_CACHE_KEY)
+    if cached is not None:
+        set_cached_festive_override(cached.get("config"))
+        return cached
+
+    db = get_database()
+    doc = await db.platformSettings.find_one({"_id": "global"}, {"festiveConfig": 1})
+    raw_cfg = (doc or {}).get("festiveConfig") or {}
+    cfg = {**_FESTIVE_DEFAULTS, **raw_cfg}
+    set_cached_festive_override(cfg)
+    result = {
+        "config": cfg,
+        "active": resolve_festive_season(cfg),
+    }
+    await cache_set(_FESTIVE_CACHE_KEY, result, ttl=60)
+    return result
+
+
+@router.patch(
+    "/festive",
+    dependencies=[Depends(require_permission("admin:manage_settings"))],
+)
+async def update_festive_settings(
+    body: FestiveSettingsPayload,
+    request: Request,
+    current_user: dict = Depends(get_current_user),
+):
+    """Update festive/seasonal override mode, custom department season, or email stamp toggle."""
+    db = get_database()
+    old_doc = await db.platformSettings.find_one({"_id": "global"}, {"festiveConfig": 1})
+    old_cfg = {**_FESTIVE_DEFAULTS, **((old_doc or {}).get("festiveConfig") or {})}
+
+    accent = (body.customAccent or "#E0B434").strip()
+    if not _HEX_RE.match(accent):
+        raise HTTPException(status_code=400, detail="Accent color must be a valid hex code (e.g. #E0B434)")
+
+    new_cfg = {
+        "mode": body.mode,
+        "presetId": (body.presetId or "").strip().lower() or None,
+        "customLabel": (body.customLabel or "").strip()[:24],
+        "customGreeting": (body.customGreeting or "").strip()[:80],
+        "customWish": (body.customWish or "").strip()[:140],
+        "customAccent": accent.upper(),
+        "customIcon": (body.customIcon or "spark").strip().lower(),
+        "confetti": bool(body.confetti),
+        "showInEmails": bool(body.showInEmails),
+    }
+
+    await db.platformSettings.update_one(
+        {"_id": "global"},
+        {
+            "$set": {
+                "festiveConfig": new_cfg,
+                "updatedAt": datetime.now(timezone.utc),
+                "updatedBy": current_user.get("_id"),
+            }
+        },
+        upsert=True,
+    )
+
+    set_cached_festive_override(new_cfg)
+    await cache_delete(_FESTIVE_CACHE_KEY)
+
+    await AuditLogger.log(
+        action="settings.festive.updated",
+        actor_id=str(current_user.get("_id")),
+        actor_email=current_user.get("email", "unknown"),
+        resource_type="platform_settings",
+        resource_id="festive",
+        details={"old": old_cfg, "new": new_cfg},
+        ip_address=request.client.host if request.client else None,
+        user_agent=request.headers.get("user-agent"),
+    )
+
+    return {
+        "config": new_cfg,
+        "active": resolve_festive_season(new_cfg),
+    }

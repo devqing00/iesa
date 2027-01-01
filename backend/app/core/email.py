@@ -886,8 +886,28 @@ class EmailService:
         body_html: str,
         cta_label: str | None = None,
         cta_href: str | None = None,
+        show_festive: bool = True,
     ) -> str:
         t = self._eco_theme(ecosystem)
+        festive_stamp_html = ""
+        if show_festive:
+            try:
+                from app.core.festive import get_cached_festive_override, resolve_festive_season
+                ov = get_cached_festive_override()
+                if ov.get("showInEmails", True):
+                    season = resolve_festive_season(ov)
+                    if season and season.get("emailTag"):
+                        f_accent = escape(str(season.get("accent") or "#E0B434"))
+                        f_tag = escape(str(season.get("emailTag")))
+                        festive_stamp_html = (
+                            f'<div style="margin-top:6px;">'
+                            f'<span style="display:inline-block;padding:3px 7px;border:1px solid {f_accent};'
+                            f'color:{f_accent};background:transparent;font-family:{_FONT_MONO};font-size:8.5px;'
+                            f'font-weight:700;letter-spacing:0.12em;text-transform:uppercase;">{f_tag}</span>'
+                            f'</div>'
+                        )
+            except Exception:
+                festive_stamp_html = ""
         cta_block = ""
         if cta_label and cta_href:
             cta_block = f"""
@@ -965,6 +985,7 @@ class EmailService:
                   </td>
                   <td align="right" style="vertical-align:middle;">
                     <span style="display:inline-block;padding:5px 10px;background:{t['badge_bg']};color:{t['badge_fg']};font-family:{_FONT_MONO};font-size:9.5px;font-weight:700;letter-spacing:0.12em;text-transform:uppercase;">{escape(t['tag'])}</span>
+                    {festive_stamp_html}
                   </td>
                 </tr>
               </table>
@@ -1100,6 +1121,7 @@ class EmailService:
                 body_html=body,
                 cta_label="Open Contributions Ledger" if is_alumni_eco else "View Payment History",
                 cta_href=_frontend_url("/alumni/dashboard#support" if is_alumni_eco else "/dashboard/payments"),
+                show_festive=False,
             )
 
         elif template == EmailTemplate.WELCOME:
@@ -1517,6 +1539,7 @@ class EmailService:
                 body_html=body,
                 cta_label="Open My Ticket Wallet",
                 cta_href=_frontend_url("/dashboard/ticket"),
+                show_festive=False,
             )
 
         else:

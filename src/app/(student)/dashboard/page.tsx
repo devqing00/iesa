@@ -23,6 +23,9 @@ import { buildMessagesHref } from "@/lib/messaging";
 import { openChatDock } from "@/components/dashboard/FloatingMessagesWidget";
 import BirthdaySpotlightStage from "@/components/dashboard/BirthdaySpotlightStage";
 import BirthdayCelebrantDelight from "@/components/dashboard/BirthdayCelebrantDelight";
+import FestiveCelebrationBurst from "@/components/ui/FestiveCelebrationBurst";
+import { useFestive } from "@/context/FestiveContext";
+import { getFestiveGreeting } from "@/lib/festive";
 import { usePermissions } from "@/context/PermissionsContext";
 import { useSession } from "@/context/SessionContext";
 import {
@@ -75,6 +78,7 @@ export default function StudentDashboardPage() {
   const { user, userProfile, refreshProfile, getAccessToken } = useAuth();
   const { hasAnyPermission, hasPermission, loaded: permissionsLoaded } = usePermissions();
   const { currentSession } = useSession();
+  const { season } = useFestive();
   const enabled = !!user;
   const isIepodAdminRole = hasAnyPermission(["iepod:manage", "iepod:view"]);
   const iepodHref = isIepodAdminRole ? "/dashboard/iepod/manage" : "/dashboard/iepod";
@@ -455,6 +459,7 @@ export default function StudentDashboardPage() {
   return (
     <div className="min-h-screen bg-[#F5F5F5] text-[#070707]">
       <DashboardHeader title="Dashboard" showGreeting={false} />
+      <FestiveCelebrationBurst audience="student" />
       {isMyBirthday && <BirthdayConfetti />}
 
       {shouldShowGenderOnlyModal && (
@@ -489,7 +494,13 @@ export default function StudentDashboardPage() {
               duration={140}
               pause={0}
               delay={0}
-              text={`${greeting()}, ${userProfile?.firstName || user?.email?.split("@")[0] || "Engineer"}.`}
+              text={getFestiveGreeting({
+                audience: "student",
+                name: userProfile?.firstName || user?.email?.split("@")[0] || "Engineer",
+                isBirthday: Boolean(isMyBirthday),
+                fallbackGreeting: greeting(),
+                season,
+              })}
               revealColor="#F02B42"
               revealColor2="#FFFFFF"
               beforeColor="rgba(255,255,255,0.14)"

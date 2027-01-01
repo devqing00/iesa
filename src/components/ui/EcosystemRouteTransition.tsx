@@ -6,6 +6,7 @@ import {
   FilmGrainOverlay,
   HeroToroidalVortexCanvas,
 } from "@/components/landing/MotionPrimitives";
+import { useFestive } from "@/context/FestiveContext";
 
 export type EcosystemKind = "public" | "alumni" | "student" | "admin";
 
@@ -79,6 +80,8 @@ export function EcosystemPreloaderView({
   targetSlug?: string;
 }) {
   const t = ECOSYSTEM_PRELOADER_THEME[ecosystem];
+  const { season } = useFestive();
+  const accent = season?.accent || t.accent;
 
   return (
     <div
@@ -113,7 +116,7 @@ export function EcosystemPreloaderView({
               cy="110"
               r="76"
               fill="none"
-              stroke={t.accent}
+              stroke={accent}
               strokeWidth="1.6"
               strokeDasharray="110 380"
               strokeLinecap="round"
@@ -130,7 +133,7 @@ export function EcosystemPreloaderView({
             className="h-full"
             style={{
               width: `${pct}%`,
-              backgroundColor: t.accent,
+              backgroundColor: accent,
               transition: "width 70ms linear",
             }}
           />

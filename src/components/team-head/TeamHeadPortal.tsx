@@ -634,7 +634,7 @@ export function TeamHeadPortal() {
           </style>
         </head>
         <body>
-          <div class="wm"><img src="${escapeHtml(window.location.origin)}/assets/images/logo.svg" alt="" /></div>
+          <div class="wm"><img src="${escapeHtml(window.location.origin)}/assets/images/logo.png" alt="" /></div>
           <div class="head">
             <div>
               <div class="kicker">iesaui® // Unit Roster</div>

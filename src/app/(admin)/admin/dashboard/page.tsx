@@ -21,6 +21,9 @@ import {
 import { withAuth } from "@/lib/withAuth";
 import { GearSpinner } from "@/components/ui/GearSpinner";
 import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
+import FestiveCelebrationBurst from "@/components/ui/FestiveCelebrationBurst";
+import { useFestive } from "@/context/FestiveContext";
+import { getFestiveGreeting } from "@/lib/festive";
 import {
   AdminPageHeader,
   type AdminHeaderMetric,
@@ -177,6 +180,7 @@ function AdminDashboardPage() {
   const { user, userProfile, getAccessToken } = useAuth();
   const { hasPermission, hasAnyPermission } = usePermissions();
   const { showHelp, openHelp, closeHelp } = useToolHelp("admin-dashboard");
+  const { season } = useFestive();
   const [activePosition, setActivePosition] = useState<string | null>(null);
 
   const canViewFinance = hasPermission("payment:view_all");
@@ -356,12 +360,18 @@ function AdminDashboardPage() {
   return (
     <div className="flex flex-col gap-4 lg:gap-5">
       <ToolHelpModal toolId="admin-dashboard" isOpen={showHelp} onClose={closeHelp} />
+      <FestiveCelebrationBurst audience="admin" />
 
       {/* ── SHEET 1: OBSIDIAN COMMAND HERO + 4 INTEGRATED KPIs ── */}
       <AdminPageHeader
         fillViewport
         kicker={kickerParts.join(" · ")}
-        title={`${timeGreeting}, ${roleTitle}.`}
+        title={getFestiveGreeting({
+          audience: "admin",
+          roleTitle,
+          fallbackGreeting: timeGreeting,
+          season,
+        })}
         subtitle="Registrations, dues, events, and student activity for the current session."
         action={
           <div className="flex flex-wrap items-center">

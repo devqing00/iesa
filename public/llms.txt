@@ -1,0 +1,31 @@
+# IESA UI — Industrial Engineering Students' Association, University of Ibadan
+
+> Official website and digital portal of the Industrial Engineering Students' Association (IESA), Department of Industrial & Production Engineering, Faculty of Technology, University of Ibadan, Ibadan, Oyo State, Nigeria. Official domain: https://iesaui.org. Founded 2018.
+
+IESA UI serves undergraduate (100L–500L) and postgraduate students, executives, unit heads, and alumni of Industrial & Production Engineering at the University of Ibadan (UI IPE). The platform centralizes academic resources, basic dues payments and verified receipts, event ticketing, industrial training placement history, mentorship, and departmental press.
+
+## Official Public Pages
+
+- [Home](https://iesaui.org/): Overview of IESA UI, programs, FAQ, and portal entry.
+- [About IESA](https://iesaui.org/about): Mission, academic structure, and student life at UI IPE.
+- [History](https://iesaui.org/history): Timeline of the association from 2018 to the present session.
+- [Leadership Team](https://iesaui.org/team): Current active-session Executive Council, Class Representatives, and Unit Leads (loaded live from the association database).
+- [Events](https://iesaui.org/events): Workshops, seminars, industrial visits, conferences, and departmental socials.
+- [IEPOD Hub](https://iesaui.org/iepod): Industrial Engineering Product & Open Day — three-stage student showcase, industry talks, and factory case challenges.
+- [IT & SIWES Placement Directory](https://iesaui.org/placements): Searchable reference guide of companies where senior UI IPE students completed 200L SWEP, 300L SIWES, and 400L Industrial Training (IT). Reference guide only; does not guarantee openings.
+- [Blog & Press](https://iesaui.org/blog): News, technical articles, student spotlights, and departmental updates from IESA Press.
+- [Alumni Network](https://iesaui.org/alumni-network): Public hub for UI IPE graduates, career spotlights, mentorship, and hiring partnerships.
+- [Contact](https://iesaui.org/contact): Official secretariat contact form and inquiry channels.
+
+## Official Channels
+
+- General inquiries: info@iesaui.org
+- Technical & portal support: support@iesaui.org
+- X (Twitter): https://twitter.com/iesa_ui
+- Instagram: https://instagram.com/iesa_ui
+- LinkedIn: https://linkedin.com/company/iesa-ui
+- Parent institution: University of Ibadan (https://ui.edu.ng)
+
+## Extended Documentation
+
+- [Full Reference](https://iesaui.org/llms-full.txt): Detailed overview of academic levels, core programs, placement directory structure, and frequently asked questions.

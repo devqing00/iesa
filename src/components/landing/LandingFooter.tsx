@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { useAuth } from "@/context/AuthContext";
 import { getPortalDestination } from "@/lib/studentAccess";
+import { useFestive } from "@/context/FestiveContext";
 import {
   FilmGrainOverlay,
   FooterParticleWordmark,
@@ -27,6 +28,7 @@ const FOOTER_NAV = [
 
 export function LandingFooter() {
   const { user } = useAuth();
+  const { season } = useFestive();
   const portal = user ? getPortalDestination(user) : null;
   const year = new Date().getFullYear();
 
@@ -60,11 +62,11 @@ export function LandingFooter() {
               <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/[0.08] border border-white/15">
                 <Image
                   unoptimized
-                  src="/assets/images/logo.svg"
-                  alt="IESA"
-                  width={18}
-                  height={18}
-                  className="object-contain brightness-0 invert"
+                  src="/assets/images/logo.png"
+                  alt="IESA UI"
+                  width={24}
+                  height={24}
+                  className="object-contain"
                 />
               </div>
               <div className="text-xs leading-tight">
@@ -105,6 +107,11 @@ export function LandingFooter() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-t border-white/[0.08] pt-5 text-[11px] uppercase tracking-[-0.01em] text-white/45 pr-0 sm:pr-14">
               <span>
                 © {year} IESA UI
+                {season && (
+                  <span className="ml-2 font-mono text-[10px]" style={{ color: season.accent }}>
+                    · {season.footerSignoff}
+                  </span>
+                )}
               </span>
               <div className="flex items-center gap-6">
                 {portal ? (

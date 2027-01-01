@@ -23,6 +23,8 @@ import { withAuth } from "@/lib/withAuth";
 import { GearSpinner } from "@/components/ui/GearSpinner";
 import { ToolHelpModal, useToolHelp } from "@/components/ui/ToolHelpModal";
 import { AdminPageHeader } from "@/components/admin/AdminPageHeader";
+import { FestiveControlPanel } from "@/components/admin/FestiveControlPanel";
+import { PermissionGate } from "@/lib/withAuth";
 import {
   ADMIN_INPUT,
   ADMIN_LABEL,
@@ -1126,6 +1128,10 @@ function AdminHealthPage() {
                   </div>
                 </section>
               )}
+
+              <PermissionGate permission="admin:manage_settings">
+                <FestiveControlPanel />
+              </PermissionGate>
 
               <section className={`${ADMIN_PANEL} space-y-4`}>
                 <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-dashed border-white/15">

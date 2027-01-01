@@ -502,7 +502,7 @@ async def send_push_to_user(
         "body": body,
         "url": url or "/dashboard",
         "tag": tag or "iesa-notification",
-        "icon": "/assets/images/iesa-logo.png",
+        "icon": "/assets/images/logo.png",
         "actions": _build_push_actions(url or "/dashboard", tag),
     })
 

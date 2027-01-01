@@ -261,7 +261,7 @@ function ReceiptContent() {
             {/* Subtle background logo watermark */}
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img
-              src="/assets/images/logo.svg"
+              src="/assets/images/logo.png"
               alt=""
               aria-hidden="true"
               className="pointer-events-none select-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 -rotate-[8deg] w-64 h-64 sm:w-72 sm:h-72 opacity-[0.045] print:opacity-[0.06]"

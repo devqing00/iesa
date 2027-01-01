@@ -6,16 +6,23 @@
  */
 
 import type { AcademicContext } from "@/hooks/useData";
+import { resolveFestiveSeason } from "@/lib/festive";
 
 export function getTimeGreeting(isBirthday = false, context?: AcademicContext, userLevel?: number | string): string {
   const hour = new Date().getHours();
   const levelNum = userLevel ? parseInt(String(userLevel).replace(/\D/g, ""), 10) : 0;
   const currentSem = context?.currentSemester || 1;
+  const season = resolveFestiveSeason();
 
   if (isBirthday) {
+    if (season) return `Happy Birthday & ${season.greetingPrefix}`;
     if (hour < 12) return "Happy Birthday! Good morning";
     if (hour < 17) return "Happy Birthday! Hope your day's amazing";
     return "Happy Birthday! Hope your day's been great";
+  }
+
+  if (season) {
+    return season.greetingPrefix;
   }
 
   // Level 400 2nd Semester 6 Months Industrial Training (IT) Override

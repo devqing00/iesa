@@ -1,12 +1,12 @@
 {
-  "name": "IESA Platform",
-  "short_name": "IESA",
-  "description": "Industrial Engineering Students' Association platform",
+  "name": "IESA UI — Industrial Engineering Students' Association",
+  "short_name": "IESA UI",
+  "description": "Official portal of the Industrial Engineering Students' Association, University of Ibadan.",
   "start_url": "/dashboard",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#0F0F2D",
+  "background_color": "#070707",
+  "theme_color": "#070707",
   "orientation": "portrait",
   "icons": [
     {
@@ -20,9 +20,9 @@
       "type": "image/png"
     },
     {
-      "src": "/assets/images/logo.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
+      "src": "/assets/images/logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
       "purpose": "any"
     }
   ]

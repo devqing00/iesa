@@ -6,6 +6,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/context/AuthContext";
 import { getPortalDestination } from "@/lib/studentAccess";
+import FestiveLogoTag from "@/components/ui/FestiveLogoTag";
 import {
   BrandSocialIcon,
   FilmGrainOverlay,
@@ -165,7 +166,7 @@ export function LandingHeader() {
               <span className="relative h-5 w-5 shrink-0">
                 <Image
                   unoptimized
-                  src="/assets/images/logo.svg"
+                  src="/assets/images/logo.png"
                   alt="IESA Logo"
                   fill
                   className="object-contain"
@@ -175,6 +176,7 @@ export function LandingHeader() {
                 iesaui<sup className="text-[11px] font-medium ml-0.5">®</sup>
               </span>
             </Link>
+            <FestiveLogoTag variant="light" />
 
             <span className="hidden sm:inline-flex items-center bg-[#F02B42] px-2.5 py-[3px] text-[13px] font-medium leading-[1.2] tracking-[-0.04em] text-white">
               Built Around Systems
@@ -302,15 +304,16 @@ export function LandingHeader() {
                 <span className="relative h-5 w-5 shrink-0">
                   <Image
                     unoptimized
-                    src="/assets/images/logo.svg"
+                    src="/assets/images/logo.png"
                     alt=""
                     fill
-                    className="object-contain brightness-0 invert"
+                    className="object-contain"
                   />
                 </span>
                 <span className="nd-font-sans text-[20px] font-semibold tracking-[-0.06em] text-white">
                   iesaui<sup className="text-[10px] ml-0.5">®</sup>
                 </span>
+                <FestiveLogoTag variant="dark" />
                 <span className="bg-[#F02B42] px-2.5 py-[2px] text-[11px] font-medium tracking-[-0.03em] text-white">
                   Built Around Systems
                 </span>

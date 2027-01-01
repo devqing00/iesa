@@ -1,6 +1,6 @@
 /**
  * IESA Department Logo Component
- * Uses the actual IESA logo SVG from /public/assets/images/logo.svg
+ * Uses the official IESA emblem from /public/assets/images/logo.png
  */
 
 import Image from "next/image";
@@ -13,7 +13,8 @@ interface IesaLogoProps {
 export function IesaLogo({ className = "", size = 80 }: IesaLogoProps) {
   return (
     <Image
-      src="/assets/images/logo.svg"
+      unoptimized
+      src="/assets/images/logo.png"
       alt="IESA - Industrial Engineering Students' Association"
       width={size}
       height={size}

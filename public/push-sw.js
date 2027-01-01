@@ -7,8 +7,8 @@
  * This file lives in /public so it's served at the root scope.
  */
 
-const SHELL_CACHE = "iesa-shell-v7";
-const RUNTIME_CACHE = "iesa-runtime-v7";
+const SHELL_CACHE = "iesa-shell-v8";
+const RUNTIME_CACHE = "iesa-runtime-v8";
 const VALID_CACHES = [SHELL_CACHE, RUNTIME_CACHE];
 const IS_LOCAL_DEV =
   self.location.hostname === "localhost" ||
@@ -16,7 +16,7 @@ const IS_LOCAL_DEV =
 const SHELL_ASSETS = [
   "/",
   "/offline.html",
-  "/assets/images/iesa-logo.png"
+  "/assets/images/logo.png"
 ];
 
 const SAFE_SHELL_ROUTES = new Set([
@@ -176,8 +176,8 @@ self.addEventListener("push", (event) => {
 
   const options = {
     body: data.body || "",
-    icon: data.icon || "/assets/images/iesa-logo.png",
-    badge: "/assets/images/iesa-logo.png",
+    icon: data.icon || "/assets/images/logo.png",
+    badge: "/assets/images/logo.png",
     tag: data.tag || "iesa-notification",
     renotify: true,
     data: {

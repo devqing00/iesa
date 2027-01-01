@@ -15,6 +15,7 @@ import FullScreenLoader from "@/components/ui/FullScreenLoader";
 import SignOutConfirmModal from "@/components/ui/SignOutConfirmModal";
 import FloatingMessagesWidget from "@/components/dashboard/FloatingMessagesWidget";
 import NotificationBell from "@/components/dashboard/NotificationBell";
+import FestiveLogoTag from "@/components/ui/FestiveLogoTag";
 import {
   ChevronEyebrow,
   FilmGrainOverlay,
@@ -155,7 +156,7 @@ function AlumniShell({ children }: { children: React.ReactNode }) {
               <span className="relative h-5 w-5 shrink-0">
                 <Image
                   unoptimized
-                  src="/assets/images/logo.svg"
+                  src="/assets/images/logo.png"
                   alt="IESA Logo"
                   fill
                   className="object-contain"
@@ -165,6 +166,7 @@ function AlumniShell({ children }: { children: React.ReactNode }) {
                 iesaui<sup className="text-[11px] font-medium ml-0.5">®</sup>
               </span>
             </Link>
+            <FestiveLogoTag variant="light" />
 
             <span className="hidden sm:inline-flex items-center bg-[#F02B42] px-2.5 py-[3px] text-[12px] font-medium leading-[1.2] tracking-[-0.04em] text-white">
               Alumni Network

@@ -5,6 +5,7 @@ import { AuthProvider } from "@/context/AuthContext";
 import { PresenceProvider } from "@/components/PresenceProvider";
 import { SessionProvider } from "@/context/SessionContext";
 import { PermissionsProvider } from "@/context/PermissionsContext";
+import { FestiveProvider } from "@/context/FestiveContext";
 import { ToastProvider } from "@/components/ui";
 import ServiceWorkerManager from "@/components/layout/ServiceWorkerManager";
 import { RateLimitOverlay } from "@/components/ui/RateLimitOverlay";
@@ -31,6 +32,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
         <PresenceProvider>
           <SessionProvider>
             <PermissionsProvider>
+              <FestiveProvider>
               <ServiceWorkerManager />
               <EcosystemRouteTransition />
               <CommandPalette />
@@ -50,6 +52,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
                 }}
               />
               <RateLimitOverlay />
+              </FestiveProvider>
             </PermissionsProvider>
           </SessionProvider>
         </PresenceProvider>

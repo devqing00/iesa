@@ -44,6 +44,7 @@ import { prefetchRoute } from "@/hooks/useData";
 import { resolveProfileImageUrl } from "@/lib/profileImage";
 import { isAlumni } from "@/lib/studentAccess";
 import NotificationBell from "@/components/dashboard/NotificationBell";
+import FestiveLogoTag from "@/components/ui/FestiveLogoTag";
 import FloatingMessagesWidget from "@/components/dashboard/FloatingMessagesWidget";
 import UrgentBar from "@/components/dashboard/UrgentBar";
 import SignOutConfirmModal from "@/components/ui/SignOutConfirmModal";
@@ -368,17 +369,20 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             <span className="relative h-7 w-7 shrink-0 flex items-center justify-center">
               <Image
                 unoptimized
-                src="/assets/images/logo.svg"
+                src="/assets/images/logo.png"
                 alt="IESA Logo"
-                width={24}
-                height={24}
-                className="object-contain brightness-0 invert"
+                width={26}
+                height={26}
+                className="object-contain"
               />
             </span>
             <div className="flex flex-col">
-              <span className="nd-font-sans text-[19px] font-semibold leading-none tracking-[-0.05em] text-white">
-                iesaui<sup className="text-[10px] font-medium ml-0.5">®</sup>
-              </span>
+              <div className="flex items-center gap-1.5">
+                <span className="nd-font-sans text-[19px] font-semibold leading-none tracking-[-0.05em] text-white">
+                  iesaui<sup className="text-[10px] font-medium ml-0.5">®</sup>
+                </span>
+                <FestiveLogoTag variant="dark" compact />
+              </div>
               <span className="font-mono text-[9px] uppercase tracking-[0.18em] text-[#F02B42] mt-0.5">
                 ADMIN CONSOLE
               </span>
@@ -573,11 +577,11 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
           <Link href="/admin/dashboard" className="flex items-center gap-2 shrink-0">
             <Image
               unoptimized
-              src="/assets/images/logo.svg"
+              src="/assets/images/logo.png"
               alt="IESA Logo"
-              width={20}
-              height={20}
-              className="object-contain brightness-0 invert"
+              width={22}
+              height={22}
+              className="object-contain"
             />
             <span className="nd-font-sans text-[16px] font-semibold tracking-[-0.04em] text-white">
               iesaui<sup className="text-[9px] ml-0.5">®</sup>
@@ -585,6 +589,7 @@ export default function AdminShell({ children }: { children: React.ReactNode }) 
             <span className="font-mono text-[9px] uppercase tracking-[0.14em] text-[#F02B42] border border-[#F02B42]/40 px-1.5 py-0.5">
               ADMIN
             </span>
+            <FestiveLogoTag variant="dark" compact />
           </Link>
 
           <div className="flex items-center gap-2 shrink-0">
