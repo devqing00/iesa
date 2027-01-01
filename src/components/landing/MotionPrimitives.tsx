@@ -500,19 +500,30 @@ export function ScrollFocusReveal({
   useEffect(() => {
     void _maxBlur;
     const el = ref.current;
-    if (!el || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    if (
+      !el ||
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+      window.matchMedia("(hover: none) and (pointer: coarse)").matches
+    ) {
+      return;
+    }
 
     let curP = 1;
     let rafId = 0;
     let inViewport = false;
 
     const apply = (p: number) => {
+      if (p >= 0.995) {
+        // Clear compositor hints once settled so Retina text renders crisp natively
+        el.style.opacity = "";
+        el.style.transform = "";
+        el.style.willChange = "auto";
+        return;
+      }
       const inv = 1 - p;
-      el.style.opacity = (0.28 + 0.72 * p).toFixed(3);
-      el.style.transform = `translate3d(0, ${(inv * maxShift).toFixed(2)}px, 0) scale(${(
-        0.97 +
-        0.03 * p
-      ).toFixed(4)})`;
+      el.style.willChange = "transform, opacity";
+      el.style.opacity = (0.35 + 0.65 * p).toFixed(3);
+      el.style.transform = `translate3d(0, ${(inv * maxShift).toFixed(2)}px, 0)`;
     };
 
     const getTarget = () => {
@@ -565,7 +576,7 @@ export function ScrollFocusReveal({
   }, [_maxBlur, maxShift]);
 
   return (
-    <div ref={ref} className={`will-change-transform ${className}`}>
+    <div ref={ref} className={className}>
       {children}
     </div>
   );
@@ -1627,8 +1638,7 @@ export function ProgressiveBottomBlur() {
     <div
       ref={ref}
       aria-hidden="true"
-      className="pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[84px] opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-opacity"
-      style={{ contain: "strict" }}
+      className="hidden sm:block pointer-events-none fixed inset-x-0 bottom-0 z-30 h-[84px] opacity-0 transition-opacity duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] will-change-opacity"
     >
       {bands.map((b, i) => (
         <div

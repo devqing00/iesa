@@ -681,12 +681,12 @@ export default function StudentDashboardPage() {
       {/* ══════════════════════════════════════════════════════════════
           3. SLIM MAIN WORKSPACE
          ══════════════════════════════════════════════════════════════ */}
-      <main className="relative overflow-x-clip bg-[#F2F2F2]">
+      <main className="relative isolate overflow-x-hidden bg-[#F2F2F2]">
         <LinedGrid withTicks />
         <div className="relative z-10 mx-auto max-w-[1440px] px-5 sm:px-10 py-10 sm:py-14 space-y-10">
         {/* Profile Onboarding Alert Strip */}
         {showOnboarding && (
-          <div className="bg-white border-[1.5px] border-black border-l-4 border-l-[#F02B42] p-5 sm:p-6 shadow-[0_6px_0_-1px_rgba(7,7,7,0.14)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] bg-white border-[1.5px] border-black border-l-4 border-l-[#F02B42] p-5 sm:p-6 shadow-[0_6px_0_-1px_rgba(7,7,7,0.14)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#F02B42]">
                 ACTION REQUIRED · PROFILE INCOMPLETE
@@ -715,7 +715,7 @@ export default function StudentDashboardPage() {
 
         {/* External Student Welcome Strip */}
         {external && !externalWelcomeDismissed && (
-          <div className="bg-white border-[1.5px] border-black border-l-4 border-l-[#3EA898] p-5 sm:p-6 shadow-[0_6px_0_-1px_rgba(7,7,7,0.14)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] bg-white border-[1.5px] border-black border-l-4 border-l-[#3EA898] p-5 sm:p-6 shadow-[0_6px_0_-1px_rgba(7,7,7,0.14)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div className="space-y-1">
               <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-[#15574D]">
                 VISITING DEPARTMENT ACCESS
@@ -797,7 +797,7 @@ export default function StudentDashboardPage() {
 
         {/* ── Calm Session Break / Holiday Mode Banner ── */}
         {!loading && (data?.academicContext?.isSessionBreak || data?.academicContext?.isHoliday) && (
-          <div className="mb-6 bg-[#070707] text-white border-2 border-[#070707] border-l-[6px] border-l-[#E0B434] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="relative z-10 isolate [transform:translateZ(0)] [backface-visibility:hidden] mb-6 bg-[#070707] text-white border-2 border-[#070707] border-l-[6px] border-l-[#E0B434] p-5 sm:p-6 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
             <div className="space-y-1.5 max-w-2xl">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="inline-flex items-center gap-1.5 px-2 py-0.5 bg-[#E0B434] text-[#070707] font-mono text-[9.5px] font-bold uppercase tracking-[0.14em]">

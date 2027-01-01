@@ -48,17 +48,21 @@ export function ChamferFrame({
   const hasBottomRightChamfer = corner === "br" || corner === "tl-br";
   const effectiveDepthColor = depthColor || borderColor;
   return (
-    <div className={`relative ${centeredDepth ? "pb-[7px]" : ""} ${className}`}>
+    <div className={`relative isolate ${centeredDepth ? "pb-[7px]" : ""} ${className}`}>
       <div
         className="p-[2px] w-full h-full relative z-10"
         style={{
           clipPath: OUTER_CLIP[corner],
+          WebkitClipPath: OUTER_CLIP[corner],
           backgroundColor: borderColor,
         }}
       >
         <div
           className={`w-full h-full relative ${surfaceClassName} ${contentClassName}`}
-          style={{ clipPath: INNER_CLIP[corner] }}
+          style={{
+            clipPath: INNER_CLIP[corner],
+            WebkitClipPath: INNER_CLIP[corner],
+          }}
         >
           {children}
         </div>
@@ -75,6 +79,8 @@ export function ChamferFrame({
             backgroundColor: effectiveDepthColor,
             // Stay full width through the tucked 2px overlap, then taper 7px down / 8px inward matching .nd-tactile
             clipPath:
+              "polygon(0 0, 100% 0, 100% 2px, calc(100% - 8px) 100%, 8px 100%, 0 2px)",
+            WebkitClipPath:
               "polygon(0 0, 100% 0, 100% 2px, calc(100% - 8px) 100%, 8px 100%, 0 2px)",
           }}
         />
